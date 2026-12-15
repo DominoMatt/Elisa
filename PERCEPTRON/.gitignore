@@ -1,0 +1,6 @@
+# C build outputs
+*.o
+*.a
+*.d
+/perceptron
+/build/

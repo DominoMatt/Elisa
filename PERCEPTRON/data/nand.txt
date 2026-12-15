@@ -1,0 +1,7 @@
+; NAND: the output is 0 only when both inputs are 1.
+; Numeric format: one row per example, "input1 input2 target".
+; Linearly separable, so the perceptron learns it.
+0 0 1
+0 1 1
+1 0 1
+1 1 0
