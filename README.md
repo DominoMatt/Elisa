@@ -11,5 +11,6 @@ chat app may tie them together to demo each one.
 | `ADALINE/`    | Widrow and Hoff's 1960 ADALINE: learns from how wrong it was (delta rule), settles on XOR, cancels noise      | C89      |
 | `TOKENIZER/`  | BERT's WordPiece tokenizer: splits words into subword pieces, matching Hugging Face ID for ID                 | C89      |
 | `BACKPROP/`   | Rumelhart, Hinton and Williams' 1986 backpropagation: a hidden layer solves XOR, invents a code, reads digits | C89      |
+| `ENCODER/`    | Transformer encoder (Vaswani et al. 2017, BERT): runs MiniLM, e5 and DistilBERT straight from safetensors     | C89      |
 
 See each folder's README for how to build and run it.
