@@ -1,0 +1,10 @@
+; XOR: the output is 1 when exactly one input is 1.
+; Numeric format: one row per example, "input1 input2 target".
+; NOT linearly separable: no single straight line puts (0,1) and (1,0)
+; on one side and (0,0) and (1,1) on the other. A single neuron
+; (perceptron or ADALINE) can never learn this (Minsky and Papert,
+; "Perceptrons", 1969).
+0 0 0
+0 1 1
+1 0 1
+1 1 0

@@ -1,0 +1,114 @@
+; Heavier-noise test images for the letters demo. Neither neuron saw these.
+; Each image is a clean T or L (as in letters_train.txt) with 4 to 8 of its
+; 35 pixels flipped: much noisier than letters_test.txt (2 to 3 flips).
+; Used in the README to compare the perceptron and ADALINE.
+; Format: see letters_train.txt.
+image 5 7
+
+example T-heavy-4 1
+###.#
+..#.#
+..#..
+..#..
+#.#..
+#.#..
+..#..
+
+example L-heavy-5 0
+#..##
+##...
+#....
+#....
+#..#.
+#....
+####.
+
+example T-heavy-6 1
+##.##
+##...
+.#.#.
+.#...
+.#...
+.#...
+####.
+
+example L-heavy-7 0
+....#
+##...
+.#...
+##.#.
+.#...
+..#..
+.####
+
+example T-heavy-8 1
+#.#.#
+..##.
+...##
+..##.
+...#.
+#..#.
+#..##
+
+example L-heavy-4 0
+#....
+#..##
+#....
+#..#.
+#....
+##...
+####.
+
+example T-heavy-5 1
+#####
+.#...
+.##..
+..#.#
+..#..
+..#..
+..#.#
+
+example L-heavy-6 0
+##..#
+##...
+#.#..
+#..#.
+#..#.
+#....
+#####
+
+example T-heavy-7 1
+#####
+.#...
+.#.##
+.#.#.
+##...
+.##..
+#....
+
+example L-heavy-8 0
+.##..
+.##..
+.....
+##..#
+.####
+.#...
+.####
+
+example T-heavy-4 1
+#####
+...#.
+...#.
+...##
+.#.#.
+...#.
+.#...
+
+example L-heavy-5 0
+#...#
+#.#..
+#....
+#..#.
+#....
+#..#.
+##.#.
