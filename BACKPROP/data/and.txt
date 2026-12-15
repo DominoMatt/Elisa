@@ -1,0 +1,8 @@
+; AND: the output is 1 only when both inputs are 1.
+; Numeric format: one row per example, "input1 input2 target".
+; Linearly separable, so a network with no hidden layer can learn it
+; (the same file the perceptron and ADALINE read).
+0 0 0
+0 1 0
+1 0 0
+1 1 1

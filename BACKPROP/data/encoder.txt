@@ -1,0 +1,15 @@
+; The 8-3-8 encoder problem (Rumelhart, Hinton and Williams, 1986).
+; Multi-output numeric format: the line "outputs 8" says every row ends
+; with 8 output values; the rest of the row (also 8 numbers) are the inputs.
+; Each row is a one-hot pattern: one input is 1 and the others 0, and the
+; target output is the same pattern. Squeezing 8 patterns through 3 hidden
+; units forces the network to invent a code (3 bits can name 8 things).
+outputs 8
+1 0 0 0 0 0 0 0  1 0 0 0 0 0 0 0
+0 1 0 0 0 0 0 0  0 1 0 0 0 0 0 0
+0 0 1 0 0 0 0 0  0 0 1 0 0 0 0 0
+0 0 0 1 0 0 0 0  0 0 0 1 0 0 0 0
+0 0 0 0 1 0 0 0  0 0 0 0 1 0 0 0
+0 0 0 0 0 1 0 0  0 0 0 0 0 1 0 0
+0 0 0 0 0 0 1 0  0 0 0 0 0 0 1 0
+0 0 0 0 0 0 0 1  0 0 0 0 0 0 0 1
