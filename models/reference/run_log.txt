@@ -1,0 +1,5 @@
+[minilm] cross-check manual vs encode max abs diff 0.000e+00
+[minilm] peak RSS 515 MB, MemAvailable at start 2052 MB
+[e5] cross-check manual vs encode max abs diff 0.000e+00
+[e5] peak RSS 571 MB, MemAvailable at start 2143 MB
+[distilbert] peak RSS 621 MB, MemAvailable at start 2138 MB

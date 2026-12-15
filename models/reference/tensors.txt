@@ -1,0 +1,411 @@
+# Tensor names, dtypes and shapes read from each safetensors header.
+# Format: tensor <model> <name> <dtype> <ndim> <dim0> <dim1> ...
+tensor minilm-l6-v2 embeddings.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 embeddings.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 embeddings.position_embeddings.weight F32 2 512 384
+tensor minilm-l6-v2 embeddings.position_ids I64 2 1 512
+tensor minilm-l6-v2 embeddings.token_type_embeddings.weight F32 2 2 384
+tensor minilm-l6-v2 embeddings.word_embeddings.weight F32 2 30522 384
+tensor minilm-l6-v2 encoder.layer.0.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.0.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.0.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.0.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.0.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 encoder.layer.1.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.1.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.1.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.1.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.1.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 encoder.layer.2.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.2.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.2.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.2.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.2.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 encoder.layer.3.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.3.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.3.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.3.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.3.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 encoder.layer.4.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.4.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.4.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.4.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.4.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 encoder.layer.5.attention.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.output.dense.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.key.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.key.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.query.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.query.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.value.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.attention.self.value.weight F32 2 384 384
+tensor minilm-l6-v2 encoder.layer.5.intermediate.dense.bias F32 1 1536
+tensor minilm-l6-v2 encoder.layer.5.intermediate.dense.weight F32 2 1536 384
+tensor minilm-l6-v2 encoder.layer.5.output.LayerNorm.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.output.LayerNorm.weight F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.output.dense.bias F32 1 384
+tensor minilm-l6-v2 encoder.layer.5.output.dense.weight F32 2 384 1536
+tensor minilm-l6-v2 pooler.dense.bias F32 1 384
+tensor minilm-l6-v2 pooler.dense.weight F32 2 384 384
+tensor e5-small-v2 embeddings.LayerNorm.bias F32 1 384
+tensor e5-small-v2 embeddings.LayerNorm.weight F32 1 384
+tensor e5-small-v2 embeddings.position_embeddings.weight F32 2 512 384
+tensor e5-small-v2 embeddings.position_ids I64 2 1 512
+tensor e5-small-v2 embeddings.token_type_embeddings.weight F32 2 2 384
+tensor e5-small-v2 embeddings.word_embeddings.weight F32 2 30522 384
+tensor e5-small-v2 encoder.layer.0.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.0.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.0.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.0.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.0.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.0.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.0.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.0.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.0.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.1.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.1.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.1.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.1.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.1.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.1.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.1.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.1.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.1.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.10.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.10.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.10.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.10.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.10.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.10.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.10.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.10.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.10.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.11.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.11.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.11.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.11.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.11.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.11.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.11.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.11.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.11.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.2.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.2.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.2.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.2.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.2.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.2.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.2.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.2.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.2.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.3.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.3.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.3.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.3.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.3.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.3.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.3.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.3.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.3.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.4.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.4.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.4.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.4.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.4.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.4.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.4.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.4.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.4.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.5.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.5.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.5.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.5.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.5.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.5.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.5.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.5.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.5.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.6.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.6.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.6.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.6.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.6.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.6.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.6.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.6.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.6.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.7.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.7.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.7.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.7.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.7.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.7.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.7.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.7.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.7.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.8.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.8.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.8.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.8.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.8.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.8.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.8.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.8.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.8.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 encoder.layer.9.attention.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.output.dense.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.9.attention.self.key.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.self.key.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.9.attention.self.query.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.self.query.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.9.attention.self.value.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.attention.self.value.weight F32 2 384 384
+tensor e5-small-v2 encoder.layer.9.intermediate.dense.bias F32 1 1536
+tensor e5-small-v2 encoder.layer.9.intermediate.dense.weight F32 2 1536 384
+tensor e5-small-v2 encoder.layer.9.output.LayerNorm.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.output.LayerNorm.weight F32 1 384
+tensor e5-small-v2 encoder.layer.9.output.dense.bias F32 1 384
+tensor e5-small-v2 encoder.layer.9.output.dense.weight F32 2 384 1536
+tensor e5-small-v2 pooler.dense.bias F32 1 384
+tensor e5-small-v2 pooler.dense.weight F32 2 384 384
+tensor distilbert-base-uncased distilbert.embeddings.LayerNorm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.embeddings.LayerNorm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.embeddings.position_embeddings.weight F32 2 512 768
+tensor distilbert-base-uncased distilbert.embeddings.word_embeddings.weight F32 2 30522 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.0.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.0.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.0.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.1.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.1.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.1.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.2.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.2.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.2.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.3.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.3.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.3.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.4.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.4.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.4.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.k_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.k_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.out_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.out_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.q_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.q_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.v_lin.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.attention.v_lin.weight F32 2 768 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.ffn.lin1.bias F32 1 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.5.ffn.lin1.weight F32 2 3072 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.ffn.lin2.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.ffn.lin2.weight F32 2 768 3072
+tensor distilbert-base-uncased distilbert.transformer.layer.5.output_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.output_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.sa_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased distilbert.transformer.layer.5.sa_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased vocab_layer_norm.bias F32 1 768
+tensor distilbert-base-uncased vocab_layer_norm.weight F32 1 768
+tensor distilbert-base-uncased vocab_projector.bias F32 1 30522
+tensor distilbert-base-uncased vocab_transform.bias F32 1 768
+tensor distilbert-base-uncased vocab_transform.weight F32 2 768 768
