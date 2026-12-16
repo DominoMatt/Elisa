@@ -369,6 +369,61 @@ void probe_cascade_models_text(const ProbeTurnResult *result, char *out, size_t 
 /* Phase 1: ELIZA                                                       */
 /* ------------------------------------------------------------------ */
 
+/* Turns ELIZA's answer into the column of the turn. */
+static void fill_eliza_column(ProbeColumn *column, const BaselineResult *baseline_result)
+{
+    memset(column, 0, sizeof(*column));
+    column->has_reading = 1;
+    column->intent_index = (int)baseline_result->intent_index;
+    column->has_probability = 0;
+    column->has_reply = 1;
+    column->is_1966_reply = 1;
+    column->reply.step = REPLY_STEP_ELIZA;
+    strncpy(column->reply.text, baseline_result->reply, REPLY_TEXT_SIZE - 1);
+    if (baseline_result->keyword[0] == '\0') {
+        strcpy(column->reply.detail, "no keyword (the NONE rules or a memory)");
+    } else {
+        sprintf(column->reply.detail, "keyword %.40s, pattern %.150s", baseline_result->keyword,
+                baseline_result->pattern);
+    }
+}
+
+/* engine NULL: a fresh engine per turn (a batch). Otherwise the caller's
+ * engine answers every turn, so its MEMORY and cycling carry over. */
+static int run_eliza_phase(const Probe *probe,
+                           ElizaEngine *engine,
+                           const char *const *texts,
+                           size_t text_count,
+                           ProbeTurnResult *results,
+                           ProbeStats *stats,
+                           char *error_text,
+                           size_t error_text_size)
+{
+    clock_t start = clock();
+    size_t text_index;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        BaselineResult baseline_result;
+        int classified;
+
+        if (engine == NULL) {
+            classified = baseline_classify(&probe->baseline, texts[text_index], &baseline_result, error_text,
+                                           error_text_size);
+        } else {
+            classified = baseline_classify_with_engine(&probe->baseline, engine, texts[text_index],
+                                                       &baseline_result, error_text, error_text_size);
+        }
+        if (!classified) {
+            return 0;
+        }
+        fill_eliza_column(&results[text_index].columns[PROBE_COLUMN_ELIZA], &baseline_result);
+    }
+    if (stats != NULL) {
+        stats->eliza_milliseconds = elapsed_milliseconds(start, clock());
+    }
+    return 1;
+}
+
 int probe_phase_eliza(const Probe *probe,
                       const char *const *texts,
                       size_t text_count,
@@ -377,36 +432,7 @@ int probe_phase_eliza(const Probe *probe,
                       char *error_text,
                       size_t error_text_size)
 {
-    clock_t start = clock();
-    size_t text_index;
-
-    for (text_index = 0; text_index < text_count; text_index++) {
-        ProbeColumn *column = &results[text_index].columns[PROBE_COLUMN_ELIZA];
-        BaselineResult baseline_result;
-
-        if (!baseline_classify(&probe->baseline, texts[text_index], &baseline_result, error_text,
-                               error_text_size)) {
-            return 0;
-        }
-        memset(column, 0, sizeof(*column));
-        column->has_reading = 1;
-        column->intent_index = (int)baseline_result.intent_index;
-        column->has_probability = 0;
-        column->has_reply = 1;
-        column->is_1966_reply = 1;
-        column->reply.step = REPLY_STEP_ELIZA;
-        strncpy(column->reply.text, baseline_result.reply, REPLY_TEXT_SIZE - 1);
-        if (baseline_result.keyword[0] == '\0') {
-            strcpy(column->reply.detail, "no keyword (the NONE rules or a memory)");
-        } else {
-            sprintf(column->reply.detail, "keyword %.40s, pattern %.150s", baseline_result.keyword,
-                    baseline_result.pattern);
-        }
-    }
-    if (stats != NULL) {
-        stats->eliza_milliseconds = elapsed_milliseconds(start, clock());
-    }
-    return 1;
+    return run_eliza_phase(probe, NULL, texts, text_count, results, stats, error_text, error_text_size);
 }
 
 /* ------------------------------------------------------------------ */
@@ -683,6 +709,22 @@ int probe_conversations_open(const Probe *probe,
     return 1;
 }
 
+int probe_conversations_enable_persistent_eliza(const Probe *probe,
+                                                ProbeConversations *conversations,
+                                                char *error_text,
+                                                size_t error_text_size)
+{
+    char script_file_name[NAME_SIZE];
+
+    if (conversations->eliza_engine != NULL) {
+        return 1;
+    }
+    sprintf(script_file_name, "%.60s%s", probe->config.script_name, SCRIPT_EXTENSION);
+    conversations->eliza_engine = eliza_load_script_from_string(probe->baseline.script_text, script_file_name,
+                                                                error_text, error_text_size);
+    return conversations->eliza_engine != NULL;
+}
+
 void probe_conversations_close(ProbeConversations *conversations)
 {
     size_t context_index;
@@ -692,6 +734,10 @@ void probe_conversations_close(ProbeConversations *conversations)
     }
     for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
         reply_context_free(&conversations->contexts[context_index]);
+    }
+    if (conversations->eliza_engine != NULL) {
+        eliza_free(conversations->eliza_engine);
+        conversations->eliza_engine = NULL;
     }
     conversations->is_open = 0;
 }
@@ -815,7 +861,8 @@ int probe_analyse_turns(const Probe *probe,
 
     memset(stats, 0, sizeof(*stats));
     memset(results, 0, text_count * sizeof(ProbeTurnResult));
-    if (!probe_phase_eliza(probe, texts, text_count, results, stats, error_text, error_text_size)) {
+    if (!run_eliza_phase(probe, conversations->eliza_engine, texts, text_count, results, stats, error_text,
+                         error_text_size)) {
         return 0;
     }
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {

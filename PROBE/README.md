@@ -59,8 +59,8 @@ All of ROUTER's other commands are kept with the same meaning: `embed`, `tune`,
 (see ROUTER's README for them: data formats, crisis safety, replies, the cascade).
 The options are the same too: `--script NAME`, `--data DIR`, `--cache DIR`,
 `--heads DIR`, `--models PATH`, `--min-free-mb N`, `--no-standin`, `--help`.
-Under the one-model rule run every command that may load a model, `batch`
-included, as `flock ../.model.lock ./probe ...`.
+Under the one-model rule run every command that may load a model, `batch`,
+`chat` and `label` included, as `flock ../.model.lock ./probe ...`.
 
 ## probe batch
 
@@ -136,6 +136,106 @@ answered).
   include earlier phases. It counts the whole process, so it is the model plus the
   program's own data, the right number for "does it fit".
 
+## probe chat: the interactive probe
+
+    flock ../.model.lock ./probe chat [--script NAME] [--no-standin] [--test]
+    flock ../.model.lock ./probe                 # the same: no command means chat
+
+Type a turn, press Enter, see the five columns (ELIZA 1966, MiniLM, e5,
+DistilBERT, cascade) as in `probe batch`: intent, probability, step and the full
+reply, then one line with the time of each model and whether it had to load
+(`loaded`) or found every vector in the store (`cached`). The script's NOTICE
+prints first, as `[system] ...`. A column that flags a crisis shows only the one
+fixed crisis reply.
+
+- **One conversation per column, for the whole session**, the ELIZA 1966 column
+  too (a batch gives it a fresh engine every turn; here it keeps its MEMORY and its
+  reassembly cycling, as in a real chat). `:reset` starts every column again.
+- **One model in memory at a time, per turn**: MiniLM is loaded, used and freed,
+  then e5, then DistilBERT; a model loads only when the store lacks the turn's
+  vector, and the new vector is appended to `cache/*.store`, so a repeated turn
+  loads nothing (step 3 may load DistilBERT alone, for a word vector not yet in the
+  word cache). The session needs the lock for its whole length, so run it as
+  `flock ../.model.lock ./probe chat`; other model commands wait until you leave.
+- Commands at the prompt: `:quit` (or end of input), `:reset`, `:help`. Other lines
+  starting with `:` are reported, never answered as turns.
+- Input is read line by line, so it also works piped (`printf 'turn\n:quit\n' |
+  flock ../.model.lock ./probe chat`). The `> ` prompt and the help line appear only
+  when standard input is a terminal (detected with `isatty` on POSIX systems; on any
+  other system the prompt is simply left out).
+- Progress lines are off in chat; each turn's time line replaces them.
+
+### --test: your own held-out test turns
+
+With `--test`, a `[system]` line at the start says where the turns are saved, and
+each turn you type is appended to `logs/NAME/user_test.txt` (one folder per script
+NAME, made when needed; `logs/` is git-ignored) in the batch-file format, label
+still unknown:
+
+    -<TAB>user<TAB>my sister borrowed my car again
+
+The rules:
+
+- **Held out.** The file is never read by `heads`, `tune` or `cascadetune`, which read
+  only the training files of `data/`. It is test data for `probe batch` (after
+  `probe label`), not training data; it never leaks into a head.
+- **A crisis turn is never written.** A turn that ANY column flags as a crisis is not
+  saved, and a `[system]` line says so (the same rule as the DOCTOR training mode).
+  (The turn's vector is still added to `cache/*.store` like any turn the models
+  read, because the flag is only known after they have read it; the stores hold
+  vectors keyed by text and are git-ignored.)
+- A turn starting with `#` is not saved (the file format reads it as a comment).
+  Tabs typed in a turn become spaces (the format is tab-separated).
+- The file is appended to across sessions; every turn is written as soon as it is
+  answered, so a stopped session loses nothing.
+
+## probe label: giving the saved turns a label
+
+    flock ../.model.lock ./probe label FILE [--script NAME]
+
+For each line `-<TAB>tag<TAB>text` of FILE (a label field of `-`, or empty) it shows
+the text and a numbered list of readings: the union of the top 3 of each of the three
+models, read from the cached vectors, ordered by the mean probability over the three
+models. A vector that is missing is made by loading that model alone (all the missing
+turns first, one model after another). Then:
+
+| you type | result |
+|---|---|
+| `1` | the label of reading 1 |
+| `2 1` | `b\|a`: both labels, the first typed most central (at most 4; commas also work) |
+| `0` | other: then type an intent name, validated against the script's intents and the guard intents |
+| Enter | skip: the line stays `-` |
+| `:quit` or end of input | stop; what was labeled so far is saved |
+
+`crisis` can only be a single label. A bad answer is explained and asked again.
+Comment lines, blank lines, labeled lines and bare-text lines are kept exactly.
+FILE is rewritten in place safely: written to `FILE.tmp`, then renamed over FILE.
+The result is a normal batch file: `probe batch FILE` scores it.
+
+### Example session
+
+    $ flock ../.model.lock ./probe chat --test
+    [system] Notice: this is a demonstration of ELIZA, ...
+    [system] Test capture is on: the turns you type are saved to logs/doctor/user_test.txt ...
+    > my sister borrowed my car again
+    #1
+    > my sister borrowed my car again
+      eliza      family                 -        [1966] keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)
+                    reply: TELL ME MORE ABOUT YOUR FAMILY
+      minilm     family             98.0%        [eliza] keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)
+      ...
+      time: eliza 0.00 s | minilm 0.40 s loaded | e5 0.57 s loaded | distilbert 1.04 s loaded | replies 0.13 s (no model)
+    > my sister borrowed my car again       <- the same turn: nothing loads, ELIZA cycles
+      time: eliza 0.00 s | minilm 0.12 s cached | e5 0.12 s cached | distilbert 0.22 s cached | ...
+    > :quit
+    $ flock ../.model.lock ./probe label logs/doctor/user_test.txt
+    [1/2] my sister borrowed my car again
+      1) family             mean  98.6%  (minilm 98%, e5 100%, distilbert 98%)
+      2) apology            mean   0.3%  (minilm 1%, e5 0%, distilbert 0%)
+      0) other: you type an intent name
+    label> 1
+      -> family
+
 ## Memory
 
 This machine has 4 GB of RAM (about 1.8 GB free). Only one heavy model is in memory
@@ -149,9 +249,10 @@ alone.
 `src/probe_core.h` is the per-turn engine, written to be used by more than the batch
 command: `probe_analyse_turns(probe, conversations, use_standin, texts, count,
 results, stats, ...)` runs the four phases for any number of turns. A batch passes
-them all; the interactive probe will pass one typed turn at a time (the three models
-loaded one after another, the vector cached) and keep the conversations open for the
-session; the DOCTOR training mode (`probe train`) will do the same. The phases
+them all; `probe chat` passes one typed turn at a time (the three models loaded one
+after another, the vector cached) and keeps the conversations open for the session
+(`probe_conversations_enable_persistent_eliza` gives the ELIZA column its own
+long-lived engine too); the DOCTOR training mode (`probe train`) will do the same. The phases
 (`probe_phase_eliza`, `probe_phase_model`, `probe_phase_cascade`,
 `probe_phase_replies`) are public and can be called singly. The word-vector cache of
 step 3 is re-read at the start of each conversation's replies, so a vector another
@@ -163,11 +264,14 @@ conversation made is found.
 - `src/probe_summary.[ch]` the counting: accuracy per column and tag, confusions
 - `src/probe_core.[ch]` the engine: open, the four phases, time and RAM
 - `src/probe_report.[ch]` the text of a run
-- `src/main.c` the command line (ROUTER's, plus `heads` and `batch`)
+- `src/probe_chat.[ch]` the interactive probe and the test capture
+- `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
+- `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
 - `src/router_*`, the encoder, `network`, ELIZA files: copied from ROUTER
 - `data/guard/`, `data/doctor/`, `data/standin_distilbert.txt`, `scripts/`,
   `models.txt`: copied from ROUTER; `data/clarify.txt`, `scripts/guard.txt` and
   `BRIDGE.md` are PROBE's own
 - `tests/test_router.c` ROUTER's tests, copied; `tests/test_probe.c` PROBE's:
-  the batch file, the summary maths, and a whole batch run on fake stores and heads
+  the batch file, the summary maths, a whole batch run on fake stores and heads, and
+  the chat loop, test capture, label parsing and rewrite on the same fakes
 - `cache/`, `heads/`, `results/`, `logs/`: made here, git-ignored

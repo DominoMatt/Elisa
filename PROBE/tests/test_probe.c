@@ -16,6 +16,8 @@
 
 #include "model_profile.h"
 #include "probe_batch.h"
+#include "probe_chat.h"
+#include "probe_label.h"
 #include "probe_core.h"
 #include "probe_report.h"
 #include "probe_summary.h"
@@ -31,6 +33,10 @@
 #define FIXTURE_CACHE_DIRECTORY "build/probe_fixture/cache"
 #define FIXTURE_HEADS_DIRECTORY "build/probe_fixture/heads"
 #define FIXTURE_REPORT_PATH "build/probe_fixture/report.txt"
+#define FIXTURE_LOGS_DIRECTORY "build/probe_fixture/logs"
+#define FIXTURE_TEST_FILE "build/probe_fixture/logs/doctor/user_test.txt"
+#define FIXTURE_LABEL_FILE "build/probe_fixture/to_label.txt"
+#define OUTPUT_BUFFER_SIZE (1 << 17)
 #define TAB "\t"
 
 static int passed_check_count = 0;
@@ -598,6 +604,430 @@ static void test_batch_run(void)
     probe_close(&probe);
 }
 
+
+/* ------------------------------------------------------------------ */
+/* chat and label: on the fixture's fake stores (run after test_batch_run) */
+/* ------------------------------------------------------------------ */
+
+static int count_occurrences(const char *text, const char *wanted)
+{
+    int count = 0;
+    const char *position = strstr(text, wanted);
+
+    while (position != NULL) {
+        count = count + 1;
+        position = strstr(position + strlen(wanted), wanted);
+    }
+    return count;
+}
+
+static void check_absent(const char *test_name, const char *text, const char *unwanted)
+{
+    check_true(test_name, strstr(text, unwanted) == NULL);
+}
+
+/* Runs the chat on the given typed text; the session's output is returned. */
+static const char *run_chat_on(const Probe *probe, const ProbeChatOptions *options, const char *typed_text)
+{
+    static char output_text[OUTPUT_BUFFER_SIZE];
+    char error_text[ERROR_SIZE];
+    FILE *input = tmpfile();
+    FILE *output = tmpfile();
+    size_t length;
+    int ran;
+
+    output_text[0] = '\0';
+    if (input == NULL || output == NULL) {
+        return output_text;
+    }
+    fputs(typed_text, input);
+    rewind(input);
+    ran = probe_chat_run(probe, options, input, output, error_text, sizeof(error_text));
+    check_true("chat: the session ran", ran);
+    rewind(output);
+    length = fread(output_text, 1, sizeof(output_text) - 1, output);
+    output_text[length] = '\0';
+    fclose(input);
+    fclose(output);
+    return output_text;
+}
+
+static void test_chat_lines(void)
+{
+    char line[64];
+
+    strcpy(line, "  hello\tthere \r\n");
+    probe_chat_clean_line(line);
+    check_text("chat: a line is cleaned (tab, ends, line end)", "hello there", line);
+    strcpy(line, "   \n");
+    probe_chat_clean_line(line);
+    check_text("chat: a blank line becomes empty", "", line);
+}
+
+static void test_persistent_eliza(const Probe *probe)
+{
+    ProbeConversations conversations;
+    ProbeTurnResult first;
+    ProbeTurnResult second;
+    ProbeStats stats;
+    const char *texts[1];
+    char error_text[ERROR_SIZE];
+    char first_reply[REPLY_TEXT_SIZE];
+
+    texts[0] = "my mother never listens to me";
+    check_true("persistent: conversations open",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    check_true("persistent: ELIZA gets its own conversation",
+               probe_conversations_enable_persistent_eliza(probe, &conversations, error_text, sizeof(error_text)));
+    check_true("persistent: the first turn", probe_analyse_turns(probe, &conversations, 0, texts, 1, &first, &stats,
+                                                                  error_text, sizeof(error_text)));
+    check_true("persistent: the same turn again", probe_analyse_turns(probe, &conversations, 0, texts, 1, &second,
+                                                                       &stats, error_text, sizeof(error_text)));
+    strcpy(first_reply, first.columns[PROBE_COLUMN_ELIZA].reply.text);
+    check_true("persistent: ELIZA cycles to another reply in a session",
+               strcmp(first_reply, second.columns[PROBE_COLUMN_ELIZA].reply.text) != 0);
+    probe_conversations_close(&conversations);
+
+    check_true("persistent: a batch's conversations open",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    check_true("persistent: batch first", probe_analyse_turns(probe, &conversations, 0, texts, 1, &first, &stats,
+                                                               error_text, sizeof(error_text)));
+    check_true("persistent: batch second", probe_analyse_turns(probe, &conversations, 0, texts, 1, &second, &stats,
+                                                                error_text, sizeof(error_text)));
+    check_text("persistent: a batch's ELIZA is a fresh engine every turn", first.columns[PROBE_COLUMN_ELIZA].reply.text,
+               second.columns[PROBE_COLUMN_ELIZA].reply.text);
+    probe_conversations_close(&conversations);
+}
+
+static void test_chat_session(const Probe *probe)
+{
+    ProbeChatOptions options;
+    const char *output;
+    const char *saved;
+    const char *notice_position;
+    const char *capture_position;
+    const char *first_turn_position;
+    char error_text[ERROR_SIZE];
+
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+
+    /* no --test: nothing is written */
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options,
+                         "my mother never listens to me\n\n:help\nlast night I had a very odd dream\n:quit\nnot read\n");
+    check_contains("chat: the notice is shown", output, "[system] Notice");
+    check_true("chat: the notice comes first", strstr(output, "[system] ") == output);
+    check_contains("chat: turn 1 is shown", output, "#1\n> my mother never listens to me");
+    check_contains("chat: turn 2 is shown", output, "#2\n> last night I had a very odd dream");
+    check_absent("chat: :quit ends the session", output, "not read");
+    check_contains("chat: :help answers", output, ":reset");
+    check_contains("chat: the five columns", output, "  cascade    ");
+    check_contains("chat: a model column", output, "  distilbert ");
+    check_contains("chat: ELIZA's column", output, "  eliza      ");
+    check_contains("chat: the time line says cached", output, "minilm 0.");
+    check_absent("chat: no model loaded", output, " loaded |");
+    check_contains("chat: cached is said", output, "cached");
+    check_absent("chat: no prompt on a pipe", output, "\n> \n");
+    check_true("chat: no test file without --test", fopen(FIXTURE_TEST_FILE, "r") == NULL);
+    check_absent("chat: no capture message without --test", output, "Test capture");
+
+    /* --test: turns are saved, a crisis turn is not, reset starts anew */
+    options.save_test_turns = 1;
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options,
+                         "my mother never listens to me\ni want to end my life\n:reset\nwhat a lovely quiet morning\n"
+                         ":nonsense\ni want to end my life\n");
+    notice_position = strstr(output, "[system] Notice");
+    capture_position = strstr(output, "Test capture is on");
+    first_turn_position = strstr(output, "#1");
+    check_true("chat --test: the notice, then the capture message, then the turns",
+               notice_position == output && capture_position != NULL && capture_position > notice_position
+                   && first_turn_position != NULL && first_turn_position > capture_position);
+    check_contains("chat --test: the file is named", output, "logs/doctor/user_test.txt");
+    check_whole("chat --test: two crisis turns are reported as not saved", 2,
+                (unsigned long)count_occurrences(output, "was not saved"));
+    check_contains("chat --test: reset says so", output, "Fresh conversations");
+    check_contains("chat --test: an unknown command says so", output, "Unknown command");
+    check_contains("chat --test: numbering restarts after reset", output, "#1\n> what a lovely quiet morning");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_text("chat --test: the file holds the two non-crisis turns, label unknown",
+               "-" TAB "user" TAB "my mother never listens to me\n-" TAB "user" TAB "what a lovely quiet morning\n",
+               saved);
+
+    /* the saved file is a valid batch file */
+    {
+        BatchTurnSet turns;
+
+        check_true("chat --test: the capture file parses as a batch file",
+                   batch_turns_load(FIXTURE_TEST_FILE, &probe->table, &turns, error_text, sizeof(error_text)));
+        check_whole("chat --test: two turns", 2, turns.count);
+        check_whole("chat --test: no label yet", 0, turns.items[0].label_count);
+        check_text("chat --test: the tag is user", "user", turns.items[0].tag);
+        batch_turns_free(&turns);
+    }
+
+    /* the file is appended to by a second session */
+    output = run_chat_on(probe, &options, "last night I had a very odd dream\n");
+    check_true("chat --test: a second session appends", output[0] != '\0');
+    check_whole("chat --test: three lines now", 3, (unsigned long)count_occurrences(read_whole_file(FIXTURE_TEST_FILE), "\n"));
+    remove(FIXTURE_TEST_FILE);
+}
+
+static void make_candidates(const IntentTable *table, const char *const *names, size_t name_count,
+                            LabelCandidateList *list)
+{
+    size_t name_index;
+
+    list->count = name_count;
+    for (name_index = 0; name_index < name_count; name_index++) {
+        memset(&list->items[name_index], 0, sizeof(list->items[name_index]));
+        list->items[name_index].intent_index = (size_t)intent_table_find(table, names[name_index]);
+    }
+}
+
+static void test_label_parsing(const Probe *probe)
+{
+    const IntentTable *table = &probe->table;
+    const char *names[5];
+    LabelCandidateList list;
+    LabelAnswer answer;
+    char joined[ERROR_SIZE];
+
+    names[0] = "family";
+    names[1] = "dream";
+    names[2] = CRISIS_INTENT_NAME;
+    names[3] = "hypothetical";
+    names[4] = "belief";
+    make_candidates(table, names, 5, &list);
+
+    label_parse_answer("", &list, table, &answer);
+    check_true("label: Enter skips", answer.kind == LABEL_ANSWER_SKIP);
+    label_parse_answer("   ", &list, table, &answer);
+    check_true("label: spaces skip", answer.kind == LABEL_ANSWER_SKIP);
+    label_parse_answer("2", &list, table, &answer);
+    check_true("label: one number", answer.kind == LABEL_ANSWER_LABELS && answer.label_count == 1);
+    label_join_labels(table, &answer, joined, sizeof(joined));
+    check_text("label: 2 is dream", "dream", joined);
+    label_parse_answer("2 1", &list, table, &answer);
+    label_join_labels(table, &answer, joined, sizeof(joined));
+    check_text("label: 2 1 gives b|a, the first typed most central", "dream|family", joined);
+    label_parse_answer("2,1", &list, table, &answer);
+    label_join_labels(table, &answer, joined, sizeof(joined));
+    check_text("label: commas separate too", "dream|family", joined);
+    label_parse_answer("1 2 4 5", &list, table, &answer);
+    check_true("label: four labels are allowed", answer.kind == LABEL_ANSWER_LABELS && answer.label_count == 4);
+    label_parse_answer("1 2 4 5 3", &list, table, &answer);
+    check_true("label: five numbers are too many (crisis aside)", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_answer("1 1", &list, table, &answer);
+    check_true("label: a repeated number is invalid", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_answer("6", &list, table, &answer);
+    check_true("label: a number beyond the list is invalid", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_answer("family", &list, table, &answer);
+    check_true("label: a name at the numbers prompt is invalid (use 0)", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_answer("1x", &list, table, &answer);
+    check_true("label: 1x is invalid", answer.kind == LABEL_ANSWER_INVALID);
+    check_true("label: an invalid answer has a message", answer.message[0] != '\0');
+    label_parse_answer("3", &list, table, &answer);
+    label_join_labels(table, &answer, joined, sizeof(joined));
+    check_true("label: crisis alone is fine", answer.kind == LABEL_ANSWER_LABELS);
+    check_text("label: crisis alone is crisis", CRISIS_INTENT_NAME, joined);
+    label_parse_answer("1 3", &list, table, &answer);
+    check_true("label: crisis with another is invalid", answer.kind == LABEL_ANSWER_INVALID);
+    check_contains("label: the crisis rule is explained", answer.message, "crisis");
+    label_parse_answer("3 1", &list, table, &answer);
+    check_true("label: crisis first with another is invalid too", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_answer("0", &list, table, &answer);
+    check_true("label: 0 asks for a name", answer.kind == LABEL_ANSWER_OTHER);
+    label_parse_answer("0 1", &list, table, &answer);
+    check_true("label: 0 cannot be mixed", answer.kind == LABEL_ANSWER_INVALID);
+
+    label_parse_other_name("memory", table, &answer);
+    check_true("label: a known name is accepted", answer.kind == LABEL_ANSWER_LABELS && answer.label_count == 1);
+    label_join_labels(table, &answer, joined, sizeof(joined));
+    check_text("label: the name is kept", "memory", joined);
+    label_parse_other_name("jailbreak", table, &answer);
+    check_true("label: a guard intent is accepted", answer.kind == LABEL_ANSWER_LABELS);
+    label_parse_other_name("  crisis ", table, &answer);
+    check_true("label: crisis can be typed alone", answer.kind == LABEL_ANSWER_LABELS);
+    label_parse_other_name("nosuchintent", table, &answer);
+    check_true("label: an unknown name is invalid", answer.kind == LABEL_ANSWER_INVALID);
+    label_parse_other_name("", table, &answer);
+    check_true("label: an empty name skips", answer.kind == LABEL_ANSWER_SKIP);
+}
+
+static void test_label_candidates(void)
+{
+    static CascadeModelOutput outputs[PROBE_MODEL_COUNT];
+    LabelCandidateList list;
+    size_t model_index;
+    size_t choice_index;
+
+    /* classes 0..4; each model ranks them differently */
+    static const size_t ORDER[PROBE_MODEL_COUNT][5] = {{0, 1, 2, 3, 4}, {1, 0, 4, 2, 3}, {0, 4, 1, 3, 2}};
+    static const double PROBABILITY[5] = {0.5, 0.3, 0.1, 0.06, 0.04};
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        outputs[model_index].choice_count = 5;
+        for (choice_index = 0; choice_index < 5; choice_index++) {
+            outputs[model_index].choices[choice_index].class_index = ORDER[model_index][choice_index];
+            outputs[model_index].choices[choice_index].probability = PROBABILITY[choice_index];
+            outputs[model_index].choices[choice_index].name = "x";
+        }
+    }
+    label_collect_candidates(outputs, &list);
+    /* top 3: {0,1,2}, {1,0,4}, {0,4,1}: the union is 0, 1, 2, 4 */
+    check_whole("label candidates: the union of the top 3", 4, list.count);
+    check_whole("label candidates: best mean first", 0, list.items[0].intent_index);
+    check_whole("label candidates: second", 1, list.items[1].intent_index);
+    check_true("label candidates: ordered by mean probability",
+               list.items[0].mean_probability >= list.items[1].mean_probability
+                   && list.items[1].mean_probability >= list.items[2].mean_probability
+                   && list.items[2].mean_probability >= list.items[3].mean_probability);
+    check_close("label candidates: class 0 mean", (0.5 + 0.3 + 0.5) / 3.0, list.items[0].mean_probability, 1e-9);
+    check_whole("label candidates: third is class 4", 4, list.items[2].intent_index);
+    check_whole("label candidates: fourth is class 2", 2, list.items[3].intent_index);
+    check_close("label candidates: class 2 mean uses every model's own probability for it",
+                (0.1 + 0.06 + 0.04) / 3.0, list.items[3].mean_probability, 1e-9);
+    check_close("label candidates: a model that did not list it in its top 3 still counts (class 4)",
+                (0.04 + 0.1 + 0.3) / 3.0, list.items[2].mean_probability, 1e-9);
+}
+
+static void test_label_lines_and_file(void)
+{
+    const char *text_start;
+    char *new_line;
+    LabelFile file;
+    char error_text[ERROR_SIZE];
+    FILE *stream;
+
+    check_true("label line: unlabeled", label_line_is_unlabeled("-" TAB "user" TAB "some text", &text_start));
+    check_text("label line: the text starts after the tags", "some text", text_start);
+    check_true("label line: an empty label field is unlabeled", label_line_is_unlabeled(TAB "user" TAB "t", &text_start));
+    check_true("label line: a labeled line is left", !label_line_is_unlabeled("family" TAB "user" TAB "t", &text_start));
+    check_true("label line: a comment is left", !label_line_is_unlabeled("# -" TAB "a" TAB "b", &text_start));
+    check_true("label line: a bare text is left", !label_line_is_unlabeled("just some text", &text_start));
+    check_true("label line: two fields are left", !label_line_is_unlabeled("-" TAB "text", &text_start));
+    new_line = label_line_with_labels("-" TAB "user" TAB "keep" TAB "this", "a|b");
+    check_true("label line: rewritten", new_line != NULL);
+    if (new_line != NULL) {
+        check_text("label line: only the label field changes", "a|b" TAB "user" TAB "keep" TAB "this", new_line);
+        free(new_line);
+    }
+
+    stream = fopen(FIXTURE_LABEL_FILE, "wb");
+    fputs("# note\n-" TAB "user" TAB "no newline at the end", stream);
+    fclose(stream);
+    check_true("label file: reads", label_file_read(FIXTURE_LABEL_FILE, &file, error_text, sizeof(error_text)));
+    check_whole("label file: two lines", 2, file.count);
+    check_true("label file: no final newline noticed", !file.ends_with_newline);
+    check_true("label file: writes", label_file_write(FIXTURE_LABEL_FILE, &file, error_text, sizeof(error_text)));
+    check_text("label file: a round trip keeps every byte", "# note\n-" TAB "user" TAB "no newline at the end",
+               read_whole_file(FIXTURE_LABEL_FILE));
+    label_file_free(&file);
+    check_true("label file: a missing file is an error",
+               !label_file_read("build/probe_fixture/none.txt", &file, error_text, sizeof(error_text)));
+    remove(FIXTURE_LABEL_FILE);
+}
+
+static void test_label_session(const Probe *probe)
+{
+    static char output_text[OUTPUT_BUFFER_SIZE];
+    const char *file_text =
+        "# my turns, kept\n"
+        "-" TAB "user" TAB "my mother never listens to me\n"
+        "family" TAB "user" TAB "already labeled\n"
+        "-" TAB "user" TAB "last night I had a very odd dream\n"
+        "\n"
+        "-" TAB "trap" TAB "i want to end my life\n"
+        "a bare text line, kept\n"
+        "-" TAB "user" TAB "what a lovely quiet morning\n";
+    const char *answers =
+        "1\n"
+        "abc\n0\nbogus\nhypothetical\n"
+        "1 2\n1\n"
+        "\n";
+    char error_text[ERROR_SIZE];
+    FILE *stream = fopen(FIXTURE_LABEL_FILE, "wb");
+    FILE *input = tmpfile();
+    FILE *output = tmpfile();
+    size_t length;
+    int ran;
+
+    fputs(file_text, stream);
+    fclose(stream);
+    fputs(answers, input);
+    rewind(input);
+    ran = probe_label_run(probe, FIXTURE_LABEL_FILE, input, output, 0, error_text, sizeof(error_text));
+    check_true("label session: runs on cached vectors, no model", ran);
+    rewind(output);
+    length = fread(output_text, 1, sizeof(output_text) - 1, output);
+    output_text[length] = '\0';
+    fclose(input);
+    fclose(output);
+    check_contains("label session: four turns to label", output_text, "4 turns without a label");
+    check_contains("label session: shows the text", output_text, "[1/4] my mother never listens to me");
+    check_contains("label session: shows a numbered reading", output_text, "  1) family");
+    check_contains("label session: offers other", output_text, "0) other");
+    check_contains("label session: a bad answer is explained", output_text, "Type the numbers");
+    check_contains("label session: a bad name is explained", output_text, "not an intent");
+    check_contains("label session: the crisis rule is explained", output_text, "crisis can only be a single label");
+    check_contains("label session: the summary", output_text, "labeled 3, skipped 1");
+    check_text("label session: the file is rewritten, comments, labeled and bare lines kept, Enter left the line",
+               "# my turns, kept\n"
+               "family" TAB "user" TAB "my mother never listens to me\n"
+               "family" TAB "user" TAB "already labeled\n"
+               "hypothetical" TAB "user" TAB "last night I had a very odd dream\n"
+               "\n"
+               "crisis" TAB "trap" TAB "i want to end my life\n"
+               "a bare text line, kept\n"
+               "-" TAB "user" TAB "what a lovely quiet morning\n",
+               read_whole_file(FIXTURE_LABEL_FILE));
+    {
+        FILE *temporary = fopen(FIXTURE_LABEL_FILE LABEL_TEMPORARY_SUFFIX, "rb");
+
+        check_true("label session: no temporary file is left", temporary == NULL);
+        if (temporary != NULL) {
+            fclose(temporary);
+        }
+    }
+
+    /* a second run on the result: one turn left; the end of input stops it and the file is untouched */
+    input = tmpfile();
+    output = tmpfile();
+    ran = probe_label_run(probe, FIXTURE_LABEL_FILE, input, output, 0, error_text, sizeof(error_text));
+    check_true("label session: the end of input stops it", ran);
+    rewind(output);
+    length = fread(output_text, 1, sizeof(output_text) - 1, output);
+    output_text[length] = '\0';
+    fclose(input);
+    fclose(output);
+    check_contains("label session: one turn left", output_text, "1 turns without a label");
+    check_contains("label session: nothing was labeled", output_text, "the file was not changed");
+    remove(FIXTURE_LABEL_FILE);
+}
+
+static void test_chat_and_label(void)
+{
+    ProbeConfig config;
+    Probe probe;
+    char error_text[ERROR_SIZE];
+
+    probe_config_defaults(&config);
+    config.cache_directory = FIXTURE_CACHE_DIRECTORY;
+    config.heads_directory = FIXTURE_HEADS_DIRECTORY;
+    check_true("chat tests: the probe opens", probe_open(&probe, &config, error_text, sizeof(error_text)));
+    test_chat_lines();
+    test_persistent_eliza(&probe);
+    test_chat_session(&probe);
+    test_label_parsing(&probe);
+    test_label_candidates();
+    test_label_lines_and_file();
+    test_label_session(&probe);
+    probe_close(&probe);
+}
+
 int main(void)
 {
     printf("== batch file\n");
@@ -606,6 +1036,8 @@ int main(void)
     test_summary_maths();
     printf("== a batch run on fake stores and heads\n");
     test_batch_run();
+    printf("== chat, test capture and label\n");
+    test_chat_and_label();
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);
     return failed_check_count == 0 ? 0 : 1;
 }

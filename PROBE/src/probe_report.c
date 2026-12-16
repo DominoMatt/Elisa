@@ -202,6 +202,28 @@ void report_print_turn(FILE *out,
     fprintf(out, "\n");
 }
 
+void report_print_turn_timing(FILE *out, const ProbeStats *stats, int use_standin)
+{
+    size_t model_index;
+
+    fprintf(out, "  time: eliza %.2f s", stats->eliza_milliseconds / MS_PER_SECOND);
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        const ProbeModelStats *model_stats = &stats->models[model_index];
+
+        fprintf(out, " | %s %.2f s %s", probe_model_name(model_index), model_stats->total_milliseconds / MS_PER_SECOND,
+                model_stats->was_loaded ? "loaded" : "cached");
+    }
+    fprintf(out, " | replies %.2f s", stats->replies.total_milliseconds / MS_PER_SECOND);
+    if (!use_standin) {
+        fprintf(out, " (step 3 off)");
+    } else if (stats->replies.model_was_loaded) {
+        fprintf(out, " (distilbert loaded for word vectors)");
+    } else {
+        fprintf(out, " (no model)");
+    }
+    fprintf(out, "\n\n");
+}
+
 /* ------------------------------------------------------------------ */
 /* The summary                                                          */
 /* ------------------------------------------------------------------ */

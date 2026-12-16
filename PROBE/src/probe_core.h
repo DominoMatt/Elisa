@@ -33,6 +33,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "eliza.h"
 #include "model_profile.h"
 #include "probe_summary.h"
 #include "router_api.h"
@@ -135,6 +136,7 @@ typedef struct {
 /* One conversation per column that answers with replies. */
 typedef struct {
     ReplyContext contexts[PROBE_REPLY_COLUMN_COUNT];   /* index = column - 1 */
+    ElizaEngine *eliza_engine;   /* NULL: the ELIZA column uses a fresh engine per turn (a batch) */
     int is_open;
 } ProbeConversations;
 
@@ -143,6 +145,15 @@ int probe_conversations_open(const Probe *probe,
                              ProbeConversations *conversations,
                              char *error_text,
                              size_t error_text_size);
+
+/* Gives the ELIZA 1966 column a conversation of its own too (the interactive
+ * probe): one engine for the whole session, so its MEMORY and reassembly
+ * cycling behave as in a real chat. probe_analyse_turns then uses it. Call it
+ * after probe_conversations_open; probe_conversations_close frees it. */
+int probe_conversations_enable_persistent_eliza(const Probe *probe,
+                                                ProbeConversations *conversations,
+                                                char *error_text,
+                                                size_t error_text_size);
 
 void probe_conversations_close(ProbeConversations *conversations);
 

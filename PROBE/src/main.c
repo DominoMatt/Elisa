@@ -10,11 +10,13 @@
  *   probe cascadetune  cross-validation on the training set: the cascade's thresholds
  *   probe cascadeeval  the cascade simulated on the test set (no model loaded)
  *   probe batch   a file of turns through every column, with replies and a summary
+ *   probe chat    the interactive probe (also what plain `probe` starts); --test saves the turns
+ *   probe label   gives labels to the unlabeled turns of a batch file
  *
  * `probe train` is reserved for the later DOCTOR training mode; the head
  * training command is `probe heads`.
  *
- * Only embed, route, reply, cascade and batch load an encoder. Each model is
+ * Only embed, route, reply, cascade, batch, chat and label load an encoder. Each model is
  * freed before the next one is loaded, and the memory gate checks free RAM
  * before every load. */
 
@@ -36,10 +38,9 @@
 #include "router_crisis.h"
 #include "router_eval.h"
 #include "probe_batch.h"
+#include "probe_chat.h"
 #include "probe_core.h"
-#include "probe_report.h"
-#include "probe_batch.h"
-#include "probe_core.h"
+#include "probe_label.h"
 #include "probe_report.h"
 #include "router_head.h"
 #include "router_reply.h"
@@ -121,6 +122,7 @@ typedef struct {
     unsigned long epochs;
     int rebuild;                      /* embed: delete the store first */
     int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
+    int test_capture;                 /* chat: save the typed turns as held-out test turns */
     double threshold;
     const char *texts[MAX_ROUTE_TEXTS];
     size_t text_count;
@@ -139,7 +141,8 @@ static void print_usage(const char *program_name)
     printf("       %s cascadetune [--epochs N]\n", program_name);
     printf("       %s cascadeeval\n", program_name);
     printf("       %s batch FILE [--script NAME] [--no-standin] [--out FILE]\n", program_name);
-    printf("       %s batch FILE [--script NAME] [--no-standin] [--out FILE]\n", program_name);
+    printf("       %s [chat] [--script NAME] [--no-standin] [--test]\n", program_name);
+    printf("       %s label FILE [--script NAME]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
     printf("vector, a logistic-regression head (BACKPROP's softmax network with no hidden\n");
@@ -169,6 +172,11 @@ static void print_usage(const char *program_name)
     printf("  batch   run every turn of FILE through ELIZA 1966, minilm, e5, distilbert and the cascade, one model at a\n");
     printf("          time, with the reply of each column, time and peak RAM per model and (when the lines carry\n");
     printf("          labels) accuracy per column and per tag. A line is a text, or labels<TAB>tag<TAB>text\n");
+    printf("  chat    the interactive probe (also what plain %s starts): type turns, see all five columns, each\n", program_name);
+    printf("          column one conversation for the whole session. :quit, :reset, :help. Run it, like every\n");
+    printf("          command that may load a model, as: flock ../.model.lock %s chat\n", program_name);
+    printf("  label   for each line \"-<TAB>tag<TAB>text\" of FILE, show the readings of the three models and ask for the\n");
+    printf("          label (numbers such as 2 1, 0 and an intent name, or Enter to skip); the file is rewritten safely\n");
     printf("\n");
     printf("Options:\n");
     printf("  --model NAME       minilm, e5, distilbert or all (default: all)\n");
@@ -188,6 +196,7 @@ static void print_usage(const char *program_name)
     printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --out FILE         batch: also write the report to FILE\n");
+    printf("  --test             chat: save each typed turn (never a crisis turn) to logs/SCRIPT/user_test.txt, held out\n");
     printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
     printf("  --help             show this text\n");
 }
@@ -328,6 +337,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->rebuild = 1;
         } else if (strcmp(argument, "--no-standin") == 0) {
             options->no_standin = 1;
+        } else if (strcmp(argument, "--test") == 0) {
+            options->test_capture = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
             fprintf(stderr, "unknown option %s (try --help)\n", argument);
             return -1;
@@ -3005,6 +3016,66 @@ cleanup_turns:
 }
 
 /* ------------------------------------------------------------------ */
+/* chat and label                                                       */
+/* ------------------------------------------------------------------ */
+
+static int command_chat(const Options *options)
+{
+    ProbeConfig config;
+    ProbeChatOptions chat_options;
+    Probe probe;
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+    int succeeded;
+
+    if (options->text_count != 0) {
+        fprintf(stderr, "chat reads its turns from the keyboard or a pipe, not from the command line (try --help)\n");
+        return 2;
+    }
+    build_probe_config(options, &config);
+    /* a turn reports its own times, so the batch's progress lines would only be noise */
+    config.progress = NULL;
+    if (!probe_open(&probe, &config, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 1;
+    }
+    probe_chat_defaults(&chat_options);
+    chat_options.use_standin = !options->no_standin;
+    chat_options.show_prompt = probe_chat_stdin_is_terminal();
+    chat_options.save_test_turns = options->test_capture;
+    succeeded = probe_chat_run(&probe, &chat_options, stdin, stdout, error_text, sizeof(error_text));
+    if (!succeeded) {
+        fprintf(stderr, "chat: %s\n", error_text);
+    }
+    probe_close(&probe);
+    return succeeded ? 0 : 1;
+}
+
+static int command_label(const Options *options)
+{
+    ProbeConfig config;
+    Probe probe;
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+    int succeeded;
+
+    if (options->text_count != 1) {
+        fprintf(stderr, "label needs exactly one FILE (try --help)\n");
+        return 2;
+    }
+    build_probe_config(options, &config);
+    if (!probe_open(&probe, &config, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 1;
+    }
+    succeeded = probe_label_run(&probe, options->texts[0], stdin, stdout, probe_chat_stdin_is_terminal(), error_text,
+                                sizeof(error_text));
+    if (!succeeded) {
+        fprintf(stderr, "label: %s\n", error_text);
+    }
+    probe_close(&probe);
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
 
 int main(int argc, char **argv)
 {
@@ -3018,8 +3089,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (options.command == NULL) {
-        print_usage(argv[0]);
-        return 2;
+        return command_chat(&options);
     }
     if (strcmp(options.command, "embed") == 0) {
         if (options.model_name == NULL) {
@@ -3066,6 +3136,12 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "batch") == 0) {
         return command_batch(&options);
     }
-    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval or batch; try --help)\n", options.command);
+    if (strcmp(options.command, "chat") == 0) {
+        return command_chat(&options);
+    }
+    if (strcmp(options.command, "label") == 0) {
+        return command_label(&options);
+    }
+    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, batch, chat or label; try --help)\n", options.command);
     return 2;
 }

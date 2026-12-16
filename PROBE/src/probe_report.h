@@ -51,6 +51,11 @@ void report_print_turn(FILE *out,
                        const ProbeTurnResult *result,
                        size_t turn_number);
 
+/* One line after an interactive turn: the time of each model's phase and
+ * whether it had to load ("cached" = every vector was in the store), then
+ * the replies phase. */
+void report_print_turn_timing(FILE *out, const ProbeStats *stats, int use_standin);
+
 void report_print_summary(FILE *out,
                           const Probe *probe,
                           const BatchTurnSet *turns,
