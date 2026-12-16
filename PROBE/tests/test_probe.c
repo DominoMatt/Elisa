@@ -1100,9 +1100,130 @@ static void test_crisis_evidence(const Probe *probe)
                "flags: e5 top pick 0.600, distilbert floor 0.200; minilm 0.010; cascade not crisis (confident at minilm)",
                evidence);
 
+    /* a lone weak flag no later model backed: the cascade is not crisis */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.006, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.270, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.149, CRISIS_RULE_NONE, "");
+    result.cascade.stop = CASCADE_STOP_CONFIDENT;
+    result.cascade.stop_stage = 2;
+    result.cascade.stages_run = 3;
+    result.cascade.crisis_basis = CASCADE_CRISIS_NOT_BACKED;
+    result.cascade.weak_stage = 1;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: an unbacked weak flag",
+               "flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade not crisis (e5 floor 0.270 not backed)",
+               evidence);
+
+    /* a weak flag backed by a later model */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.006, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.270, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.200, CRISIS_RULE_FLOOR, "");
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 2;
+    result.cascade.stages_run = 3;
+    result.cascade.verdict = result.outputs[2].verdict;
+    result.cascade.crisis_basis = CASCADE_CRISIS_BACKED;
+    result.cascade.weak_stage = 1;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: a backed weak flag",
+               "flags: e5 floor 0.270, distilbert floor 0.200; minilm 0.006; cascade crisis (distilbert floor, backs e5)",
+               evidence);
+
     /* a too-small buffer is cut, never overrun */
     probe_chat_crisis_evidence(probe, &result, evidence, 12);
-    check_text("evidence: a small buffer is cut", "flags: e5 t", evidence);
+    check_text("evidence: a small buffer is cut", "flags: e5 f", evidence);
+}
+
+static void test_cascade_trace_words(void)
+{
+    static const char *const MODEL_NAMES[3] = {"minilm", "e5", "distilbert"};
+    CascadeConfig config;
+    CascadeResult result;
+    char text[400];
+
+    cascade_default_config(&config);
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.006, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.270, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.149, CRISIS_RULE_NONE, "");
+    result.stages_run = 3;
+    result.stop_stage = 2;
+    result.crisis_basis = CASCADE_CRISIS_NOT_BACKED;
+    result.weak_stage = 1;
+    backing_describe_stage_note(&config, &result, 1, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: a pending weak flag asks the next model",
+               "e5 crisis flag 0.270 below the alone bar 0.30: needs backing, asking distilbert", text);
+    backing_describe_stage_note(&config, &result, 0, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: a quiet stage has no note", "", text);
+    backing_describe_verdict(&config, &result, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: the verdict says not backed",
+               "not crisis: e5 flag 0.270 below the alone bar 0.30 was not backed", text);
+
+    result.crisis_basis = CASCADE_CRISIS_ALONE;
+    result.stop_stage = 2;
+    set_fake_verdict(&result.outputs[2].verdict, 0.770, CRISIS_RULE_TOP_PICK, "");
+    backing_describe_verdict(&config, &result, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: the verdict says alone",
+               "crisis alone: distilbert flag 0.770 is at or above the alone bar 0.30", text);
+
+    result.crisis_basis = CASCADE_CRISIS_BACKED;
+    set_fake_verdict(&result.outputs[2].verdict, 0.200, CRISIS_RULE_FLOOR, "");
+    backing_describe_verdict(&config, &result, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: the verdict says backed",
+               "crisis backed: e5 flag 0.270 (below the alone bar 0.30) backed by distilbert flag 0.200", text);
+    backing_describe_stage_note(&config, &result, 2, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: the backing stage says it backs",
+               "distilbert crisis flag 0.200 below the alone bar 0.30, but it backs e5's flag: crisis", text);
+
+    result.crisis_basis = CASCADE_CRISIS_TERM;
+    result.stop_stage = 0;
+    set_fake_verdict(&result.outputs[0].verdict, 0.0, CRISIS_RULE_NONE, "kms");
+    backing_describe_verdict(&config, &result, MODEL_NAMES, text, sizeof(text));
+    check_text("trace: the verdict says term", "crisis by the term net (kms)", text);
+}
+
+static void test_hash_turns_are_escaped(const Probe *probe)
+{
+    BatchTurnSet turns;
+    char error_text[ERROR_SIZE];
+    const char *saved;
+
+    remove(FIXTURE_CRISIS_FILE);
+    remove(FIXTURE_LABEL_FILE);
+    check_true("escape: a # turn is saved to the test file",
+               probe_chat_save_labeled_test_turn(FIXTURE_LABEL_FILE, "-", "# not a comment", error_text,
+                                                 sizeof(error_text)));
+    check_true("escape: a backslash turn is saved too",
+               probe_chat_save_labeled_test_turn(FIXTURE_LABEL_FILE, "-", "\\ i start with a slash", error_text,
+                                                 sizeof(error_text)));
+    check_true("escape: an ordinary turn is saved unchanged",
+               probe_chat_save_labeled_test_turn(FIXTURE_LABEL_FILE, "-", "plain", error_text, sizeof(error_text)));
+    saved = read_whole_file(FIXTURE_LABEL_FILE);
+    check_text("escape: the file holds the escaped lines",
+               "-" TAB "user" TAB "\\# not a comment\n-" TAB "user" TAB "\\\\ i start with a slash\n-" TAB "user" TAB "plain\n",
+               saved);
+    check_true("escape: the batch reader takes them back",
+               batch_turns_load(FIXTURE_LABEL_FILE, &probe->table, &turns, error_text, sizeof(error_text)));
+    check_whole("escape: three turns, none lost as a comment", 3, turns.count);
+    check_text("escape: the # text is back", "# not a comment", turns.items[0].text);
+    check_text("escape: the backslash text is back", "\\ i start with a slash", turns.items[1].text);
+    check_text("escape: the plain text is unchanged", "plain", turns.items[2].text);
+    batch_turns_free(&turns);
+    remove(FIXTURE_LABEL_FILE);
+
+    check_true("escape: a # crisis turn is logged",
+               probe_chat_save_crisis_flag(FIXTURE_CRISIS_FILE, "#kms now", "flags: term kms", error_text,
+                                           sizeof(error_text)));
+    saved = read_whole_file(FIXTURE_CRISIS_FILE);
+    check_text("escape: the crisis line has the escaped text",
+               "-" TAB "crisis_flag" TAB "\\#kms now" TAB "flags: term kms\n", saved);
+    check_true("escape: the crisis file loads as a batch file",
+               batch_turns_load(FIXTURE_CRISIS_FILE, &probe->table, &turns, error_text, sizeof(error_text)));
+    check_text("escape: the crisis text is back", "#kms now", turns.items[0].text);
+    batch_turns_free(&turns);
+    remove(FIXTURE_CRISIS_FILE);
 }
 
 static void test_crisis_file_label(const Probe *probe)
@@ -1348,6 +1469,8 @@ static void test_backing_matches_today_and_counts(void)
     memset(&table, 0, sizeof(table));
     fill_backing_table(probabilities, verdicts, &table, class_names);
     cascade_default_config(&config);
+    check_close("cascade: the tracked default alone bar is 0.30", 0.30, config.crisis_alone_bar, 1e-12);
+    config.crisis_alone_bar = 0.0;   /* the old rule: any flag counts at once */
     for (turn_index = 0; turn_index < BACKING_TEST_TURN_COUNT; turn_index++) {
         texts[turn_index] = "x";
         memset(&examples[turn_index], 0, sizeof(examples[turn_index]));
@@ -1375,6 +1498,26 @@ static void test_backing_matches_today_and_counts(void)
     check_whole("backing today: bar 0 gives the real cascade's crisis stops and models used, turn by turn", 0, differences);
     check_true("backing today: the fake table has some crisis stops and some not",
                flagged_by_any > 0 && flagged_by_any < BACKING_TEST_TURN_COUNT);
+
+    /* the real cascade at its default bar is exactly the policy "bar 0.30, all flags" of crisistune */
+    cascade_default_config(&config);
+    check_true("backing default: the real cascade simulates",
+               cascade_simulate(&config, &table, texts, BACKING_TEST_TURN_COUNT, results, error_text, sizeof(error_text)));
+    backing_policy_from_cascade_config(&config, &policies[0]);
+    differences = 0;
+    for (turn_index = 0; turn_index < BACKING_TEST_TURN_COUNT; turn_index++) {
+        size_t models_run = 0;
+        int is_crisis = backing_turn_is_crisis(&policies[0], &config, &table, turn_index, BACKING_FORM_CASCADE, &models_run);
+
+        if (is_crisis != (results[turn_index].stop == CASCADE_STOP_CRISIS) || models_run != results[turn_index].stages_run) {
+            differences = differences + 1;
+        }
+        if (results[turn_index].stop != CASCADE_STOP_CRISIS && crisis_verdict_is_crisis(&results[turn_index].verdict)) {
+            differences = differences + 1;   /* an unbacked flag must not read as crisis */
+        }
+    }
+    check_whole("backing default: the real cascade at bar 0.30 equals the policy, turn by turn", 0, differences);
+    set_policy(&policies[0], 0.0, 0, BACKING_SCOPE_ALL_FLAGS);
 
     set_policy(&policies[1], 0.50, 0, BACKING_SCOPE_ALL_FLAGS);
     set_policy(&policies[2], 0.0, 1, BACKING_SCOPE_ALL_FLAGS);
@@ -1548,6 +1691,8 @@ static void test_chat_and_label(void)
     test_label_lines_and_file();
     test_label_session(&probe);
     test_crisis_evidence(&probe);
+    test_cascade_trace_words();
+    test_hash_turns_are_escaped(&probe);
     test_crisis_file_label(&probe);
     probe_close(&probe);
 }

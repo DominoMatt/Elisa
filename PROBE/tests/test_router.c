@@ -2175,6 +2175,12 @@ static void test_cascade_config_file(void)
     check_close("cascade config: confidence", 0.65, config.confidence_threshold, 1e-12);
     check_close("cascade config: margin", 0.2, config.margin_threshold, 1e-12);
     check_whole("cascade config: all stages", CASCADE_MAX_STAGES, config.stage_count);
+    check_close("cascade config: no bar line gives the tracked default", CASCADE_DEFAULT_CRISIS_ALONE_BAR,
+                config.crisis_alone_bar, 1e-12);
+    check_true("cascade config: a crisis_alone_bar line parses",
+               cascade_config_parse("confidence 0.65\nmargin 0.2\ncrisis_alone_bar 0.45\n", "c.txt", &config,
+                                    error_text, sizeof(error_text)));
+    check_close("cascade config: the bar from the file", 0.45, config.crisis_alone_bar, 1e-12);
     check_true("cascade config: a missing margin is refused",
                !cascade_config_parse("confidence 0.65\n", "c.txt", &config, error_text, sizeof(error_text)));
     check_true("cascade config: a number above 1 is refused",

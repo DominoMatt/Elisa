@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "probe_batch.h"
 #include "probe_report.h"
 
 #define COMMA_AS_SPACE ','
@@ -614,6 +615,7 @@ int probe_label_run(const Probe *probe,
             }
             memcpy(text_copy, text_start, text_length);
             text_copy[text_length] = '\0';
+            batch_text_unescape(text_copy);
             text_copies[unlabeled_count] = text_copy;
             line_numbers[unlabeled_count] = line_index;
             texts[unlabeled_count] = text_copy;

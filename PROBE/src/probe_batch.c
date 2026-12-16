@@ -11,6 +11,7 @@
 
 #define TAB_CHARACTER '\t'
 #define COMMENT_CHARACTER '#'
+#define TEXT_ESCAPE_CHARACTER '\\'
 #define LABEL_SEPARATOR '|'
 #define EMPTY_FIELD_MARK "-"
 #define BATCH_MAX_FIELDS 4
@@ -20,6 +21,18 @@
 #define SHOWN_NAME_LENGTH 40
 #define MESSAGE_SIZE 200
 #define INITIAL_TURN_CAPACITY 64
+
+int batch_text_needs_escape(const char *text)
+{
+    return text[0] == COMMENT_CHARACTER || text[0] == TEXT_ESCAPE_CHARACTER;
+}
+
+void batch_text_unescape(char *text)
+{
+    if (text[0] == TEXT_ESCAPE_CHARACTER) {
+        memmove(text, text + 1, strlen(text));
+    }
+}
 
 static char *copy_text(const char *text)
 {
@@ -224,6 +237,7 @@ static int parse_turn_line(char *line,
         file_util_set_error(error_text, error_text_size, file_name, line_number, message);
         return 0;
     }
+    batch_text_unescape(text_field);
     if (text_field[0] == '\0') {
         file_util_set_error(error_text, error_text_size, file_name, line_number, "the text is empty");
         return 0;

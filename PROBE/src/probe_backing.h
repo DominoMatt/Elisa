@@ -55,6 +55,11 @@ typedef enum {
     BACKING_FLAG_NEEDS_BACKING   /* a weak model flag */
 } BackingFlag;
 
+/* The policy the real cascade uses (router_cascade.c): all flags need backing
+ * below config->crisis_alone_bar. This is the row of probe crisistune with
+ * that bar. */
+void backing_policy_from_cascade_config(const CascadeConfig *config, BackingPolicy *policy);
+
 /* What a policy makes of one verdict. */
 BackingFlag backing_classify(const BackingPolicy *policy, const CrisisVerdict *verdict);
 
@@ -73,6 +78,30 @@ void backing_run_cascade(const BackingPolicy *policy,
                          const CascadeModelOutput *outputs,
                          size_t stage_count,
                          BackingCascadeOutcome *outcome);
+
+/* Words for a trace of the real cascade (CascadeResult). model_names has one
+ * name per stage. Both write "" when there is nothing to say.
+ *
+ * stage note: for a stage that ran with a weak flag (below the alone bar):
+ *   "e5 crisis flag 0.270 below the alone bar 0.30: needs backing, asking distilbert"
+ *   "distilbert crisis flag 0.200 below the alone bar 0.30, but it backs e5's flag: crisis"
+ *   "distilbert crisis flag 0.200 below the alone bar 0.30: not backed, no model left to ask"
+ * verdict: how the crisis was decided, the line that ends a trace:
+ *   "crisis alone: distilbert flag 0.770 is at or above the alone bar 0.30"
+ *   "crisis by the term net (kms)"
+ *   "crisis backed: e5 flag 0.270 (below the alone bar 0.30) backed by distilbert flag 0.200"
+ *   "not crisis: e5 flag 0.270 below the alone bar 0.30 was not backed"  */
+void backing_describe_stage_note(const CascadeConfig *config,
+                                 const CascadeResult *result,
+                                 size_t stage_index,
+                                 const char *const *model_names,
+                                 char *out,
+                                 size_t out_size);
+void backing_describe_verdict(const CascadeConfig *config,
+                              const CascadeResult *result,
+                              const char *const *model_names,
+                              char *out,
+                              size_t out_size);
 
 typedef struct {
     size_t text_count;

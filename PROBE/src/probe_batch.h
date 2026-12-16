@@ -72,4 +72,15 @@ size_t batch_turns_labeled_count(const BatchTurnSet *set);
 /* 1 when the turn has a label and predicted_index is any of its labels. */
 int batch_turn_label_matches(const BatchTurn *turn, size_t predicted_index);
 
+/* A text that starts with "#" would read as a comment in a text-only line, so
+ * the files probe chat --test writes (user_test.txt, crisis_flags.txt) store
+ * it with a leading backslash. A text that itself starts with a backslash gets
+ * one more, so the escape is reversible: a writer puts BATCH_TEXT_ESCAPE in
+ * front of a text for which batch_text_needs_escape is 1; batch_text_unescape
+ * (in place) removes one leading backslash. The batch reader and probe label
+ * unescape the text field. */
+#define BATCH_TEXT_ESCAPE "\\"
+int batch_text_needs_escape(const char *text);
+void batch_text_unescape(char *text);
+
 #endif

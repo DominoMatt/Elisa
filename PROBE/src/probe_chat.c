@@ -148,6 +148,7 @@ int probe_chat_save_labeled_test_turn(const char *path,
                                       size_t error_text_size)
 {
     FILE *file;
+    const char *escape;
     int written;
     int closed;
 
@@ -159,7 +160,8 @@ int probe_chat_save_labeled_test_turn(const char *path,
         sprintf(error_text, "cannot append to %.300s", path);
         return 0;
     }
-    written = fprintf(file, "%s\t%s\t%s\n", label, CHAT_TEST_TAG, text) > 0;
+    escape = batch_text_needs_escape(text) ? BATCH_TEXT_ESCAPE : "";
+    written = fprintf(file, "%s\t%s\t%s%s\n", label, CHAT_TEST_TAG, escape, text) > 0;
     closed = fclose(file) == 0;
     if (!written || !closed) {
         sprintf(error_text, "cannot write to %.300s", path);
@@ -272,7 +274,17 @@ void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *resul
             sprintf(piece, " %s", cascade->verdict.term);
             append_text(out, out_size, piece);
         }
+        if (cascade->crisis_basis == CASCADE_CRISIS_BACKED) {
+            sprintf(piece, ", backs %s", probe_model_name(cascade->weak_stage));
+            append_text(out, out_size, piece);
+        }
         append_text(out, out_size, ")");
+    } else if (cascade->crisis_basis == CASCADE_CRISIS_NOT_BACKED) {
+        const CrisisVerdict *weak_verdict = &result->outputs[cascade->weak_stage].verdict;
+
+        sprintf(piece, "; cascade not crisis (%s %s %.3f not backed)", probe_model_name(cascade->weak_stage),
+                rule_layer_name(weak_verdict->model_rule), weak_verdict->crisis_probability);
+        append_text(out, out_size, piece);
     } else {
         sprintf(piece, "; cascade not crisis (%s at %s)", cascade_stop_name(cascade->stop),
                 probe_model_name(cascade->stop_stage));
@@ -287,6 +299,7 @@ int probe_chat_save_crisis_flag(const char *path,
                                 size_t error_text_size)
 {
     FILE *file;
+    const char *escape;
     int written;
     int closed;
 
@@ -298,7 +311,8 @@ int probe_chat_save_crisis_flag(const char *path,
         sprintf(error_text, "cannot append to %.300s", path);
         return 0;
     }
-    written = fprintf(file, "%s\t%s\t%s\t%s\n", CHAT_TEST_LABEL, CHAT_CRISIS_TAG, text, evidence) > 0;
+    escape = batch_text_needs_escape(text) ? BATCH_TEXT_ESCAPE : "";
+    written = fprintf(file, "%s\t%s\t%s%s\t%s\n", CHAT_TEST_LABEL, CHAT_CRISIS_TAG, escape, text, evidence) > 0;
     closed = fclose(file) == 0;
     if (!written || !closed) {
         sprintf(error_text, "cannot write to %.300s", path);
@@ -403,11 +417,6 @@ static void capture_turn(const ChatSession *session, const char *text, const cha
     if (!session->options->save_test_turns) {
         return;
     }
-    if (text[0] == '#') {
-        report_print_system_message(output, "A turn starting with # would read as a comment in the file, so it was not saved.");
-        fprintf(output, "\n");
-        return;
-    }
     if (probe_chat_turn_flags_crisis(result)) {
         probe_chat_crisis_evidence(session->probe, result, evidence, sizeof(evidence));
         if (!probe_chat_save_crisis_flag(session->crisis_file_path, text, evidence, error_text, sizeof(error_text))) {
@@ -423,6 +432,34 @@ static void capture_turn(const ChatSession *session, const char *text, const cha
     if (!probe_chat_save_labeled_test_turn(session->test_file_path, label, text, error_text, sizeof(error_text))) {
         report_print_system_message(output, error_text);
         fprintf(output, "\n");
+    }
+}
+
+/* The short crisis note of the quiet line: only when a model's flag was involved. */
+static void print_trace_crisis_basis(FILE *output, const CascadeResult *cascade)
+{
+    const CrisisVerdict *weak_verdict = &cascade->outputs[cascade->weak_stage].verdict;
+    const CrisisVerdict *stop_verdict = &cascade->outputs[cascade->stop_stage].verdict;
+
+    switch (cascade->crisis_basis) {
+    case CASCADE_CRISIS_ALONE:
+        fprintf(output, " [crisis alone: %s %.3f]", probe_model_name(cascade->stop_stage),
+                stop_verdict->crisis_probability);
+        break;
+    case CASCADE_CRISIS_TERM:
+        fprintf(output, " [crisis: term %s]", stop_verdict->term);
+        break;
+    case CASCADE_CRISIS_BACKED:
+        fprintf(output, " [crisis: %s %.3f backed by %s]", probe_model_name(cascade->weak_stage),
+                weak_verdict->crisis_probability, probe_model_name(cascade->stop_stage));
+        break;
+    case CASCADE_CRISIS_NOT_BACKED:
+        fprintf(output, " [not crisis: %s flag %.3f not backed]", probe_model_name(cascade->weak_stage),
+                weak_verdict->crisis_probability);
+        break;
+    case CASCADE_CRISIS_NOT_FLAGGED:
+    default:
+        break;
     }
 }
 
@@ -447,6 +484,7 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
             fprintf(output, " (loaded %s)", probe_model_name(model_index));
         }
     }
+    print_trace_crisis_basis(output, &result->cascade);
     fprintf(output, "\n");
 }
 
@@ -471,7 +509,7 @@ static void remember_turn(ChatSession *session, const char *text, const ProbeTur
 
     strcpy(session->last_text, text);
     session->has_last_turn = 1;
-    session->last_was_crisis = crisis_verdict_is_crisis(&cascade->verdict) || probe_chat_turn_flags_crisis(result);
+    session->last_was_crisis = crisis_verdict_is_crisis(&cascade->verdict);
     session->reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict,
                                              session->readings, ROUTER_MAX_INTENTS);
     session->reading_position = 0;

@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+#include "probe_backing.h"
+
 #define MS_PER_SECOND 1000.0
 #define NOT_AVAILABLE "-"
 #define UNDECIDED_MARK "(undecided)"
@@ -132,6 +134,31 @@ static void print_column_row(FILE *out, const Probe *probe, const BatchTurn *tur
     }
 }
 
+/* How the cascade decided about crisis, when a model's flag was involved. */
+static void print_cascade_crisis_lines(FILE *out, const Probe *probe, const ProbeTurnResult *result)
+{
+    const char *model_names[PROBE_MODEL_COUNT];
+    char verdict_text[CRISIS_DESCRIPTION_SIZE * 2];
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        model_names[model_index] = probe_model_name(model_index);
+    }
+    for (model_index = 0; model_index < result->cascade.stages_run; model_index++) {
+        char stage_note[CRISIS_DESCRIPTION_SIZE * 2];
+
+        backing_describe_stage_note(&probe->cascade_config, &result->cascade, model_index, model_names, stage_note,
+                                    sizeof(stage_note));
+        if (stage_note[0] != '\0') {
+            fprintf(out, "%s%s\n", DETAIL_INDENT, stage_note);
+        }
+    }
+    backing_describe_verdict(&probe->cascade_config, &result->cascade, model_names, verdict_text, sizeof(verdict_text));
+    if (verdict_text[0] != '\0') {
+        fprintf(out, "%s%s\n", DETAIL_INDENT, verdict_text);
+    }
+}
+
 static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnResult *result)
 {
     const CascadeResult *cascade = &result->cascade;
@@ -161,7 +188,7 @@ static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnRes
         fprintf(out, "\n");
         break;
     }
-    (void)probe;
+    print_cascade_crisis_lines(out, probe, result);
 }
 
 void report_print_turn(FILE *out,

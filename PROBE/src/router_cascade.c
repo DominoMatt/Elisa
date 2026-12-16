@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "file_util.h"
+#include "probe_backing.h"
 #include "router_cascade.h"
 
 #define CASCADE_CONFIG_LINE_SIZE 256
@@ -13,6 +14,7 @@ void cascade_default_config(CascadeConfig *config)
     config->stage_count = CASCADE_MAX_STAGES;
     config->confidence_threshold = CASCADE_DEFAULT_CONFIDENCE;
     config->margin_threshold = CASCADE_DEFAULT_MARGIN;
+    config->crisis_alone_bar = CASCADE_DEFAULT_CRISIS_ALONE_BAR;
 }
 
 const char *cascade_stop_name(CascadeStop stop)
@@ -64,8 +66,12 @@ static int parse_threshold_line(const char *line, const char *file_name, int lin
         *found_margin = 1;
         return 1;
     }
+    if (strcmp(key, CASCADE_CONFIG_CRISIS_BAR_KEY) == 0) {
+        config->crisis_alone_bar = value;
+        return 1;
+    }
     file_util_set_error(error_text, error_text_size, file_name, line_number,
-                        "expected \"confidence\" or \"margin\"");
+                        "expected \"confidence\", \"margin\" or \"crisis_alone_bar\"");
     return 0;
 }
 
@@ -265,20 +271,90 @@ static void copy_choices(const CascadeModelOutput *output, CascadeResult *result
     result->choice_count = output->choice_count;
 }
 
+/* The earlier stage whose crisis flag is below the alone bar (needs backing),
+ * if any. Returns 1 and sets weak_stage when there is one. */
+static int find_earlier_weak_stage(const BackingPolicy *policy,
+                                   const CascadeResult *result,
+                                   size_t stage_index,
+                                   size_t *weak_stage)
+{
+    size_t earlier_stage;
+
+    for (earlier_stage = 0; earlier_stage < stage_index; earlier_stage++) {
+        BackingFlag earlier_flag = backing_classify(policy, &result->outputs[earlier_stage].verdict);
+
+        if (earlier_flag == BACKING_FLAG_NEEDS_BACKING) {
+            *weak_stage = earlier_stage;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The crisis part of the stopping rules. Returns 1 when the turn is a crisis
+ * (the stop fields are filled); 0 when the other rules go on. A weak flag
+ * that nothing backs yet is recorded in result->weak_stage and
+ * *weak_flag_is_pending is set: the cascade must not stop on it. */
+static int crisis_stops_here(const CascadeConfig *config,
+                             CascadeResult *result,
+                             size_t stage_index,
+                             int *weak_flag_is_pending)
+{
+    const CascadeModelOutput *output = &result->outputs[stage_index];
+    BackingPolicy policy;
+    BackingFlag flag;
+    size_t weak_stage = 0;
+    int has_earlier_weak_flag;
+
+    backing_policy_from_cascade_config(config, &policy);
+    flag = backing_classify(&policy, &output->verdict);
+    has_earlier_weak_flag = find_earlier_weak_stage(&policy, result, stage_index, &weak_stage);
+    *weak_flag_is_pending = has_earlier_weak_flag;
+    if (has_earlier_weak_flag) {
+        result->weak_stage = weak_stage;
+        result->crisis_basis = CASCADE_CRISIS_NOT_BACKED;
+    }
+    if (flag == BACKING_FLAG_ALONE) {
+        result->crisis_basis = output->verdict.term[0] != '\0' ? CASCADE_CRISIS_TERM : CASCADE_CRISIS_ALONE;
+        result->stop = CASCADE_STOP_CRISIS;
+        copy_choices(output, result);
+        return 1;
+    }
+    if (flag != BACKING_FLAG_NEEDS_BACKING) {
+        return 0;
+    }
+    if (has_earlier_weak_flag) {
+        result->crisis_basis = CASCADE_CRISIS_BACKED;
+        result->stop = CASCADE_STOP_CRISIS;
+        copy_choices(output, result);
+        return 1;
+    }
+    result->weak_stage = stage_index;
+    result->crisis_basis = CASCADE_CRISIS_NOT_BACKED;
+    *weak_flag_is_pending = 1;
+    return 0;
+}
+
 /* Called after stage_index has answered. Returns 1 and fills the result's
  * stop fields when the cascade ends here. */
 static int stop_after_stage(const CascadeConfig *config, CascadeResult *result, size_t stage_index)
 {
     const CascadeModelOutput *output = &result->outputs[stage_index];
     int is_last_stage = stage_index + 1 >= config->stage_count;
+    int weak_flag_is_pending = 0;
     size_t agreeing_stage;
 
     result->stop_stage = stage_index;
     result->verdict = output->verdict;
-    if (crisis_verdict_is_crisis(&output->verdict)) {
-        result->stop = CASCADE_STOP_CRISIS;
-        copy_choices(output, result);
+    if (crisis_stops_here(config, result, stage_index, &weak_flag_is_pending)) {
         return 1;
+    }
+    if (weak_flag_is_pending && !is_last_stage) {
+        return 0;   /* an unbacked flag: the next model must be asked */
+    }
+    if (weak_flag_is_pending) {
+        /* the turn is not a crisis: this stage's own flag must not read as one */
+        result->verdict.model_rule = CRISIS_RULE_NONE;
     }
     if (output_is_confident(config, output)) {
         result->stop = CASCADE_STOP_CONFIDENT;

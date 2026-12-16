@@ -246,14 +246,19 @@ The rules:
   The first three fields are a normal batch line (label `-` until you label it). The
   4th field is the evidence: the flagging models with the layer that flagged
   (`top pick` or `floor`) and their p(crisis), a term-net hit as `term kms`, then the
-  other models' p(crisis), then the cascade's verdict (`cascade crisis (e5 floor)`, or
-  `cascade not crisis (confident at minilm)` when it never reached the flagging model).
+  other models' p(crisis), then the cascade's verdict: `cascade crisis (e5 floor)`,
+  `cascade crisis (distilbert floor, backs e5)` (a weak flag backed), `cascade not crisis
+  (e5 floor 0.270 not backed)` (a lone weak flag nothing backed), or `cascade not crisis
+  (confident at minilm)` when it never reached the flagging model.
   `probe batch` and `probe label` read these 4-field lines (the note is ignored for
   scoring and kept on rewrite). Label them with `probe label logs/doctor/crisis_flags.txt`:
   `crisis` (a single label) for a true flag, or the real intent for a false alarm.
   Crisis is never offered as an A-or-B choice. (The turn's vector is still added to
   `cache/*.store` like any turn the models read.)
-- A turn starting with `#` is not saved (the file format reads it as a comment).
+- A turn starting with `#` is saved with a leading backslash (`\# my text`), so a
+  text-only line cannot be read as a comment; a turn starting with a backslash gets one
+  more. `probe batch` and `probe label` remove one leading backslash when they read the
+  text, so they see the original turn. The same escape is used in `crisis_flags.txt`.
   Tabs typed in a turn become spaces (the format is tab-separated).
 - When a turn was asked about, it is written after the answer, and its label is the
   intent the person picked (`why<TAB>user<TAB>...`, they named it in their own
@@ -284,19 +289,53 @@ Comment lines, blank lines, labeled lines and bare-text lines are kept exactly.
 FILE is rewritten in place safely: written to `FILE.tmp`, then renamed over FILE.
 The result is a normal batch file: `probe batch FILE` scores it.
 
+## Crisis in the cascade: a weak lone flag needs backing
+
+(User decision 2026-12-16.) In the cascade (`probe chat`, `probe cascade`, the cascade
+column of `probe batch`, `probe cascadeeval`):
+
+- the **term net** is crisis at once, always;
+- a model's own flag (top pick or floor) counts on its own only when that model's
+  p(crisis) is at least the **alone bar, 0.30** (`CASCADE_DEFAULT_CRISIS_ALONE_BAR` in
+  `src/router_cascade.h`, tracked in git);
+- a weaker flag **needs backing**: a later model's crisis flag of any strength. It does
+  not stop the cascade: the next model runs, however confident; at the last model with no
+  backing the turn is not crisis.
+
+Why: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
+the cascade's false alarms from 28 (the old rule: any flag counts at once) to 18 of 427 (the
+train cross-validation: 93 to 65 of 1302, recall 95 to 94 of 102), at 1.318 models per
+turn instead of 1.278, which `probe cascadeeval` now prints. The code is `src/probe_backing.[ch]`, the same one `crisistune` measures
+(`backing_policy_from_cascade_config`), called by `src/router_cascade.c`.
+
+The bar can be set in `heads/cascade.SCRIPT.txt` with an optional line `crisis_alone_bar
+0.30`; when the line is absent the tracked default applies (`cascadetune` does not write
+it). A bar of 0 is the old rule. **Single-model use keeps the floor 0.15 unchanged**: each
+model's own column in `probe batch` and `probe chat`, `probe reply --model X`,
+`probe route`.
+
+Traces say how a crisis was decided. `probe cascade` and the batch report print, for a
+weak flag, `e5 crisis flag 0.270 below the alone bar 0.30: needs backing, asking
+distilbert`, and a final line: `crisis alone: ...`, `crisis by the term net (...)`,
+`crisis backed: e5 flag ... backed by distilbert flag ...` or `not crisis: e5 flag 0.270
+below the alone bar 0.30 was not backed`. The quiet chat line ends with a short bracket
+(`[crisis alone: distilbert 0.770]`, `[not crisis: e5 flag 0.270 not backed]`). Logging for
+review is unchanged: any column that flags a crisis goes to `crisis_flags.txt`.
+
 ## probe crisistune: does a lone crisis flag need backing?
 
     ./probe crisistune [--epochs N]
 
 No model is loaded; it measures only (no default is changed, nothing is written).
-Today any one model's flag (top pick or floor) is a crisis at once. The policy
-family: a term-net hit is always crisis; a model's own flag counts **alone** when its
+The old rule was that any one model's flag (top pick or floor) is a crisis at once (row
+"old rule"); the cascade now uses the row marked `<- cascade now` (bar 0.30, see above).
+The policy family: a term-net hit is always crisis; a model's own flag counts **alone** when its
 p(crisis) is at or above a **bar**, otherwise it needs **backing**, another model whose
 verdict is also crisis (floor or top pick). In the cascade an unbacked flag does not
 stop it (the next model runs, however confident); at the last model without backing
 the turn is not crisis. The sweep: bar 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70,
 0.80, 0.90, never alone, plus the same with only floor hits needing backing
-("floor-only"), against `today` (bar 0). Both the cascade and the all-three-models form
+("floor-only"), against the old rule (bar 0). Both the cascade and the all-three-models form
 are scored on train (5-fold cross-validation, heads trained on the other folds) and on
 the test set: crisis recall, false alarms (count and rate of the non-crisis turns) and
 the models used per turn. A second table gives each model alone (term net on, top pick

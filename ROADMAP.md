@@ -219,8 +219,10 @@ what's best where.
   never offered as an A-or-B choice. User's rule (2026-12-16): one model
   alone is enough when it is reasonably certain; only a low-confidence lone
   flag needs backing (a second model or the term net). The "reasonably
-  certain" bar is measured next (`probe crisistune`), keeping test recall
-  16/16, and the user picks it.
+  certain" bar was measured by `probe crisistune` and the user chose
+  **0.30** (2026-12-16): in the cascade a lone model's flag counts alone at
+  p(crisis) >= 0.30, below that it needs backing. Test: 16/16 crises, false
+  alarms 28 -> 18. Single-model floors stay 0.15.
 
 ### 9. GATE/: the learned gate
 
@@ -396,6 +398,17 @@ RAG, retrieval-augmented generation, on this machine:
 - The "G" in RAG, a small local generative model that writes the answer
   from the passages, is the open llama.cpp question: fluency at the cost
   of transparency. Undecided.
+
+### Tuning to a person's own idioms and dialect (user, 2026-12-16)
+
+The pieces already make this a loop anyone can run on their own machine:
+talk in `probe chat --test`, label the saved turns and the crisis flags
+with `probe label`, and the misses show which idioms the models do not
+know ("under the weather" read as feeling good). New training lines for
+those idioms, written separately from the held-out turns, retrain the
+heads in seconds (`probe heads`) with the encoders unchanged. No cloud,
+no big model training: a local head tuned to how one person or one
+community talks. Keep the held-out turns honest: never train on them.
 
 ### Memory for characters
 

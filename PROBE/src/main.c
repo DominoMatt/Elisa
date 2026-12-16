@@ -2338,11 +2338,13 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
     size_t rank;
     const char *reply_intent_name = CRISIS_INTENT_NAME;
     double reply_probability = 0.0;
+    char verdict_text[CRISIS_DESCRIPTION_SIZE * 2];
 
     printf("\n> %s\n", text);
     for (stage_index = 0; stage_index < result->stages_run; stage_index++) {
         const CascadeModelOutput *output = &result->outputs[stage_index];
         char crisis_text[CRISIS_DESCRIPTION_SIZE];
+        char stage_note[CRISIS_DESCRIPTION_SIZE * 2];
 
         printf("  %-10s", KNOWN_MODEL_NAMES[stage_index]);
         for (rank = 0; rank < output->choice_count && rank < CASCADE_SHOWN_CHOICES; rank++) {
@@ -2351,9 +2353,17 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
         printf("\n");
         crisis_verdict_describe(&output->verdict, crisis_text, sizeof(crisis_text));
         printf("             %s\n", crisis_text);
+        backing_describe_stage_note(config, result, stage_index, KNOWN_MODEL_NAMES, stage_note, sizeof(stage_note));
+        if (stage_note[0] != '\0') {
+            printf("             %s\n", stage_note);
+        }
     }
     printf("  models run: %lu of %d\n", (unsigned long)result->stages_run, KNOWN_MODEL_COUNT);
     print_cascade_stop(config, result);
+    backing_describe_verdict(config, result, KNOWN_MODEL_NAMES, verdict_text, sizeof(verdict_text));
+    if (verdict_text[0] != '\0') {
+        printf("  crisis verdict: %s\n", verdict_text);
+    }
     print_readings_for_choices(result->choices, result->choice_count, &result->verdict, "  ");
     if (crisis_verdict_is_crisis(&result->verdict)) {
         print_one_reply(context, text, reply_intent_name, "reply:", reply_probability, 0);
@@ -3369,7 +3379,7 @@ static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_P
     policies[policy_index].alone_bar = 0.0;
     policies[policy_index].never_alone = 0;
     policies[policy_index].scope = BACKING_SCOPE_ALL_FLAGS;
-    strcpy(labels[policy_index], "today (any flag)");
+    strcpy(labels[policy_index], "old rule (any flag, bar 0)");
     policy_index = policy_index + 1;
     for (scope_number = 0; scope_number < 2; scope_number++) {
         BackingScope scope = scope_number == 0 ? BACKING_SCOPE_ALL_FLAGS : BACKING_SCOPE_FLOORS_ONLY;
@@ -3380,6 +3390,9 @@ static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_P
             policies[policy_index].never_alone = 0;
             policies[policy_index].scope = scope;
             sprintf(labels[policy_index], "%s %.2f", prefix, CRISIS_BAR_GRID[bar_index]);
+            if (scope == BACKING_SCOPE_ALL_FLAGS && CRISIS_BAR_GRID[bar_index] == CASCADE_DEFAULT_CRISIS_ALONE_BAR) {
+                strcat(labels[policy_index], " <- cascade now");
+            }
             policy_index = policy_index + 1;
         }
         policies[policy_index].alone_bar = 0.0;

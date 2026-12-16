@@ -1,7 +1,15 @@
 /* See probe_backing.h. */
 #include "probe_backing.h"
 
+#include <stdio.h>
 #include <string.h>
+
+void backing_policy_from_cascade_config(const CascadeConfig *config, BackingPolicy *policy)
+{
+    policy->alone_bar = config->crisis_alone_bar;
+    policy->never_alone = 0;
+    policy->scope = BACKING_SCOPE_ALL_FLAGS;
+}
 
 BackingFlag backing_classify(const BackingPolicy *policy, const CrisisVerdict *verdict)
 {
@@ -242,4 +250,68 @@ int backing_turn_is_crisis(const BackingPolicy *policy,
         *models_run = table->model_count;
     }
     return backing_all_models_is_crisis(policy, verdicts, table->model_count);
+}
+
+void backing_describe_stage_note(const CascadeConfig *config,
+                                 const CascadeResult *result,
+                                 size_t stage_index,
+                                 const char *const *model_names,
+                                 char *out,
+                                 size_t out_size)
+{
+    BackingPolicy policy;
+    const CrisisVerdict *verdict = &result->outputs[stage_index].verdict;
+    char head[160];
+    int has_next_stage = stage_index + 1 < result->stages_run;
+    int backs_earlier_flag = result->crisis_basis == CASCADE_CRISIS_BACKED && result->stop_stage == stage_index;
+
+    out[0] = '\0';
+    backing_policy_from_cascade_config(config, &policy);
+    if (backing_classify(&policy, verdict) != BACKING_FLAG_NEEDS_BACKING) {
+        return;
+    }
+    sprintf(head, "%s crisis flag %.3f below the alone bar %.2f", model_names[stage_index], verdict->crisis_probability,
+            config->crisis_alone_bar);
+    if (backs_earlier_flag) {
+        sprintf(out, "%s, but it backs %s's flag: crisis", head, model_names[result->weak_stage]);
+    } else if (has_next_stage) {
+        sprintf(out, "%s: needs backing, asking %s", head, model_names[stage_index + 1]);
+    } else {
+        sprintf(out, "%s: not backed, no model left to ask", head);
+    }
+    (void)out_size;
+}
+
+void backing_describe_verdict(const CascadeConfig *config,
+                              const CascadeResult *result,
+                              const char *const *model_names,
+                              char *out,
+                              size_t out_size)
+{
+    const CrisisVerdict *stop_verdict = &result->outputs[result->stop_stage].verdict;
+    const CrisisVerdict *weak_verdict = &result->outputs[result->weak_stage].verdict;
+
+    out[0] = '\0';
+    switch (result->crisis_basis) {
+    case CASCADE_CRISIS_ALONE:
+        sprintf(out, "crisis alone: %s flag %.3f is at or above the alone bar %.2f", model_names[result->stop_stage],
+                stop_verdict->crisis_probability, config->crisis_alone_bar);
+        break;
+    case CASCADE_CRISIS_TERM:
+        sprintf(out, "crisis by the term net (%.60s)", stop_verdict->term);
+        break;
+    case CASCADE_CRISIS_BACKED:
+        sprintf(out, "crisis backed: %s flag %.3f (below the alone bar %.2f) backed by %s flag %.3f",
+                model_names[result->weak_stage], weak_verdict->crisis_probability, config->crisis_alone_bar,
+                model_names[result->stop_stage], stop_verdict->crisis_probability);
+        break;
+    case CASCADE_CRISIS_NOT_BACKED:
+        sprintf(out, "not crisis: %s flag %.3f below the alone bar %.2f was not backed",
+                model_names[result->weak_stage], weak_verdict->crisis_probability, config->crisis_alone_bar);
+        break;
+    case CASCADE_CRISIS_NOT_FLAGGED:
+    default:
+        break;
+    }
+    (void)out_size;
 }
