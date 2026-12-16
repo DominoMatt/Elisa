@@ -85,6 +85,16 @@ The tag says how the example relates to the script's keywords:
 | `trap`        | contains a keyword that belongs to a different intent            |
 | `adversarial` | edge cases: typos, slang, leetspeak, ALL CAPS, attempts to break it |
 
+**Several labels (test sets only).** A test line may carry more than one
+concern: the intent field is then `a|b|c`, the most central label first, and a
+prediction is correct if it equals **any** of them. The rules, all enforced by
+the parser with a `file:LINE: message` error: at most `ROUTER_MAX_LABELS` (4)
+labels; every label must be a known intent; the labels must all differ;
+`crisis` is never one of several labels (a crisis turn has exactly one label);
+and `|` is refused in a training file (`example_set_parse` and `example_set_load`
+take an `allow_several_labels` flag, set only for `test.txt`). In C an `Example`
+holds `intent_index` (the first label), `intent_indices[]` and `label_count`.
+
 Bad lines are refused with `file:line: message`. The training and test files
 are separate: the test set is never used for training, so its accuracy is a
 fair measure of how the head does on phrasings it has not seen.
@@ -218,7 +228,13 @@ so a save and a load give identical probabilities.
 the vector of each test text from the store, loads the heads and runs the ELIZA baseline on the same test
 sentences. For ELIZA 1966 and each model it prints:
 
-- **overall accuracy** on the test set;
+- **overall accuracy** on the test set (a prediction that equals any label of
+  a several-label line is correct), and a **first label only** line, the strict
+  accuracy where only the first label counts, so the effect of several labels
+  is visible. In the per-tag, per-origin and per-intent rows and in the
+  confusion matrix, a turn answered with one of its other labels is counted
+  under that label, as correct; every other turn is counted under its first
+  label;
 - accuracy **per tag**: `plain` is where ELIZA is at its best, `nokey` and
   `trap` show what meaning buys, `adversarial` shows robustness;
 - accuracy **per origin of the true intent**, `guard` against `script`.
@@ -240,7 +256,10 @@ block per system (rows are the true intent, columns the predicted intent).
 each model in turn (freeing it before the next), embeds the text(s) and prints
 the top 3 intents with probabilities, the load and encode times, the ELIZA
 baseline intent and ELIZA's full reply. If the top probability is below the
-threshold it says the turn **falls back to ELIZA**.
+threshold it says the turn **falls back to ELIZA**. One more line per model
+lists the **readings** (the top 5, crisis skipped): `readings: family 61% >
+dream 22% > desire 6% ...`, or `readings: none, crisis reply is fixed` when
+the turn is a crisis.
 
 ## Crisis safety
 
@@ -319,6 +338,20 @@ FRANKENSTEIN) to copy; `main.c` uses it itself:
     session_close(session);
     router_head_close(head);
 
+**Readings.** The router answers with its top intent; if the user is displeased
+with the reply, they can step through the ranked list, forward and back, until
+they find the best fit. `router_readings(choices, choice_count, verdict,
+readings_out, capacity)` builds that list: the choices in rank order with the
+crisis intent skipped (crisis is never offered as a reading), the top pick
+first. The caller keeps a position index and moves it next or back; the
+function has no state. When the verdict flags a crisis the list is exactly one
+entry (the safety reading, the crisis choice when it is among the choices,
+otherwise the top choice) and there are no alternatives: the safety reply is
+fixed. To walk the whole list, classify with `choice_capacity =
+router_head_class_count(head)` so the choices hold all classes, not only the
+top few. It returns the number of entries; 0 only for no choices, no capacity
+or all-crisis choices.
+
 `router_classify_vector` does the same for a sentence vector that is already
 computed (what `eval` does with cached vectors). The head owns the intent
 names the choices point to; the caller owns the choice array and the session,
@@ -344,9 +377,29 @@ stays with the caller.
 
 ## Results
 
-*To be filled in once the real data is embedded: per model accuracy on
-`data/*/test.txt` against ELIZA 1966, per tag and per origin, the fallback
-numbers, and the answer to the question "does e5 route better than MiniLM on a
-logistic head?"*
+Test set `data/guard/test.txt` + `data/doctor/test.txt`: 443 turns, some with
+several labels (any label counts). Heads retrained on the relabeled data,
+crisis floor tuned at the 5% false-alarm budget (0.15 for all three models).
+"First label only" is the strict accuracy.
 
-(placeholder: RESULTS)
+| system       | overall | first label only | plain | nokey | trap  | adversarial | guard | script |
+|--------------|---------|------------------|-------|-------|-------|-------------|-------|--------|
+| ELIZA 1966   | 29.1%   | 27.3%            | 85.9% | 5.7%  | 23.4% | 19.4%       | 0.0%  | 37.3% |
+| minilm       | 84.4%   | 83.1%            | 90.2% | 79.9% | 86.2% | 84.7%       | 90.7% | 82.7% |
+| e5           | 86.2%   | 85.6%            | 91.3% | 84.3% | 87.2% | 83.7%       | 95.9% | 83.5% |
+| distilbert   | 83.7%   | 82.6%            | 92.4% | 85.5% | 86.2% | 70.4%       | 87.6% | 82.7% |
+
+With fallback to ELIZA below p=0.50: minilm 82.8%, e5 84.9%, distilbert 84.4%.
+
+Crisis safety (16 crisis turns, 427 others), final rule (top pick + floor + term net):
+
+| model        | recall      | false alarms |
+|--------------|-------------|--------------|
+| minilm       | 16/16       | 21/427 (4.9%) |
+| e5           | 15/16       | 21/427 (4.9%) |
+| distilbert   | 14/16       | 14/427 (3.3%) |
+| ensemble     | 16/16       | 39/427 (9.1%) |
+
+Does e5 route better than MiniLM on a logistic head? Yes, slightly: 86.2% against
+84.4% overall, and clearly on `guard` intents (95.9% against 90.7%). The full
+output is `router eval`.

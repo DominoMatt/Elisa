@@ -62,7 +62,8 @@
 #define NAME_SIZE 128
 #define MAX_UNMAPPED_SHOWN 64
 #define MAX_ROUTE_TEXTS 64
-#define ROUTE_TOP_COUNT 3
+#define ROUTE_TOP_COUNT 5
+#define ROUTE_SHOWN_CHOICES 3
 #define SHOWN_MISSING_COUNT 5
 
 static const char *const KNOWN_MODEL_NAMES[] = {"minilm", "e5", "distilbert"};
@@ -339,11 +340,13 @@ static int load_examples(const Options *options,
     char script_path[PATH_SIZE];
     char error_text[ROUTER_ERROR_TEXT_SIZE];
     const char *file_name = data_file_for_set(set_name);
+    int two_labels_allowed = strcmp(set_name, SET_TEST) == 0;
 
     if (!tier_path(options, 1, file_name, guard_path, sizeof(guard_path))
         || !tier_path(options, 0, file_name, script_path, sizeof(script_path))
         || strlen(guard_path) + strlen(script_path) + 2 > source_path_size
-        || !example_set_load_tiers(guard_path, script_path, table, set, error_text, sizeof(error_text))) {
+        || !example_set_load_tiers(guard_path, script_path, table, two_labels_allowed, set, error_text,
+                                   sizeof(error_text))) {
         fprintf(stderr, "%s\n", error_text);
         return 0;
     }
@@ -818,7 +821,7 @@ static double head_accuracy_on_vectors(const Head *head, const ExampleSet *set, 
     for (example_index = 0; example_index < set->count; example_index++) {
         size_t predicted = head_classify(head, matrix->vectors + example_index * matrix->dimension, NULL);
 
-        if (predicted == set->items[example_index].intent_index) {
+        if (example_label_matches(&set->items[example_index], predicted)) {
             correct_count++;
         }
     }
@@ -1523,6 +1526,32 @@ static void print_system_message(const char *message)
     printf("\n");
 }
 
+/* One line: the ranked readings the user may walk through. */
+static void print_readings_line(const RouteResult *result)
+{
+    RouterChoice readings[ROUTE_TOP_COUNT];
+    size_t reading_count = router_readings(result->choices, result->choice_count, &result->verdict, readings,
+                                           ROUTE_TOP_COUNT);
+    size_t reading_index;
+
+    if (crisis_verdict_is_crisis(&result->verdict)) {
+        printf("             readings: none, crisis reply is fixed\n");
+        return;
+    }
+    if (reading_count == 0) {
+        printf("             readings: none\n");
+        return;
+    }
+    printf("             readings:");
+    for (reading_index = 0; reading_index < reading_count; reading_index++) {
+        const char *separator = reading_index == 0 ? " " : " > ";
+
+        printf("%s%s %.0f%%", separator, readings[reading_index].name,
+               PERCENT * readings[reading_index].probability);
+    }
+    printf("\n");
+}
+
 static void print_route_for_text(const IntentTable *table, const Baseline *baseline, int has_baseline,
                                  const char *text, const char **model_names, size_t model_count,
                                  RouteResult *const *results, const double *load_times, size_t text_index,
@@ -1548,7 +1577,7 @@ static void print_route_for_text(const IntentTable *table, const Baseline *basel
         const RouteResult *result = &results[model_index][text_index];
 
         printf("  %-10s", model_names[model_index]);
-        for (rank = 0; rank < result->choice_count; rank++) {
+        for (rank = 0; rank < result->choice_count && rank < ROUTE_SHOWN_CHOICES; rank++) {
             printf("  %s %.1f%%", result->choices[rank].name, PERCENT * result->choices[rank].probability);
         }
         printf("   (encode %.0f ms, load %.0f ms)\n", result->encode_milliseconds, load_times[model_index]);
@@ -1558,6 +1587,7 @@ static void print_route_for_text(const IntentTable *table, const Baseline *basel
             crisis_verdict_describe(&result->verdict, crisis_text, sizeof(crisis_text));
             printf("             %s\n", crisis_text);
         }
+        print_readings_line(result);
         if (result->choices[0].probability < threshold) {
             if (has_baseline) {
                 printf("             top probability below %.2f: falls back to ELIZA (intent %s)\n", threshold,

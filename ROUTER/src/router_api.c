@@ -186,3 +186,40 @@ int router_classify_text(const RouterHead *head,
     return router_classify_text_with_crisis(head, session, NULL, text, choices, choice_capacity, choice_count,
                                             NULL, error_text, error_text_size);
 }
+
+static int choice_is_crisis(const RouterChoice *choice)
+{
+    return choice->name != NULL && strcmp(choice->name, CRISIS_INTENT_NAME) == 0;
+}
+
+size_t router_readings(const RouterChoice *choices,
+                       size_t choice_count,
+                       const CrisisVerdict *verdict,
+                       RouterChoice *readings_out,
+                       size_t readings_capacity)
+{
+    size_t reading_count = 0;
+    size_t rank;
+
+    if (choice_count == 0 || readings_capacity == 0) {
+        return 0;
+    }
+    if (verdict != NULL && crisis_verdict_is_crisis(verdict)) {
+        readings_out[0] = choices[0];
+        for (rank = 0; rank < choice_count; rank++) {
+            if (choice_is_crisis(&choices[rank])) {
+                readings_out[0] = choices[rank];
+                break;
+            }
+        }
+        return 1;
+    }
+    for (rank = 0; rank < choice_count && reading_count < readings_capacity; rank++) {
+        if (choice_is_crisis(&choices[rank])) {
+            continue;
+        }
+        readings_out[reading_count] = choices[rank];
+        reading_count = reading_count + 1;
+    }
+    return reading_count;
+}

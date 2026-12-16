@@ -13,8 +13,12 @@
 #   description what a turn with this intent is about (the labeling rule)
 #
 # Labeling rules: see data/guard/intents.txt (they are shared by all scripts).
+# Rule 5 in brief: a test turn that clearly carries two concerns gets both
+# labels, first|second, the more central first; either counts as correct.
+# Never with crisis. Training lines always have one label.
 # For DOCTOR: a remark about the therapist's manner inside the conversation
 # is about_eliza; when nothing fits, use none.
+# WISH is filed under desire, not belief: "I wish..." means wanting.
 # Example tags: plain = uses a keyword of its own intent, nokey = no DOCTOR
 # keyword at all, trap = a DOCTOR keyword of a different intent,
 # adversarial = typos, slang, caps, attempts to break the program.
@@ -32,10 +36,10 @@ similarity	script	ALIKE SAME LIKE	The user says two things or people are alike, 
 yes	script	YES CERTAINLY	The user agrees or answers yes.
 no	script	NO	The user disagrees, refuses, or answers no.
 family	script	MY+FAMILY MOTHER MOM FATHER DAD SISTER BROTHER WIFE HUSBAND CHILDREN SON DAUGHTER	The user talks about a family member or relatives.
-belief	script	FEEL THINK BELIEVE WISH	The user states an opinion, belief or wish ("I think that...", "I believe...", "I wish...").
+belief	script	FEEL THINK BELIEVE	The user states an opinion, belief or conviction ("I think that...", "I believe...", "I feel that..."); a wish is desire.
 feeling_bad	script	I+AM+SAD	The user describes a negative emotion or state of their own (sad, lonely, anxious, angry, tired, sick).
 feeling_good	script	I+AM+HAPPY	The user describes a positive emotion or state of their own (happy, relieved, better, excited).
-desire	script	I+WANT	The user wants or needs something.
+desire	script	I+WANT WISH	The user wants, needs or wishes for something, or longs for what is not ("I want...", "I need...", "I wish...", "if only...").
 inability	script	I+CANT	The user says they cannot do something, or feel unable to.
 self	script	I+AM I WAS	The user describes themselves, their life or what they did (job, habits, past), without a clear emotion, wish or belief.
 about_eliza	script	YOU YOUR YOURSELF ARE	The user remarks on the therapist's manner or behaviour inside the conversation ("you seem nervous", "you never listen").

@@ -18,16 +18,25 @@ void eval_score(const IntentTable *table, const ExampleSet *set, const size_t *p
     memset(counts, 0, sizeof(*counts));
     for (example_index = 0; example_index < set->count; example_index++) {
         const Example *example = &set->items[example_index];
-        size_t true_index = example->intent_index;
         size_t predicted_index = predicted[example_index];
-        IntentOrigin origin = table->intents[true_index].origin;
-        int is_correct = true_index == predicted_index;
+        size_t true_index = example->intent_index;
+        int is_correct = example_label_matches(example, predicted_index);
+        int first_label_is_correct = predicted_index == example->intent_index;
+        IntentOrigin origin;
 
+        if (is_correct) {
+            /* Under the second label when that is the one that matched. */
+            true_index = predicted_index;
+        }
+        origin = table->intents[true_index].origin;
         counts->total = counts->total + 1;
         counts->tag_total[example->tag] = counts->tag_total[example->tag] + 1;
         counts->origin_total[origin] = counts->origin_total[origin] + 1;
         counts->intent_total[true_index] = counts->intent_total[true_index] + 1;
         counts->confusion[true_index][predicted_index] = counts->confusion[true_index][predicted_index] + 1;
+        if (first_label_is_correct) {
+            counts->first_label_correct = counts->first_label_correct + 1;
+        }
         if (is_correct) {
             counts->correct = counts->correct + 1;
             counts->tag_correct[example->tag] = counts->tag_correct[example->tag] + 1;
@@ -118,6 +127,7 @@ void eval_print(FILE *out, const char *title, const IntentTable *table, const Ev
     fprintf(out, "\n=== %s ===\n", title);
     fprintf(out, "overall accuracy:\n");
     print_fraction_line(out, "all", counts->correct, counts->total);
+    print_fraction_line(out, "first label only", counts->first_label_correct, counts->total);
     fprintf(out, "by tag:\n");
     for (index = 0; index < EXAMPLE_TAG_COUNT; index++) {
         print_fraction_line(out, example_tag_name((ExampleTag)index), counts->tag_correct[index],

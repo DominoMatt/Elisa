@@ -87,7 +87,7 @@ DAUGHTER	*	family
 FEELING	*	belief
 THINK	*	belief
 BELIEVE	*	belief
-WISH	*	belief
+WISH	*	desire
 BECAUSE	*	because
 WHY	*	why
 # CAN and COULD ask the therapist about itself or about ability; no intent fits better than question

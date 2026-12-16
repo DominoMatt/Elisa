@@ -16,8 +16,11 @@
  *     trap         contains a script keyword that belongs to another intent
  *     adversarial  an edge case: typos, slang, caps, break attempts
  *
- * In both files a line starting with # and a blank line are ignored.
- * Errors read "file:LINE: message". */
+ * In test.txt only, the intent field may hold several labels, a|b|c: the
+ * turn carries several concerns, the most central first, and any of the
+ * labels counts as correct. At most ROUTER_MAX_LABELS, all known, all
+ * different, and none is crisis. A training file always has one label. A line starting with # and a blank
+ * line are ignored. Errors read "file:LINE: message". */
 #ifndef ROUTER_DATA_H
 #define ROUTER_DATA_H
 
@@ -29,6 +32,7 @@
 #define INTENT_KEYWORDS_SIZE 192
 #define INTENT_DESCRIPTION_SIZE 384
 #define NOT_FOUND_INDEX (-1)
+#define ROUTER_MAX_LABELS 4
 
 typedef enum {
     INTENT_ORIGIN_GUARD,
@@ -57,7 +61,9 @@ typedef struct {
 } IntentTable;
 
 typedef struct {
-    size_t intent_index;
+    size_t intent_index;                        /* the first (most central) label */
+    size_t intent_indices[ROUTER_MAX_LABELS];   /* every label, the first one first */
+    size_t label_count;                         /* 1 for a normal line, up to ROUTER_MAX_LABELS */
     ExampleTag tag;
     char *text;
 } Example;
@@ -84,17 +90,21 @@ int intent_table_parse(const char *text,
 
 int intent_table_load(const char *path, IntentTable *table, char *error_text, size_t error_text_size);
 
-/* Parses examples; every intent must be in table. On failure the set is
- * empty and nothing needs freeing. Free a good set with example_set_free. */
+/* Parses examples; every intent must be in table. allow_several_labels is 1
+ * for a test set (a line may say a|b|c) and 0 for a training set (the "|" is
+ * refused). On failure the set is empty and nothing needs freeing. Free a
+ * good set with example_set_free. */
 int example_set_parse(const char *text,
                       const char *file_name,
                       const IntentTable *table,
+                      int allow_several_labels,
                       ExampleSet *set,
                       char *error_text,
                       size_t error_text_size);
 
 int example_set_load(const char *path,
                      const IntentTable *table,
+                     int allow_several_labels,
                      ExampleSet *set,
                      char *error_text,
                      size_t error_text_size);
@@ -116,9 +126,13 @@ int intent_table_load_tiers(const char *guard_path,
 int example_set_load_tiers(const char *guard_path,
                            const char *script_path,
                            const IntentTable *table,
+                           int allow_several_labels,
                            ExampleSet *set,
                            char *error_text,
                            size_t error_text_size);
+
+/* 1 when predicted_index is any label of example. */
+int example_label_matches(const Example *example, size_t predicted_index);
 
 /* Builds "directory/file_name" into out. Returns 0 when it does not fit. */
 int router_join_path(char *out, size_t out_size, const char *directory, const char *file_name);

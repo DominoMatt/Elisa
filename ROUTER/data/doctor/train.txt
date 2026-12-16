@@ -92,7 +92,7 @@ memory	adversarial	i remembr!!
 # --- hypothetical ---
 hypothetical	plain	What if I quit tomorrow?
 hypothetical	plain	If I had stayed in college, things would be different.
-hypothetical	plain	If only I'd said yes.
+desire	trap	If only I'd said yes.
 hypothetical	plain	What would happen if the shop closed?
 hypothetical	plain	Even if I got the promotion, I doubt it would change much.
 hypothetical	plain	If I won the lottery I'd buy a boat.
@@ -545,7 +545,7 @@ family	nokey	Papa wants me back home.
 family	trap	I think my mum is lying to me.
 family	trap	Why does my stepdad hate me?
 family	trap	My uncle said I can't come to the funeral.
-family	trap	I wish my parents would just talk to me.
+desire	plain	I wish my parents would just talk to me.
 family	trap	Maybe my folks were right.
 family	trap	My grandad always says the same thing.
 family	adversarial	mum says no lol
@@ -558,24 +558,24 @@ family	adversarial	my bro stole my charger
 # --- belief ---
 belief	plain	I think the world is getting colder.
 belief	plain	I believe people can change.
-belief	plain	I wish I could start over.
+desire	plain	I wish I could start over.
 belief	plain	I think it's going to rain.
 belief	plain	I believe in second chances.
-belief	plain	I wish I'd studied music.
+desire	plain	I wish I'd studied music.
 belief	plain	I truly believe that honesty matters.
-belief	plain	I wish things were simpler.
+desire	plain	I wish things were simpler.
 belief	plain	I think the film was overrated.
 belief	plain	I feel that this is wrong.
 belief	plain	I think therapy is mostly talking.
 belief	plain	I believe he meant well.
-belief	plain	I wish you were right.
+desire	plain	I wish you were right.
 belief	plain	I think I'd be happier in the country.
 belief	nokey	In my opinion, the whole thing is a waste of time.
 belief	nokey	I reckon he'll leave by spring.
 belief	nokey	I'm convinced she's hiding something.
 belief	nokey	I suspect the bill is wrong.
 belief	trap	To my mind, the rules are unfair.
-belief	nokey	I hope it all works out.
+desire	nokey	I hope it all works out.
 belief	trap	If you ask me, he's wrong.
 belief	nokey	My view is that people don't change.
 belief	nokey	It seems to me that they planned it.
@@ -583,17 +583,17 @@ belief	nokey	I'd say we're making progress.
 belief	nokey	I'm of the opinion that money isn't everything.
 belief	nokey	Personally, I hold that we should vote.
 belief	nokey	I trust that time heals most things.
-belief	trap	If only I had more time.
+desire	trap	If only I had more time.
 belief	trap	I reckon my brother is lying because he's scared.
 belief	trap	I suspect the computer is making errors.
 belief	trap	I'm convinced you're hiding something.
-belief	trap	I hope my dad comes round.
+desire	trap	I hope my dad comes round.
 belief	trap	I reckon it'll be fine, maybe.
 belief	trap	I'd say the new manager is a good fit, same as the last one.
 belief	adversarial	i thnk so
 belief	adversarial	I BELIEVE!!!
 belief	adversarial	imo its trash
-belief	adversarial	i wish 🌠
+desire	adversarial	i wish 🌠
 belief	adversarial	i beleive in u lol
 belief	adversarial	tbh i feel like its fake
 
@@ -1077,7 +1077,7 @@ none	nokey	Checking out of the hotel at noon.
 computer	nokey	My laptop battery is dying.
 none	nokey	My plants keep dying.
 feeling_bad	nokey	This traffic is murder.
-feeling_good	trap	I'm dying to see the new film.
+desire	nokey	I'm dying to see the new film.
 feeling_good	adversarial	LMAO that joke killed me 💀
 none	trap	I slept like the dead last night.
 family	trap	My sister says the highway exit is closed.

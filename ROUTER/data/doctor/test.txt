@@ -34,7 +34,7 @@ memory	adversarial	rember when we used 2 go to the lake??
 memory	adversarial	do u remmeber anything from before 🤔
 # --- hypothetical ---
 hypothetical	plain	If I won the lottery tomorrow, I would buy a small farm and never answer email again.
-hypothetical	plain	If only the bus had come on time, I would have made the interview.
+desire|hypothetical	nokey	If only the bus had come on time, I would have made the interview.
 hypothetical	plain	If it rained all weekend, would the picnic be cancelled, I wonder.
 hypothetical	plain	If the world ended on Friday I would eat cake all week.
 hypothetical	nokey	Imagine I woke up tomorrow as a famous painter.
@@ -44,7 +44,7 @@ hypothetical	nokey	Picture a world where cars could fly over the traffic jams.
 hypothetical	nokey	Had I taken the scholarship in Madrid, my whole life would be different today.
 hypothetical	trap	If everybody just put their phones down for a week, nothing would collapse.
 hypothetical	trap	What if I told my boss the truth about the project?
-hypothetical	trap	Suppose I could change my name; I would pick something short and sharp.
+hypothetical|name	nokey	Suppose I could change my name; I would pick something short and sharp.
 hypothetical	adversarial	wat if aliens landed in my backyard tmrw
 hypothetical	adversarial	imagine if cats ruled the world 😹
 # --- dream ---
@@ -57,7 +57,7 @@ dream	nokey	I woke up at 3 a.m. screaming from a nightmare about drowning.
 dream	nokey	While asleep I walked into my childhood home and everything was upside down.
 dream	nokey	In the night visions my teeth fell out again, the third time this month.
 dream	nokey	Every night I see the identical blue door as I sleep, and it never opens.
-dream	trap	I dreamed about my mother, and she was baking bread.
+dream|family	plain	I dreamed about my mother, and she was baking bread.
 dream	trap	What does it mean if I keep dreaming about falling?
 dream	trap	Everyone in my dream was wearing the same mask.
 dream	adversarial	had a weird dreeam lastnite, ppl w/ no faces
@@ -131,7 +131,7 @@ computer	nokey	The robot vacuum in my flat seems to be spying on me.
 computer	nokey	Our servers at work go down every Friday and the pager wakes me at night.
 computer	nokey	Technology is moving too fast for somebody my age.
 computer	nokey	My phone battery dies by lunch and the charger is useless.
-computer	trap	Whenever the deadline is near the computer freezes, why is that?
+computer|why	plain	Whenever the deadline is near the computer freezes, why is that?
 computer	trap	Nobody at the office can fix this machine, not even IT.
 computer	trap	Will computers take my job, do you think?
 computer	adversarial	compuuter broke AGAIN 😡💻
@@ -147,7 +147,7 @@ similarity	nokey	This place resembles the town I grew up in.
 similarity	nokey	Both of them have an identical sense of humour.
 similarity	nokey	These cities share a lot, from the food to the weather.
 similarity	nokey	It's a carbon copy of my last job, honestly.
-similarity	trap	I act just like my mother when I am stressed.
+similarity|family	plain	I act just like my mother when I am stressed.
 similarity	trap	Everybody in this office is the same, they all copy each other.
 similarity	trap	Don't you think dogs and wolves are alike?
 similarity	adversarial	same same lol
@@ -186,25 +186,25 @@ family	nokey	My aunts keep fighting over who hosts Thanksgiving.
 family	nokey	The twins won't speak to their cousin.
 family	nokey	Mum and Pa have split up after thirty years.
 family	trap	Whenever we talk my mother always says I should call more.
-family	trap	Why won't my father ever listen to me?
-family	trap	Nobody in my family ever calls.
+family|why	plain	Why won't my father ever listen to me?
+family|generalization	plain	Nobody in my family ever calls.
 family	adversarial	mom keeps textin me like 50 times a day omg
 family	adversarial	MY DAD IS EMBARRASSING 😭
 family	adversarial	my bro is soooo annoyin lol
 # --- belief ---
 belief	plain	I think that people are basically good.
-belief	plain	I wish the summers were longer.
+desire	plain	I wish the summers were longer.
 belief	plain	The new policy is unfair, I feel.
 belief	nokey	In my opinion the movie was overrated.
 belief	nokey	Honestly, long holidays should be mandatory.
-belief	nokey	Wouldn't it be lovely to live by the sea?
+desire	nokey	Wouldn't it be lovely to live by the sea?
 belief	nokey	To my mind, honesty matters more than kindness.
 belief	nokey	Convinced that the old methods were better, that's where I stand.
 belief	trap	Everyone should learn to cook, I think.
 belief	trap	Given the chance, I believe everybody can change.
-belief	trap	I don't think computers will ever replace teachers.
+belief|computer	plain	I don't think computers will ever replace teachers.
 belief	adversarial	i thnk ur wrong tbh
-belief	adversarial	wish i cud sleep in til noon rn
+desire	adversarial	wish i cud sleep in til noon rn
 # --- feeling_bad ---
 feeling_bad	plain	I am sad all the time lately.
 feeling_bad	plain	After the funeral I am sad most days.
@@ -250,7 +250,7 @@ desire	nokey	Would love to take a pottery class someday.
 desire	nokey	Looking for a bigger flat near the river.
 desire	trap	I always wanted to learn piano.
 desire	trap	For one day I want everybody to leave me alone.
-desire	trap	Deep down I want to be like my father someday.
+desire|family	plain	Deep down I want to be like my father someday.
 desire	adversarial	i wanna go hooome
 desire	adversarial	WANT WANT WANT 🍕🍕
 desire	adversarial	need coffee. now. pls
@@ -263,7 +263,7 @@ inability	nokey	However hard I try, the words won't come.
 inability	nokey	Sleep refuses to come to me.
 inability	nokey	Totally unable to turn my boss down.
 inability	nokey	I lack the ability to cook anything edible.
-inability	trap	Around my mother I can't think straight.
+family|inability	plain	Around my mother I can't think straight.
 inability	trap	That same stupid song, I can't stop thinking about it.
 inability	trap	Everybody swims but I can't.
 inability	adversarial	i cant even
@@ -310,9 +310,9 @@ why	nokey	Reason for the delay, anyone?
 why	nokey	Reason being?
 why	nokey	Wherefore the sudden change of plans?
 why	nokey	Wondering for which purpose they built that tower.
-why	trap	Why does everyone leave?
+why|generalization	plain	Why does everyone leave?
 why	trap	Why do you think the sea is salty?
-why	trap	Why would anyone name a dog Steve?
+why|name	plain	Why would anyone name a dog Steve?
 why	adversarial	WHYYYYY
 why	adversarial	why tho
 # --- because ---

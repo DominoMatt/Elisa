@@ -14,7 +14,8 @@
 
 typedef struct {
     size_t total;
-    size_t correct;
+    size_t correct;                 /* a prediction equal to either label counts */
+    size_t first_label_correct;     /* strict: only the first label counts */
     size_t tag_total[EXAMPLE_TAG_COUNT];
     size_t tag_correct[EXAMPLE_TAG_COUNT];
     size_t origin_total[INTENT_ORIGIN_COUNT];
@@ -24,7 +25,11 @@ typedef struct {
     size_t confusion[ROUTER_MAX_INTENTS][ROUTER_MAX_INTENTS];   /* [true][predicted] */
 } EvalCounts;
 
-/* predicted[i] is the intent index chosen for set->items[i]. */
+/* predicted[i] is the intent index chosen for set->items[i]. A prediction is
+ * correct when it equals the first or the second label. A turn answered with
+ * its second label is counted (tag, origin, intent row, confusion matrix)
+ * under the second label, as correct; every other turn is counted under the
+ * first label. */
 void eval_score(const IntentTable *table, const ExampleSet *set, const size_t *predicted, EvalCounts *counts);
 
 /* Accuracy as a fraction; 0 when total is 0. */

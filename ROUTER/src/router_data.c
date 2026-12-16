@@ -3,12 +3,14 @@
 #include <string.h>
 
 #include "file_util.h"
+#include "router_crisis.h"
 #include "router_data.h"
 
 #define TAB_CHARACTER '\t'
 #define COMMENT_CHARACTER '#'
 #define INTENT_FIELD_COUNT 4
 #define EXAMPLE_FIELD_COUNT 3
+#define LABEL_SEPARATOR '|'
 #define MAX_FIELDS 8
 #define MESSAGE_SIZE 320
 #define SHOWN_NAME_LENGTH 60
@@ -274,10 +276,88 @@ void example_set_free(ExampleSet *set)
     set->count = 0;
 }
 
+int example_label_matches(const Example *example, size_t predicted_index)
+{
+    size_t label_index;
+
+    for (label_index = 0; label_index < example->label_count; label_index++) {
+        if (example->intent_indices[label_index] == predicted_index) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Reads the intent field: one label, or a|b|c when allowed. Fills example's
+ * intent_index, intent_indices and label_count. Returns 0 with an error
+ * message set. */
+static int parse_intent_labels(char *field,
+                               const char *file_name,
+                               int line_number,
+                               const IntentTable *table,
+                               int allow_several_labels,
+                               Example *example,
+                               char *error_text,
+                               size_t error_text_size)
+{
+    char message[MESSAGE_SIZE];
+    int crisis_index = intent_table_find(table, CRISIS_INTENT_NAME);
+    char *label_name = field;
+    int has_more_labels = 1;
+
+    example->label_count = 0;
+    if (!allow_several_labels && strchr(field, LABEL_SEPARATOR) != NULL) {
+        set_line_error(error_text, error_text_size, file_name, line_number,
+                       "several labels (a|b) are only allowed in a test set; a training line has one label");
+        return 0;
+    }
+    while (has_more_labels) {
+        char *separator = strchr(label_name, LABEL_SEPARATOR);
+        int label_index;
+        size_t earlier_index;
+
+        if (separator != NULL) {
+            *separator = '\0';
+        }
+        has_more_labels = separator != NULL;
+        if (example->label_count == ROUTER_MAX_LABELS) {
+            sprintf(message, "too many labels: at most %d are allowed (a|b|c|d)", ROUTER_MAX_LABELS);
+            set_line_error(error_text, error_text_size, file_name, line_number, message);
+            return 0;
+        }
+        label_index = intent_table_find(table, label_name);
+        if (label_index == NOT_FOUND_INDEX) {
+            sprintf(message, "unknown intent \"%.*s\"", SHOWN_NAME_LENGTH, label_name);
+            set_line_error(error_text, error_text_size, file_name, line_number, message);
+            return 0;
+        }
+        for (earlier_index = 0; earlier_index < example->label_count; earlier_index++) {
+            if (example->intent_indices[earlier_index] == (size_t)label_index) {
+                set_line_error(error_text, error_text_size, file_name, line_number,
+                               "the labels must all differ");
+                return 0;
+            }
+        }
+        if (label_index == crisis_index && (example->label_count > 0 || has_more_labels)) {
+            set_line_error(error_text, error_text_size, file_name, line_number,
+                           "crisis may not be one of several labels: a crisis turn has one label");
+            return 0;
+        }
+        example->intent_indices[example->label_count] = (size_t)label_index;
+        example->label_count = example->label_count + 1;
+        if (has_more_labels) {
+            label_name = separator + 1;
+        }
+    }
+    example->intent_index = example->intent_indices[0];
+    return 1;
+}
+
 static int parse_example_line(char *line,
                               const char *file_name,
                               int line_number,
                               const IntentTable *table,
+                              int allow_several_labels,
                               Example *example,
                               char *error_text,
                               size_t error_text_size)
@@ -285,7 +365,6 @@ static int parse_example_line(char *line,
     char *fields[MAX_FIELDS];
     char message[MESSAGE_SIZE];
     size_t field_count = split_fields(line, fields, MAX_FIELDS);
-    int intent_index;
     int tag_index;
 
     if (field_count != EXAMPLE_FIELD_COUNT) {
@@ -294,10 +373,8 @@ static int parse_example_line(char *line,
         set_line_error(error_text, error_text_size, file_name, line_number, message);
         return 0;
     }
-    intent_index = intent_table_find(table, fields[0]);
-    if (intent_index == NOT_FOUND_INDEX) {
-        sprintf(message, "unknown intent \"%.*s\"", SHOWN_NAME_LENGTH, fields[0]);
-        set_line_error(error_text, error_text_size, file_name, line_number, message);
+    if (!parse_intent_labels(fields[0], file_name, line_number, table, allow_several_labels, example,
+                             error_text, error_text_size)) {
         return 0;
     }
     tag_index = example_tag_from_name(fields[1]);
@@ -311,7 +388,6 @@ static int parse_example_line(char *line,
         set_line_error(error_text, error_text_size, file_name, line_number, "the text is empty");
         return 0;
     }
-    example->intent_index = (size_t)intent_index;
     example->tag = (ExampleTag)tag_index;
     example->text = copy_text(fields[2]);
     if (example->text == NULL) {
@@ -324,6 +400,7 @@ static int parse_example_line(char *line,
 int example_set_parse(const char *text,
                       const char *file_name,
                       const IntentTable *table,
+                      int allow_several_labels,
                       ExampleSet *set,
                       char *error_text,
                       size_t error_text_size)
@@ -358,7 +435,7 @@ int example_set_parse(const char *text,
             set->items = grown;
             capacity = new_capacity;
         }
-        if (!parse_example_line(line, file_name, line_number, table, &set->items[set->count],
+        if (!parse_example_line(line, file_name, line_number, table, allow_several_labels, &set->items[set->count],
                                 error_text, error_text_size)) {
             example_set_free(set);
             free(buffer);
@@ -376,6 +453,7 @@ int example_set_parse(const char *text,
 
 int example_set_load(const char *path,
                      const IntentTable *table,
+                     int allow_several_labels,
                      ExampleSet *set,
                      char *error_text,
                      size_t error_text_size)
@@ -388,7 +466,7 @@ int example_set_load(const char *path,
     if (text == NULL) {
         return 0;
     }
-    parsed = example_set_parse(text, path, table, set, error_text, error_text_size);
+    parsed = example_set_parse(text, path, table, allow_several_labels, set, error_text, error_text_size);
     free(text);
     return parsed;
 }
@@ -497,6 +575,7 @@ cleanup:
 int example_set_load_tiers(const char *guard_path,
                            const char *script_path,
                            const IntentTable *table,
+                           int allow_several_labels,
                            ExampleSet *set,
                            char *error_text,
                            size_t error_text_size)
@@ -507,10 +586,10 @@ int example_set_load_tiers(const char *guard_path,
 
     set->items = NULL;
     set->count = 0;
-    if (!example_set_load(guard_path, table, &guard_set, error_text, error_text_size)) {
+    if (!example_set_load(guard_path, table, allow_several_labels, &guard_set, error_text, error_text_size)) {
         return 0;
     }
-    if (!example_set_load(script_path, table, &script_set, error_text, error_text_size)) {
+    if (!example_set_load(script_path, table, allow_several_labels, &script_set, error_text, error_text_size)) {
         example_set_free(&guard_set);
         return 0;
     }

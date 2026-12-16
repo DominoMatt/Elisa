@@ -126,7 +126,7 @@ static void score_held_out_fold(const Head *head, const Subset *held_out, size_t
             crisis_probability = probabilities[crisis_index];
         }
         result->example_count++;
-        if (top_index == example->intent_index) {
+        if (example_label_matches(example, top_index)) {
             result->correct_count++;
         }
         if (crisis_index < 0) {

@@ -13,6 +13,11 @@
  *     router_classify_text(head, session, "my mother hates me", choices, 3, &choice_count,
  *                          error, sizeof(error));
  *     ... choices[0].name, choices[0].probability ...
+ *     CrisisVerdict verdict;    (from router_classify_text_with_crisis)
+ *     RouterChoice readings[16];
+ *     size_t reading_count = router_readings(choices, choice_count, &verdict, readings, 16);
+ *     ... readings[0] is the answer; if the user is displeased, the caller
+ *         keeps a position and steps to readings[1], [2], ... or back ...
  *     session_close(session);
  *     router_head_close(head);
  *
@@ -111,5 +116,33 @@ int router_classify_text_with_crisis(const RouterHead *head,
                                      CrisisVerdict *verdict,
                                      char *error_text,
                                      size_t error_text_size);
+
+/* The readings a user may walk through when displeased with the reply:
+ * the ranked intents, best fit first. Walking is the caller's job: keep a
+ * position, go forward to the next reading or back to the previous one.
+ *
+ * choices is the array filled by router_classify_* (choice_count entries,
+ * most probable first). To let the user walk the whole list, classify with
+ * choice_capacity = router_head_class_count(head), so choices holds ALL
+ * classes, not only the top few; the readings are only as many as choices.
+ *
+ * The result, written to readings_out (at most readings_capacity entries):
+ *   - Normally: the choices in their given order, the crisis intent skipped
+ *     (crisis is never offered as a reading). readings_out[0] is the top
+ *     pick the router answers with.
+ *   - When verdict flags a crisis (crisis_verdict_is_crisis): exactly one
+ *     entry, the safety reading, and no alternatives. The reply is fixed
+ *     and there is nothing to step to. The entry is the crisis choice when
+ *     choices holds it, otherwise choices[0] (a term net hit can fire while
+ *     crisis is not ranked); the caller shows the fixed safety reply either
+ *     way.
+ * Returns the number of entries written: 0 only when choice_count is 0,
+ * readings_capacity is 0, or every choice is crisis. verdict may be NULL
+ * when no crisis check was made. */
+size_t router_readings(const RouterChoice *choices,
+                       size_t choice_count,
+                       const CrisisVerdict *verdict,
+                       RouterChoice *readings_out,
+                       size_t readings_capacity);
 
 #endif

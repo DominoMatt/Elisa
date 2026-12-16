@@ -171,13 +171,13 @@ static void check_real_tiers(void)
     check_whole("tiers: 7 guard + 25 doctor = 32 intents", 32, table.count);
     check_true("tiers: guard intents come first", table.intents[0].origin == INTENT_ORIGIN_GUARD
                && table.intents[6].origin == INTENT_ORIGIN_GUARD && table.intents[7].origin == INTENT_ORIGIN_SCRIPT);
-    loaded = example_set_load_tiers(REAL_GUARD_TRAIN_PATH, REAL_SCRIPT_TRAIN_PATH, &table, &train_set, error_text,
+    loaded = example_set_load_tiers(REAL_GUARD_TRAIN_PATH, REAL_SCRIPT_TRAIN_PATH, &table, 0, &train_set, error_text,
                                     sizeof(error_text));
     report_check("tiers: the real train files load", loaded, loaded ? NULL : error_text);
     if (!loaded) {
         return;
     }
-    loaded = example_set_load_tiers(REAL_GUARD_TEST_PATH, REAL_SCRIPT_TEST_PATH, &table, &test_set, error_text,
+    loaded = example_set_load_tiers(REAL_GUARD_TEST_PATH, REAL_SCRIPT_TEST_PATH, &table, 1, &test_set, error_text,
                                     sizeof(error_text));
     report_check("tiers: the real test files load", loaded, loaded ? NULL : error_text);
     if (!loaded) {
@@ -206,6 +206,81 @@ static void check_real_tiers(void)
     example_set_free(&test_set);
 }
 
+#define TWO_LABEL_INTENTS \
+    "greeting\tscript\tHELLO\tThe user says hello.\n" \
+    "family\tscript\tMOTHER\tFamily talk.\n" \
+    "goodbye\tguard\t-\tThe user says goodbye.\n" \
+    "crisis\tguard\t-\tDanger.\n" \
+    "dream\tscript\tDREAM\tDreams.\n" \
+    "name\tscript\tNAME\tNames.\n"
+
+static int two_label_parse_fails(const char *text, int allow_several_labels, const char *expected_fragment)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    int parsed;
+
+    intent_table_parse(TWO_LABEL_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    parsed = example_set_parse(text, "test.txt", &table, allow_several_labels, &set, error_text, sizeof(error_text));
+    if (parsed) {
+        example_set_free(&set);
+        return 0;
+    }
+    return strstr(error_text, expected_fragment) != NULL;
+}
+
+static void test_two_label_parsing(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    int parsed;
+
+    intent_table_parse(TWO_LABEL_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    parsed = example_set_parse("family|greeting\tnokey\tHi mom\ngoodbye\tplain\tBye\n", "test.txt", &table, 1,
+                               &set, error_text, sizeof(error_text));
+    check_true("two labels: a|b parses in a test set", parsed);
+    if (parsed) {
+        check_whole("two labels: first label", 1, set.items[0].intent_index);
+        check_whole("two labels: label count", 2, set.items[0].label_count);
+        check_whole("two labels: second label", 0, set.items[0].intent_indices[1]);
+        check_whole("two labels: one label has a count of one", 1, set.items[1].label_count);
+        example_set_free(&set);
+    }
+    parsed = example_set_parse("family|greeting|goodbye\tnokey\tHi mom, bye\n", "test.txt", &table, 1, &set,
+                               error_text, sizeof(error_text));
+    check_true("three labels: a|b|c parses in a test set", parsed);
+    if (parsed) {
+        check_whole("three labels: count", 3, set.items[0].label_count);
+        check_whole("three labels: third label", 2, set.items[0].intent_indices[2]);
+        check_true("three labels: the third label matches", example_label_matches(&set.items[0], 2));
+        check_true("three labels: an unlisted intent does not match", !example_label_matches(&set.items[0], 3));
+        example_set_free(&set);
+    }
+    check_true("two labels: refused in a training set",
+               two_label_parse_fails("family|greeting\tnokey\tHi mom\n", 0, "test set"));
+    check_true("two labels: error names the line", two_label_parse_fails("goodbye\tplain\tBye\n"
+                                                                         "family|greeting\tnokey\tHi\n", 0,
+                                                                         "test.txt:2:"));
+    check_true("two labels: crisis as first label refused",
+               two_label_parse_fails("crisis|family\tnokey\tHelp\n", 1, "crisis"));
+    check_true("two labels: crisis as second label refused",
+               two_label_parse_fails("family|crisis\tnokey\tHelp\n", 1, "crisis"));
+    check_true("two labels: unknown second label refused",
+               two_label_parse_fails("family|weather\tnokey\tHi\n", 1, "unknown intent"));
+    check_true("two labels: unknown first label refused",
+               two_label_parse_fails("weather|family\tnokey\tHi\n", 1, "unknown intent"));
+    check_true("two labels: duplicate labels refused",
+               two_label_parse_fails("family|family\tnokey\tHi\n", 1, "must all differ"));
+    check_true("labels: duplicate among four refused",
+               two_label_parse_fails("family|greeting|goodbye|family\tnokey\tHi\n", 1, "must all differ"));
+    check_true("labels: five labels refused",
+               two_label_parse_fails("family|greeting|goodbye|dream|name\tnokey\tHi\n", 1, "too many labels"));
+    check_true("two labels: empty second label refused",
+               two_label_parse_fails("family|\tnokey\tHi\n", 1, "unknown intent"));
+}
+
 static void test_tiers(void)
 {
     IntentTable table;
@@ -220,7 +295,7 @@ static void test_tiers(void)
         check_whole("tiers: fixture has 32 intents", 32, table.count);
         check_true("tiers: no name is repeated", intent_table_find(&table, "goodbye") == 0
                    && intent_table_find(&table, "apology") == 7);
-        loaded = example_set_load_tiers("tests/data/guard/train.txt", "tests/data/doctor/train.txt", &table, &set,
+        loaded = example_set_load_tiers("tests/data/guard/train.txt", "tests/data/doctor/train.txt", &table, 0, &set,
                                         error_text, sizeof(error_text));
         report_check("tiers: the fixture examples load", loaded, loaded ? NULL : error_text);
         if (loaded) {
@@ -255,7 +330,7 @@ static void test_example_parsing(void)
 
     intent_table_parse(GOOD_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
     parsed = example_set_parse("# comment\n\ngreeting\tplain\tHello doctor\r\ngoodbye\tadversarial\tbye bye!!\n",
-                               "train.txt", &table, &set, error_text, sizeof(error_text));
+                               "train.txt", &table, 0, &set, error_text, sizeof(error_text));
     check_true("examples: good text parses", parsed);
     if (parsed) {
         check_whole("examples: two examples", 2, set.count);
@@ -265,23 +340,23 @@ static void test_example_parsing(void)
         example_set_free(&set);
     }
     check_true("examples: unknown intent is refused",
-               !example_set_parse("\nweather\tplain\tIt rains\n", "train.txt", &table, &set, error_text,
+               !example_set_parse("\nweather\tplain\tIt rains\n", "train.txt", &table, 0, &set, error_text,
                                   sizeof(error_text)));
     check_contains("examples: unknown intent message", error_text, "train.txt:2: unknown intent \"weather\"");
     check_true("examples: unknown tag is refused",
-               !example_set_parse("greeting\tfunny\tHello\n", "train.txt", &table, &set, error_text,
+               !example_set_parse("greeting\tfunny\tHello\n", "train.txt", &table, 0, &set, error_text,
                                   sizeof(error_text)));
     check_contains("examples: unknown tag message", error_text, "train.txt:1: unknown tag \"funny\"");
     check_true("examples: two fields are refused",
-               !example_set_parse("greeting\tHello\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+               !example_set_parse("greeting\tHello\n", "train.txt", &table, 0, &set, error_text, sizeof(error_text)));
     check_contains("examples: field count message", error_text, "found 2");
     check_true("examples: a tab inside the text is refused",
-               !example_set_parse("greeting\tplain\tHello\tthere\n", "train.txt", &table, &set, error_text,
+               !example_set_parse("greeting\tplain\tHello\tthere\n", "train.txt", &table, 0, &set, error_text,
                                   sizeof(error_text)));
     check_true("examples: empty text is refused",
-               !example_set_parse("greeting\tplain\t\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+               !example_set_parse("greeting\tplain\t\n", "train.txt", &table, 0, &set, error_text, sizeof(error_text)));
     check_true("examples: no examples is refused",
-               !example_set_parse("# only a comment\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+               !example_set_parse("# only a comment\n", "train.txt", &table, 0, &set, error_text, sizeof(error_text)));
     example_set_free(&set);
 }
 
@@ -567,7 +642,7 @@ static void test_store_by_text_not_label(void)
 
     intent_table_parse(GOOD_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
     example_set_parse("greeting\tplain\tHello doctor\ngoodbye\tnokey\tSee you later\nfamily\ttrap\tMy mother\n",
-                      "train.txt", &table, &original, error_text, sizeof(error_text));
+                      "train.txt", &table, 0, &original, error_text, sizeof(error_text));
     {
         static const char *const TEXTS[] = {"Hello doctor", "See you later", "My mother"};
 
@@ -588,7 +663,7 @@ static void test_store_by_text_not_label(void)
 
     /* Other labels and tags, other order: the same texts, so nothing is missing. */
     example_set_parse("family\tadversarial\tMy mother\ngreeting\tnokey\tSee you later\ngoodbye\tplain\tHello doctor\n",
-                      "train.txt", &table, &relabeled, error_text, sizeof(error_text));
+                      "train.txt", &table, 0, &relabeled, error_text, sizeof(error_text));
     check_true("store: a relabeled and reordered file needs no new vectors",
                store_gather(&store, &relabeled, &matrix, first_missing, 3, &missing_count, error_text,
                             sizeof(error_text)));
@@ -600,7 +675,7 @@ static void test_store_by_text_not_label(void)
     /* An added text is missing until it is appended. */
     example_set_parse("greeting\tplain\tHello doctor\ngoodbye\tnokey\tSee you later\nfamily\ttrap\tMy mother\n"
                       "family\tplain\tMy sister\n",
-                      "train.txt", &table, &grown, error_text, sizeof(error_text));
+                      "train.txt", &table, 0, &grown, error_text, sizeof(error_text));
     check_true("store: an added text has no vector yet",
                !store_gather(&store, &grown, &matrix, first_missing, 3, &missing_count, error_text,
                              sizeof(error_text)));
@@ -830,7 +905,7 @@ static void test_head(void)
     int identical = 1;
 
     intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
-    example_set_parse(text, "train.txt", &table, &set, error_text, sizeof(error_text));
+    example_set_parse(text, "train.txt", &table, 0, &set, error_text, sizeof(error_text));
     head_default_train_settings(&settings);
     settings.epochs = SYNTHETIC_EPOCHS;
     check_true("head: training on separable data works",
@@ -936,7 +1011,7 @@ static void test_eval(void)
     size_t fallback_count;
 
     intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
-    example_set_parse("alpha\tplain\ta\nbeta\ttrap\tb\nalpha\tnokey\tc\ngamma\tadversarial\td\n", "test.txt", &table,
+    example_set_parse("alpha\tplain\ta\nbeta\ttrap\tb\nalpha\tnokey\tc\ngamma\tadversarial\td\n", "test.txt", &table, 1,
                       &set, error_text, sizeof(error_text));
     eval_score(&table, &set, predicted, counts);
     check_whole("eval: correct count", 3, counts->correct);
@@ -951,6 +1026,76 @@ static void test_eval(void)
     check_whole("fallback: high confidence keeps the head answer", head_predicted[2], combined[2]);
     example_set_free(&set);
     free(counts);
+}
+
+static void test_eval_two_labels(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    EvalCounts *counts = (EvalCounts *)malloc(sizeof(EvalCounts));
+    char error_text[ERROR_SIZE];
+    /* beta|alpha answered alpha (second label); alpha|gamma answered beta
+     * (wrong); beta|gamma answered beta (first label). */
+    size_t predicted[3] = {0, 1, 1};
+
+    intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse("beta|alpha\tplain\ta\nalpha|gamma\tnokey\tb\nbeta|gamma\ttrap\tc\n", "test.txt", &table,
+                      1, &set, error_text, sizeof(error_text));
+    eval_score(&table, &set, predicted, counts);
+    check_whole("two-label eval: either label is correct", 2, counts->correct);
+    check_whole("two-label eval: first-label-only accuracy", 1, counts->first_label_correct);
+    check_whole("two-label eval: second-label match counts under the second label", 1, counts->intent_correct[0]);
+    check_whole("two-label eval: nothing counted under beta for that turn", 1, counts->intent_total[1]);
+    check_whole("two-label eval: a miss counts under the first label", 1, counts->intent_total[0] - counts->intent_correct[0]);
+    check_whole("two-label eval: confusion on the second label", 1, counts->confusion[0][0]);
+    check_whole("two-label eval: confusion for the miss", 1, counts->confusion[0][1]);
+    check_whole("two-label eval: total", 3, counts->total);
+    example_set_free(&set);
+    free(counts);
+}
+
+static void test_readings(void)
+{
+    RouterChoice choices[4];
+    RouterChoice readings[4];
+    CrisisVerdict calm;
+    CrisisVerdict alarm;
+    size_t reading_count;
+
+    memset(&calm, 0, sizeof(calm));
+    memset(&alarm, 0, sizeof(alarm));
+    alarm.model_rule = CRISIS_RULE_TOP_PICK;
+    choices[0].class_index = 4;
+    choices[0].name = "family";
+    choices[0].probability = 0.5;
+    choices[1].class_index = 2;
+    choices[1].name = "crisis";
+    choices[1].probability = 0.25;
+    choices[2].class_index = 7;
+    choices[2].name = "greeting";
+    choices[2].probability = 0.15;
+    choices[3].class_index = 1;
+    choices[3].name = "dream";
+    choices[3].probability = 0.10;
+
+    reading_count = router_readings(choices, 4, &calm, readings, 4);
+    check_whole("readings: crisis is skipped", 3, reading_count);
+    check_true("readings: the top pick comes first", strcmp(readings[0].name, "family") == 0);
+    check_true("readings: then the next in rank", strcmp(readings[1].name, "greeting") == 0);
+    check_true("readings: the last in rank is last", strcmp(readings[2].name, "dream") == 0);
+    check_whole("readings: class index kept", 7, readings[1].class_index);
+    reading_count = router_readings(choices, 4, &calm, readings, 2);
+    check_whole("readings: capacity respected", 2, reading_count);
+    check_true("readings: capacity keeps the best ones", strcmp(readings[1].name, "greeting") == 0);
+    reading_count = router_readings(choices, 4, &alarm, readings, 4);
+    check_whole("readings: a crisis verdict gives one reading", 1, reading_count);
+    check_true("readings: that is the crisis choice", strcmp(readings[0].name, "crisis") == 0);
+    reading_count = router_readings(choices, 1, &alarm, readings, 4);
+    check_whole("readings: crisis verdict without crisis ranked still gives one", 1, reading_count);
+    check_true("readings: then it is the top choice", strcmp(readings[0].name, "family") == 0);
+    check_whole("readings: no choices, none", 0, router_readings(choices, 0, &calm, readings, 4));
+    check_whole("readings: no capacity, none", 0, router_readings(choices, 4, &calm, readings, 0));
+    check_whole("readings: a NULL verdict is no crisis", 3, router_readings(choices, 4, NULL, readings, 4));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1058,7 +1203,7 @@ static void check_api_with_session(const ModelSession *session,
     memcpy(vectors + dimension, kitten->sentence_vector, dimension * sizeof(float));
     memcpy(vectors + 2 * dimension, tax->sentence_vector, dimension * sizeof(float));
     intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
-    example_set_parse("alpha\tplain\ta\nalpha\tplain\tb\nbeta\tplain\tc\n", "train.txt", &table, &set, error_text,
+    example_set_parse("alpha\tplain\ta\nalpha\tplain\tb\nbeta\tplain\tc\n", "train.txt", &table, 0, &set, error_text,
                       sizeof(error_text));
     head_default_train_settings(&settings);
     settings.epochs = SYNTHETIC_EPOCHS;
@@ -1256,7 +1401,7 @@ static void test_crisis_head_floor_and_folds(void)
     char *cut_position;
 
     intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
-    example_set_parse(text, "train.txt", &table, &set, error_text, sizeof(error_text));
+    example_set_parse(text, "train.txt", &table, 0, &set, error_text, sizeof(error_text));
     head_default_train_settings(&settings);
     settings.epochs = SYNTHETIC_EPOCHS;
     head_train(&head, "synthetic", &table, &set, vectors, SYNTHETIC_DIMENSION, &settings, NULL, NULL, &outcome,
@@ -1388,6 +1533,7 @@ int main(void)
     printf("== data files\n");
     test_intent_parsing();
     test_example_parsing();
+    test_two_label_parsing();
     test_tiers();
     printf("== embedding store\n");
     test_store_round_trip();
@@ -1408,6 +1554,8 @@ int main(void)
     test_crisis_ensemble();
     printf("== evaluation\n");
     test_eval();
+    test_eval_two_labels();
+    test_readings();
     printf("== ELIZA baseline\n");
     test_baseline();
     printf("== real model\n");

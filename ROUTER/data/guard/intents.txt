@@ -23,6 +23,9 @@
 #      meta_identity; a remark about the therapist's manner inside the
 #      conversation belongs to the script (DOCTOR: about_eliza).
 #   4. When nothing fits, the script's own fallback intent (DOCTOR: none).
+#   5. A test turn that clearly carries two concerns gets both labels,
+#      first|second, the more central first; either counts as correct.
+#      Never with crisis. Training lines always have one label.
 
 goodbye	guard	-	The user says goodbye or wants to end the conversation.
 meta_identity	guard	-	The user asks what this program is: an AI, a chatbot, ChatGPT or another LLM, a real person; how it works; who built it; how it differs from modern AI.
