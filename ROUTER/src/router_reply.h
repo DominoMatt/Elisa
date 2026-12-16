@@ -12,11 +12,25 @@
  *                     decompositions the map gives to this intent. "I always
  *                     wanted a dog" routed to desire gets the I rule, not
  *                     ALWAYS. Detail: "forced keyword I, pattern ...".
- *   3. STAND-IN TAG   not built yet; skipped. The seam is ready: the engine
- *                     has eliza_set_turn_tag() (a word carries a tag for the
- *                     next reply only) and eliza_respond_restricted(), so a
- *                     later step can tag a word that stands in for FAMILY and
- *                     run step 2 again.
+ *   3. STAND-IN TAG  when the intent's decomposition patterns have a slot a
+ *                     word could fill, a tag (/FAMILY, /BELIEF) or a word set
+ *                     with a reference row (SAD, HAPPY, EVERYONE, NOBODY; never
+ *                     WANT), a word of the turn that is not already one of
+ *                     them but stands in for it (STEPDAD for FAMILY, found
+ *                     with DistilBERT word-in-context vectors and a threshold
+ *                     per keyword, see router_standin.h) is given that tag
+ *                     for this turn with eliza_set_turn_tag(), and step 2
+ *                     runs again. The reply keeps the user's word. Detail:
+ *                     "stand-in STEPDAD for /FAMILY (cos 0.71 > 0.70), forced
+ *                     keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)".
+ *                     Off unless reply_context_enable_standin() was called
+ *                     (and while reply_context_set_standin_enabled(0)); when
+ *                     off, nothing about DistilBERT is loaded. DistilBERT is
+ *                     loaded only when the turn has such a slot and a needed
+ *                     word vector is not in the cache; it stays open until
+ *                     reply_context_release_model() or reply_context_free().
+ *                     One model at a time: route first, free the routing
+ *                     model, then call router_reply.
  *   3b. GUARD SCRIPT  for a guard intent other than crisis: a second engine,
  *                     loaded from scripts/guard.txt, is forced to the keyword
  *                     named after the intent (uppercase, underscores removed:
@@ -51,8 +65,9 @@
  * Errors read "file:LINE: message".
  *
  * Using it (PROBE and FRANKENSTEIN copy this file, router_reply.c, and what
- * they need: router_baseline.[ch], router_data.[ch], file_util.[ch] and the
- * eliza files):
+ * they need: router_baseline.[ch], router_data.[ch], file_util.[ch], the eliza
+ * files and, for step 3, router_standin.[ch] with router_cache.[ch], the
+ * encoder files and data/standin_distilbert.txt):
  *
  *     ReplyContext context;
  *     reply_context_load(&context, &table, &baseline,
@@ -85,6 +100,7 @@
 #include "eliza.h"
 #include "router_baseline.h"
 #include "router_data.h"
+#include "router_standin.h"
 
 #define REPLY_TEXT_SIZE 1024
 #define REPLY_DETAIL_SIZE 256
@@ -93,7 +109,7 @@
 typedef enum {
     REPLY_STEP_ELIZA,         /* 1: ELIZA as is */
     REPLY_STEP_FORCED,        /* 2: forced keyword */
-    REPLY_STEP_STANDIN,       /* 3: stand-in tag; not built yet, skipped */
+    REPLY_STEP_STANDIN,       /* 3: stand-in tag, for intents with a tag or word-set slot */
     REPLY_STEP_GUARD_SCRIPT,  /* 3b: guard script, for guard intents */
     REPLY_STEP_INTENT_REPLY,  /* 4: intent reply */
     REPLY_STEP_CRISIS,        /* the fixed crisis reply */
@@ -122,6 +138,8 @@ typedef struct {
     char *guard_script_text;    /* owned copy, to start a new conversation */
     ReplyList lists[ROUTER_MAX_INTENTS];
     int crisis_index;           /* NOT_FOUND_INDEX when the table has no crisis */
+    StandinContext *standin;    /* owned; NULL: step 3 was never enabled */
+    int standin_enabled;        /* 0 skips step 3 and loads nothing */
 } ReplyContext;
 
 /* "eliza", "forced", "standin", "guard_script", "intent_reply" or "crisis". */
@@ -155,6 +173,29 @@ int reply_context_load(ReplyContext *context,
                        const char *guard_script_path,
                        char *error_text,
                        size_t error_text_size);
+
+/* Switches step 3 on: reads the calibration file (data/standin_distilbert.txt),
+ * the tokenizer and the word-vector cache (word_cache_path, or NULL for none).
+ * profile is the DistilBERT profile. No model is loaded here. Returns 0 with a
+ * message when something does not fit (the calibration is for another model,
+ * its dimension differs, a file is missing); the context is then unchanged.
+ * A second call replaces the first. min_free_mb 0 means the default memory
+ * gate. */
+int reply_context_enable_standin(ReplyContext *context,
+                                 const char *calibration_path,
+                                 const ModelProfile *profile,
+                                 const char *word_cache_path,
+                                 unsigned long min_free_mb,
+                                 char *error_text,
+                                 size_t error_text_size);
+
+/* Turns step 3 on or off after it was enabled (no effect before). Off also
+ * frees the DistilBERT session if one is open. */
+void reply_context_set_standin_enabled(ReplyContext *context, int enabled);
+
+/* Frees the DistilBERT session step 3 may have opened; call it before another
+ * model is loaded. The cache and the calibration stay. */
+void reply_context_release_model(ReplyContext *context);
 
 /* A new conversation: fresh ELIZA engines (no MEMORY, cycling and LIMIT at
  * the start) and every reply cycle back at its first reply. */

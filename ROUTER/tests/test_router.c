@@ -25,6 +25,7 @@
 #include "router_eval.h"
 #include "router_head.h"
 #include "router_reply.h"
+#include "router_standin.h"
 #include "router_tune.h"
 #include "file_util.h"
 #include "tensor_ops.h"
@@ -51,6 +52,9 @@
 #define SCRATCH_HEAD_PATH "build/scratch.head"
 #define REAL_CRISIS_TERMS_PATH "data/guard/crisis_terms.txt"
 #define MODEL_NAME "minilm"
+#define STANDIN_CALIBRATION_PATH "data/standin_distilbert.txt"
+#define SCRATCH_WORD_CACHE_PATH "build/scratch_words.store"
+#define STANDIN_KEY_SEPARATOR "\037"
 #define DETAIL_SIZE 512
 #define ERROR_SIZE 512
 
@@ -2211,6 +2215,286 @@ static void test_cascade_choice_of_thresholds(void)
     check_whole("cascade tuning: a wide slack takes the cheapest", 2, cascade_choose_cheapest(runs, 3, 0.10));
 }
 
+/* ------------------------------------------------------------------ */
+/* Step 3: the stand-in tag                                             */
+/* ------------------------------------------------------------------ */
+
+static int first_failure_has_prefix(const char *text, const char *name, const char *expected_prefix)
+{
+    char error_text[ERROR_SIZE];
+    StandinCalibration calibration;
+    int parsed = standin_calibration_parse(text, name, &calibration, error_text, sizeof(error_text));
+
+    if (parsed) {
+        standin_calibration_free(&calibration);
+        return 0;
+    }
+    return strncmp(error_text, expected_prefix, strlen(expected_prefix)) == 0;
+}
+
+static void test_standin_calibration(void)
+{
+    StandinCalibration calibration;
+    char error_text[ERROR_SIZE];
+    const float *reference;
+
+    if (!standin_calibration_load(STANDIN_CALIBRATION_PATH, &calibration, error_text, sizeof(error_text))) {
+        report_check("standin: the real calibration file loads", 0, error_text);
+        return;
+    }
+    report_check("standin: the real calibration file loads", 1, NULL);
+    check_true("standin: the model is distilbert", strcmp(calibration.model_name, "distilbert") == 0);
+    check_true("standin: 768 dimensions", calibration.dimension == 768);
+    reference = standin_reference_vector(&calibration, "/FAMILY");
+    check_true("standin: the /FAMILY reference row is there", reference != NULL);
+    check_true("standin: the SAD reference row is there", standin_reference_vector(&calibration, "SAD") != NULL);
+    check_true("standin: an unknown keyword has no reference", standin_reference_vector(&calibration, "ZZZ") == NULL);
+    check_true("standin: /FAMILY has its own threshold",
+               fabs(standin_threshold_for(&calibration, "/FAMILY") - calibration.global_threshold) > 1e-6);
+    check_true("standin: an unlisted keyword uses the global threshold",
+               fabs(standin_threshold_for(&calibration, "ZZZ") - calibration.global_threshold) < 1e-12);
+    check_true("standin: WANT is excluded", standin_keyword_is_excluded("WANT"));
+    check_true("standin: SAD is not excluded", !standin_keyword_is_excluded("SAD"));
+    standin_calibration_free(&calibration);
+
+    check_true("standin: an unknown section is an error with its line",
+               first_failure_has_prefix("standin-calibration 1\nmodel m\n[bogus]\n", "crafted", "crafted:3: "));
+    check_true("standin: a reference row before the dimension is an error",
+               first_failure_has_prefix("standin-calibration 1\nmodel m\n[references]\nSAD\tsrc\t1 2\n", "crafted",
+                                        "crafted:4: "));
+    check_true("standin: a short reference row is an error",
+               first_failure_has_prefix("standin-calibration 1\nmodel m\ndimension 3\n[references]\nSAD\tsrc\t1 2\n",
+                                        "crafted", "crafted:5: "));
+    check_true("standin: a bad threshold is an error",
+               first_failure_has_prefix("standin-calibration 1\nmodel m\ndimension 2\n[thresholds]\nSAD\tx\tsrc\n",
+                                        "crafted", "crafted:5: "));
+    check_true("standin: a missing dimension is an error",
+               first_failure_has_prefix("standin-calibration 1\nmodel m\n", "crafted", "crafted:0: "));
+}
+
+static void test_standin_targets(void)
+{
+    StandinCalibration calibration;
+    StandinTargetList list;
+    char error_text[ERROR_SIZE];
+
+    if (!standin_calibration_load(STANDIN_CALIBRATION_PATH, &calibration, error_text, sizeof(error_text))) {
+        report_check("standin targets: the calibration loads", 0, error_text);
+        return;
+    }
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 YOUR 0 (/FAMILY) 0)", &list);
+    check_true("standin targets: a tag element is a target", list.count == 1);
+    check_true("standin targets: its reference is /FAMILY and its tag FAMILY",
+               strcmp(list.items[0].reference_name, "/FAMILY") == 0 && strcmp(list.items[0].tag_name, "FAMILY") == 0
+               && list.items[0].is_tag_element);
+
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 YOU (* WANT NEED) 0)", &list);
+    check_true("standin targets: WANT is never a target", list.count == 0);
+
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 YOU ARE 0 (* SAD UNHAPPY DEPRESSED SICK) 0)", &list);
+    check_true("standin targets: a set with a reference row is a target", list.count == 1);
+    check_true("standin targets: the target is SAD and holds the four members",
+               strcmp(list.items[0].reference_name, "SAD") == 0 && list.items[0].member_count == 4
+               && !list.items[0].is_tag_element);
+
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 (* EVERYONE EVERYBODY NOBODY NOONE) 0)", &list);
+    check_true("standin targets: EVERYONE and NOBODY are two targets", list.count == 2);
+
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 YOU (/BELIEF) YOU 0)", &list);
+    check_true("standin targets: /BELIEF is a target", list.count == 1 && strcmp(list.items[0].tag_name, "BELIEF") == 0);
+
+    list.count = 0;
+    standin_targets_from_pattern(&calibration, "(0 YOU 0 I 0)", &list);
+    check_true("standin targets: a pattern with no slot has none", list.count == 0);
+    standin_calibration_free(&calibration);
+}
+
+static int allow_sad_set_pattern(const char *keyword_word, const char *pattern_text, void *user_data)
+{
+    (void)keyword_word;
+    (void)user_data;
+    return strstr(pattern_text, "(* SAD UNHAPPY") != NULL;
+}
+
+static void visit_and_count(const char *keyword_word, const char *pattern_text, void *user_data)
+{
+    int *visit_count = (int *)user_data;
+
+    (void)keyword_word;
+    (void)pattern_text;
+    *visit_count = *visit_count + 1;
+}
+
+static void test_standin_engine_hooks(void)
+{
+    char error_text[ERROR_SIZE];
+    char *script_text = file_util_read_all(REAL_SCRIPT_PATH, error_text, sizeof(error_text));
+    ElizaEngine *engine;
+    ElizaInputWord words[ELIZA_INPUT_WORD_CAPACITY];
+    ElizaForcedMatch match;
+    char reply[ERROR_SIZE];
+    int word_count;
+    int visit_count = 0;
+
+    if (script_text == NULL) {
+        report_check("standin hooks: the script loads", 0, error_text);
+        return;
+    }
+    engine = eliza_load_script_from_string(script_text, "doctor", error_text, sizeof(error_text));
+    free(script_text);
+    if (engine == NULL) {
+        report_check("standin hooks: the script loads", 0, error_text);
+        return;
+    }
+
+    word_count = eliza_input_words(engine, "my stepdad, yells", words, ELIZA_INPUT_WORD_CAPACITY);
+    check_true("standin hooks: the input words are three (the comma is dropped)", word_count == 3);
+    check_true("standin hooks: MY matches as YOUR and is a rule keyword",
+               strcmp(words[0].original, "MY") == 0 && strcmp(words[0].matched, "YOUR") == 0
+               && words[0].is_rule_keyword);
+    check_true("standin hooks: STEPDAD is no keyword",
+               strcmp(words[1].matched, "STEPDAD") == 0 && !words[1].is_rule_keyword);
+
+    check_true("standin hooks: MOTHER has the tag FAMILY", eliza_word_has_tag(engine, "MOTHER", "FAMILY"));
+    check_true("standin hooks: STEPDAD has no tag", !eliza_word_has_tag(engine, "STEPDAD", "FAMILY"));
+
+    eliza_visit_decompositions(engine, visit_and_count, &visit_count);
+    check_true("standin hooks: the visitor sees the script's decompositions", visit_count > 20);
+
+    /* A word set matches a word whose turn tag is one of its members. */
+    check_true("standin hooks: without a tag MISERABLE is not in the SAD set",
+               !eliza_respond_restricted(engine, "I am miserable", allow_sad_set_pattern, NULL, reply,
+                                         sizeof(reply), &match));
+    eliza_set_turn_tag(engine, "miserable", "SAD");
+    check_true("standin hooks: tagged SAD, MISERABLE fits the set",
+               eliza_respond_restricted(engine, "I am miserable", allow_sad_set_pattern, NULL, reply, sizeof(reply),
+                                        &match));
+    check_true("standin hooks: the set pattern answered", strstr(match.pattern, "(* SAD UNHAPPY") != NULL);
+    check_true("standin hooks: the reply keeps the user's word", strstr(reply, "MISERABLE") != NULL);
+    eliza_free(engine);
+}
+
+/* Writes a word cache that holds a vector for every word of the sentence: the /FAMILY reference for
+ * the stand-in word (cosine 1) and its negative for the others (cosine -1). So step 3 can be tested
+ * without loading DistilBERT. */
+static int write_fake_word_cache(const ModelProfile *profile, const StandinCalibration *calibration,
+                                 const char *sentence, const char *standin_word, const char *const *other_words,
+                                 size_t other_count)
+{
+    EmbeddingStore store;
+    StoreIdentity identity;
+    char error_text[ERROR_SIZE];
+    char warning_text[STORE_WARNING_TEXT_SIZE];
+    char key[ERROR_SIZE];
+    const float *reference = standin_reference_vector(calibration, "/FAMILY");
+    float *negative = (float *)malloc(calibration->dimension * sizeof(float));
+    size_t index;
+    int written = 0;
+
+    remove(SCRATCH_WORD_CACHE_PATH);
+    if (negative == NULL || !store_identity_from_profile(profile, &identity, error_text, sizeof(error_text))) {
+        free(negative);
+        return 0;
+    }
+    identity.dimension = calibration->dimension;
+    for (index = 0; index < calibration->dimension; index++) {
+        negative[index] = -reference[index];
+    }
+    if (!store_open(&store, SCRATCH_WORD_CACHE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+                    sizeof(error_text))) {
+        free(negative);
+        return 0;
+    }
+    sprintf(key, "%s%s%s", standin_word, STANDIN_KEY_SEPARATOR, sentence);
+    written = store_append(&store, key, reference, error_text, sizeof(error_text));
+    for (index = 0; written && index < other_count; index++) {
+        sprintf(key, "%s%s%s", other_words[index], STANDIN_KEY_SEPARATOR, sentence);
+        written = store_append(&store, key, negative, error_text, sizeof(error_text));
+    }
+    store_close(&store);
+    free(negative);
+    return written;
+}
+
+static void test_standin_reply_step(void)
+{
+    IntentTable table;
+    Baseline baseline;
+    ReplyContext context;
+    ProfileTable profiles;
+    StandinCalibration calibration;
+    ReplyResult result;
+    char error_text[ERROR_SIZE];
+    const ModelProfile *profile;
+    static const char *const OTHER_WORDS[] = {"my", "yells", "a", "lot"};
+    const char *const turn = "my stepdad yells a lot";
+
+    if (!profile_table_load(PROFILES_PATH, &profiles, error_text, sizeof(error_text))
+        || (profile = profile_table_find(&profiles, STANDIN_MODEL_NAME)) == NULL
+        || !standin_calibration_load(STANDIN_CALIBRATION_PATH, &calibration, error_text, sizeof(error_text))) {
+        report_check("standin reply: the profile and calibration load", 0, error_text);
+        return;
+    }
+    if (!write_fake_word_cache(profile, &calibration, turn, "stepdad", OTHER_WORDS, 4)) {
+        report_check("standin reply: the fake word cache is written", 0, "see build/");
+        standin_calibration_free(&calibration);
+        return;
+    }
+    standin_calibration_free(&calibration);
+    if (!intent_table_load_tiers(REAL_GUARD_INTENTS_PATH, REAL_SCRIPT_INTENTS_PATH, &table, error_text,
+                                 sizeof(error_text))
+        || !baseline_load(&baseline, REAL_SCRIPT_PATH, REAL_MAP_PATH, &table, error_text, sizeof(error_text))
+        || !reply_context_load(&context, &table, &baseline, REAL_GUARD_REPLIES_PATH, REAL_SCRIPT_REPLIES_PATH,
+                               REAL_GUARD_SCRIPT_PATH, error_text, sizeof(error_text))) {
+        report_check("standin reply: the real tiers and files load", 0, error_text);
+        return;
+    }
+
+    /* Not enabled: step 3 is skipped and nothing about DistilBERT is read. */
+    router_reply(&context, turn, "family", &result, error_text, sizeof(error_text));
+    check_true("standin reply: not enabled, step 4 answers", result.step == REPLY_STEP_INTENT_REPLY);
+
+    if (!reply_context_enable_standin(&context, STANDIN_CALIBRATION_PATH, profile, SCRATCH_WORD_CACHE_PATH, 0,
+                                      error_text, sizeof(error_text))) {
+        report_check("standin reply: step 3 enables without loading a model", 0, error_text);
+    } else {
+        report_check("standin reply: step 3 enables without loading a model", 1, NULL);
+        reply_context_reset(&context, error_text, sizeof(error_text));
+        check_true("standin reply: the family turn is answered by step 3",
+                   router_reply(&context, turn, "family", &result, error_text, sizeof(error_text))
+                   && result.step == REPLY_STEP_STANDIN);
+        check_true("standin reply: the detail names the word, the tag and the pattern",
+                   strstr(result.detail, "stand-in STEPDAD for /FAMILY (cos 1.00 > ") != NULL
+                   && strstr(result.detail, "forced keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)") != NULL);
+        check_true("standin reply: the reply keeps the user's word", strstr(result.text, "STEPDAD") != NULL
+                   || strstr(result.text, "FAMILY") != NULL);
+
+        reply_context_set_standin_enabled(&context, 0);
+        reply_context_reset(&context, error_text, sizeof(error_text));
+        router_reply(&context, turn, "family", &result, error_text, sizeof(error_text));
+        check_true("standin reply: switched off, step 4 answers again", result.step == REPLY_STEP_INTENT_REPLY);
+
+        reply_context_set_standin_enabled(&context, 1);
+        reply_context_reset(&context, error_text, sizeof(error_text));
+        router_reply(&context, "I want a dog always", "desire", &result, error_text, sizeof(error_text));
+        check_true("standin reply: step 2 still answers before step 3 (WANT is no target)",
+                   result.step == REPLY_STEP_FORCED);
+        router_reply(&context, "my mother hates me", "family", &result, error_text, sizeof(error_text));
+        check_true("standin reply: step 1 still answers before step 3", result.step == REPLY_STEP_ELIZA);
+        router_reply(&context, "it is a nice day", "hostility", &result, error_text, sizeof(error_text));
+        check_true("standin reply: an intent with no slot skips step 3 (and loads no model)",
+                   result.step != REPLY_STEP_STANDIN);
+    }
+    reply_context_free(&context);
+    baseline_free(&baseline);
+    remove(SCRATCH_WORD_CACHE_PATH);
+}
+
 int main(void)
 {
     printf("== data files\n");
@@ -2247,6 +2531,11 @@ int main(void)
     test_engine_hooks();
     test_guard_script_hooks();
     test_guard_script_loading();
+    printf("== stand-in tag (step 3)\n");
+    test_standin_calibration();
+    test_standin_targets();
+    test_standin_engine_hooks();
+    test_standin_reply_step();
     printf("== cascade\n");
     test_cascade_rules();
     test_cascade_serial_and_single();

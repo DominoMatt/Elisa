@@ -19,6 +19,8 @@
 #define CATCH_ALL_PATTERN "(0)"
 #define UNDERSCORE_CHARACTER '_'
 #define KEYWORD_NAME_SIZE 64
+#define STANDIN_DETAIL_SIZE 640
+#define STANDIN_NO_WORD ((size_t)-1)
 
 static const char *const STEP_NAMES[REPLY_STEP_COUNT] = {
     "eliza",
@@ -122,6 +124,11 @@ void reply_context_free(ReplyContext *context)
     }
     free(context->guard_script_text);
     context->guard_script_text = NULL;
+    if (context->standin != NULL) {
+        standin_context_close(context->standin);
+        context->standin = NULL;
+    }
+    context->standin_enabled = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -371,6 +378,46 @@ int reply_context_load(ReplyContext *context,
     return created;
 }
 
+int reply_context_enable_standin(ReplyContext *context,
+                                 const char *calibration_path,
+                                 const ModelProfile *profile,
+                                 const char *word_cache_path,
+                                 unsigned long min_free_mb,
+                                 char *error_text,
+                                 size_t error_text_size)
+{
+    StandinContext *opened = standin_context_open(calibration_path, profile, word_cache_path, min_free_mb,
+                                                  error_text, error_text_size);
+
+    if (opened == NULL) {
+        return 0;
+    }
+    if (context->standin != NULL) {
+        standin_context_close(context->standin);
+    }
+    context->standin = opened;
+    context->standin_enabled = 1;
+    return 1;
+}
+
+void reply_context_set_standin_enabled(ReplyContext *context, int enabled)
+{
+    if (context->standin == NULL) {
+        return;
+    }
+    context->standin_enabled = enabled != 0;
+    if (!context->standin_enabled) {
+        standin_context_release_model(context->standin);
+    }
+}
+
+void reply_context_release_model(ReplyContext *context)
+{
+    if (context->standin != NULL) {
+        standin_context_release_model(context->standin);
+    }
+}
+
 int reply_context_reset(ReplyContext *context, char *error_text, size_t error_text_size)
 {
     size_t intent_index;
@@ -473,17 +520,263 @@ static int try_forced_keyword(ReplyContext *context, const char *turn_text, size
     return 1;
 }
 
-/* Step 3, the stand-in tag: not built yet, skipped. A later step will give
- * a word that stands in for a tag (STEPDAD for FAMILY) that tag with
- * eliza_set_turn_tag(), run try_forced_keyword again, and keep the user's
- * word in the reply. Returns 1 when it produced the reply. */
-static int try_stand_in_tag(ReplyContext *context, const char *turn_text, size_t intent_index, ReplyResult *result)
+/* ------------------------------------------------------------------ */
+/* Step 3: the stand-in tag                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    const ReplyContext *context;
+    size_t intent_index;
+    const ElizaInputWord *words;
+    int word_count;
+    StandinTargetList targets;
+} TargetCollector;
+
+typedef struct {
+    size_t target_index;
+    size_t word_index;     /* into the turn's input words */
+    double cosine;
+    double threshold;
+} StandinWinner;
+
+static int turn_has_rule_keyword(const ElizaInputWord *words, int word_count, const char *keyword_word)
 {
-    (void)context;
-    (void)turn_text;
-    (void)intent_index;
-    (void)result;
+    int word_index;
+
+    for (word_index = 0; word_index < word_count; word_index++) {
+        if (words[word_index].is_rule_keyword && strcmp(words[word_index].original, keyword_word) == 0) {
+            return 1;
+        }
+    }
     return 0;
+}
+
+/* Visits every decomposition of the script: those of a keyword the turn has,
+ * which the map gives to the intent, add their slots to the targets. */
+static void collect_targets_of_decomposition(const char *keyword_word, const char *pattern_text, void *user_data)
+{
+    TargetCollector *collector = (TargetCollector *)user_data;
+    int mapped_intent;
+
+    if (!turn_has_rule_keyword(collector->words, collector->word_count, keyword_word)) {
+        return;
+    }
+    mapped_intent = baseline_intent_for(collector->context->baseline, keyword_word, pattern_text);
+    if (mapped_intent != (int)collector->intent_index) {
+        return;
+    }
+    standin_targets_from_pattern(standin_context_calibration(collector->context->standin), pattern_text,
+                                 &collector->targets);
+}
+
+/* A word that already is a member of the tag or the set cannot stand in for it. */
+static int word_is_member_of_target(const ElizaEngine *engine, const StandinTarget *target,
+                                    const ElizaInputWord *word)
+{
+    int member_index;
+
+    if (target->is_tag_element) {
+        return eliza_word_has_tag(engine, word->matched, target->tag_name);
+    }
+    for (member_index = 0; member_index < target->member_count; member_index++) {
+        if (strcmp(target->members[member_index], word->matched) == 0
+            || strcmp(target->members[member_index], word->original) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void lowercase_into(const char *source, char *destination, size_t destination_size)
+{
+    size_t index = 0;
+
+    while (source[index] != '\0' && index + 1 < destination_size) {
+        destination[index] = (char)tolower((unsigned char)source[index]);
+        index++;
+    }
+    destination[index] = '\0';
+}
+
+/* The best word for one target: the highest cosine above the target's threshold. */
+static int best_word_for_target(const ReplyContext *context, const StandinTarget *target,
+                                const ElizaInputWord *words, int word_count, const float *vectors,
+                                const int *available, StandinWinner *winner)
+{
+    const StandinCalibration *calibration = standin_context_calibration(context->standin);
+    const float *reference = standin_reference_vector(calibration, target->reference_name);
+    double threshold = standin_threshold_for(calibration, target->reference_name);
+    int word_index;
+    int found = 0;
+
+    if (reference == NULL) {
+        return 0;
+    }
+    winner->word_index = STANDIN_NO_WORD;
+    winner->cosine = threshold;
+    winner->threshold = threshold;
+    for (word_index = 0; word_index < word_count; word_index++) {
+        const float *vector = vectors + (size_t)word_index * calibration->dimension;
+        double cosine;
+
+        if (!available[word_index] || word_is_member_of_target(context->engine, target, &words[word_index])) {
+            continue;
+        }
+        cosine = standin_cosine(vector, reference, calibration->dimension);
+        if (cosine > winner->cosine) {
+            winner->cosine = cosine;
+            winner->word_index = (size_t)word_index;
+            found = 1;
+        }
+    }
+    return found;
+}
+
+/* Winners with the highest cosine first. */
+static void sort_winners_by_cosine(StandinWinner *winners, size_t winner_count)
+{
+    size_t position;
+
+    for (position = 1; position < winner_count; position++) {
+        StandinWinner moving = winners[position];
+        size_t slot = position;
+
+        while (slot > 0 && winners[slot - 1].cosine < moving.cosine) {
+            winners[slot] = winners[slot - 1];
+            slot--;
+        }
+        winners[slot] = moving;
+    }
+}
+
+/* Gives the winner's word its tag for this turn and runs step 2 again. On
+ * success the result is a STANDIN reply; otherwise the tag is taken away. */
+static int try_winner(ReplyContext *context, const char *turn_text, size_t intent_index, const StandinTarget *target,
+                      const StandinWinner *winner, const ElizaInputWord *words, ReplyResult *result)
+{
+    const ElizaInputWord *word = &words[winner->word_index];
+    ReplyResult forced_result;
+    char detail[STANDIN_DETAIL_SIZE];
+
+    if (!eliza_set_turn_tag(context->engine, word->matched, target->tag_name)) {
+        return 0;
+    }
+    if (!try_forced_keyword(context, turn_text, intent_index, &forced_result)) {
+        eliza_clear_turn_tags(context->engine);
+        return 0;
+    }
+    sprintf(detail, "stand-in %s for %s (cos %.2f > %.2f), %s", word->original, target->reference_name,
+            winner->cosine, winner->threshold, forced_result.detail);
+    fill_result(result, REPLY_STEP_STANDIN, forced_result.text, detail);
+    return 1;
+}
+
+/* Candidate words: each different word of the turn once, in the lowercase form the tokenizer sees. */
+static int distinct_candidate_words(const ElizaInputWord *words, int word_count, ElizaInputWord *distinct,
+                                    char lowercase[][STANDIN_WORD_SIZE])
+{
+    int distinct_count = 0;
+    int word_index;
+
+    for (word_index = 0; word_index < word_count; word_index++) {
+        int earlier_index;
+        int seen = 0;
+
+        for (earlier_index = 0; earlier_index < distinct_count; earlier_index++) {
+            if (strcmp(distinct[earlier_index].original, words[word_index].original) == 0) {
+                seen = 1;
+                break;
+            }
+        }
+        if (seen) {
+            continue;
+        }
+        distinct[distinct_count] = words[word_index];
+        lowercase_into(words[word_index].original, lowercase[distinct_count], STANDIN_WORD_SIZE);
+        distinct_count++;
+    }
+    return distinct_count;
+}
+
+/* Step 3. Returns 1 when a stand-in word's tag let step 2 produce the reply.
+ * Returns 0 when the step does not apply or finds nothing, with the engine as
+ * it was; *failed is set when the word vectors could not be made (the model
+ * did not load), with a message. */
+static int try_stand_in_tag(ReplyContext *context, const char *turn_text, size_t intent_index,
+                            ReplyResult *result, int *failed, char *error_text, size_t error_text_size)
+{
+    ElizaInputWord input_words[ELIZA_INPUT_WORD_CAPACITY];
+    ElizaInputWord distinct_words[ELIZA_INPUT_WORD_CAPACITY];
+    char lowercase_words[ELIZA_INPUT_WORD_CAPACITY][STANDIN_WORD_SIZE];
+    const char *word_pointers[ELIZA_INPUT_WORD_CAPACITY];
+    int available[ELIZA_INPUT_WORD_CAPACITY];
+    StandinWinner winners[STANDIN_MAX_TARGETS];
+    TargetCollector collector;
+    ElizaState *saved_state;
+    const StandinCalibration *calibration;
+    float *vectors;
+    size_t winner_count = 0;
+    size_t winner_index;
+    size_t target_index;
+    int input_count;
+    int distinct_count;
+    int word_index;
+    int answered = 0;
+
+    *failed = 0;
+    if (context->standin == NULL || !context->standin_enabled) {
+        return 0;
+    }
+    input_count = eliza_input_words(context->engine, turn_text, input_words, ELIZA_INPUT_WORD_CAPACITY);
+    collector.context = context;
+    collector.intent_index = intent_index;
+    collector.words = input_words;
+    collector.word_count = input_count;
+    collector.targets.count = 0;
+    eliza_visit_decompositions(context->engine, collect_targets_of_decomposition, &collector);
+    if (collector.targets.count == 0) {
+        return 0;
+    }
+    distinct_count = distinct_candidate_words(input_words, input_count, distinct_words, lowercase_words);
+    for (word_index = 0; word_index < distinct_count; word_index++) {
+        word_pointers[word_index] = lowercase_words[word_index];
+    }
+    calibration = standin_context_calibration(context->standin);
+    vectors = (float *)malloc(((size_t)distinct_count + 1) * calibration->dimension * sizeof(float));
+    if (vectors == NULL) {
+        set_line_error(error_text, error_text_size, "reply", 0, "out of memory");
+        *failed = 1;
+        return 0;
+    }
+    if (!standin_word_vectors(context->standin, turn_text, word_pointers, (size_t)distinct_count, vectors, available,
+                              error_text, error_text_size)) {
+        free(vectors);
+        *failed = 1;
+        return 0;
+    }
+    for (target_index = 0; target_index < collector.targets.count; target_index++) {
+        StandinWinner *winner = &winners[winner_count];
+
+        if (best_word_for_target(context, &collector.targets.items[target_index], distinct_words, distinct_count,
+                                 vectors, available, winner)) {
+            winner->target_index = target_index;
+            winner_count++;
+        }
+    }
+    free(vectors);
+    sort_winners_by_cosine(winners, winner_count);
+    saved_state = eliza_state_save(context->engine);
+    for (winner_index = 0; winner_index < winner_count && !answered; winner_index++) {
+        const StandinTarget *target = &collector.targets.items[winners[winner_index].target_index];
+
+        answered = try_winner(context, turn_text, intent_index, target, &winners[winner_index], distinct_words,
+                              result);
+    }
+    if (!answered && saved_state != NULL) {
+        eliza_state_restore(context->engine, saved_state);
+    }
+    eliza_state_free(saved_state);
+    return answered;
 }
 
 /* The guard script keyword of an intent: uppercase, underscores removed. */
@@ -570,6 +863,7 @@ int router_reply(ReplyContext *context,
     size_t intent_index;
     int has_eliza_keywords;
     int answered = 0;
+    int standin_failed = 0;
 
     memset(result, 0, sizeof(*result));
     if (intent_found == NOT_FOUND_INDEX) {
@@ -597,8 +891,12 @@ int router_reply(ReplyContext *context,
         if (try_forced_keyword(context, turn_text, intent_index, result)) {
             return 1;
         }
-        if (try_stand_in_tag(context, turn_text, intent_index, result)) {
+        if (try_stand_in_tag(context, turn_text, intent_index, result, &standin_failed, error_text,
+                             error_text_size)) {
             return 1;
+        }
+        if (standin_failed) {
+            return 0;
         }
     }
     if (context->table->intents[intent_index].origin == INTENT_ORIGIN_GUARD) {

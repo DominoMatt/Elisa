@@ -562,6 +562,14 @@ static int word_matches_element(const ElizaEngine *engine, const PatternElement 
                 return 1;
             }
         }
+        /* ROUTER hook: a word tagged with one member of a word set fits the set. */
+        if (element->choice_count > 1) {
+            for (choice_index = 0; choice_index < element->choice_count; choice_index++) {
+                if (word_has_turn_tag(engine, word_text, element->choices[choice_index])) {
+                    return 1;
+                }
+            }
+        }
         return 0;
     }
     if (element->kind == ELEMENT_TAG) {
@@ -1050,6 +1058,76 @@ void eliza_clear_turn_tags(ElizaEngine *engine)
     if (engine != NULL) {
         engine->turn_tags.count = 0;
     }
+}
+
+int eliza_input_words(const ElizaEngine *engine, const char *input, ElizaInputWord *words, int capacity)
+{
+    TokenList tokens;
+    int token_index;
+    int word_count = 0;
+
+    if (engine == NULL || input == NULL || words == NULL || capacity <= 0) {
+        return 0;
+    }
+    tokenize_input(input, &tokens);
+    for (token_index = 0; token_index < tokens.count && word_count < capacity; token_index++) {
+        const Token *token = &tokens.tokens[token_index];
+        const Keyword *keyword;
+        ElizaInputWord *word;
+
+        if (token->is_delimiter) {
+            continue;
+        }
+        word = &words[word_count];
+        copy_into_word_buffer(word->original, ELIZA_INPUT_WORD_SIZE, token->text);
+        copy_into_word_buffer(word->matched, ELIZA_INPUT_WORD_SIZE, token->text);
+        word->is_rule_keyword = 0;
+        keyword = eliza_find_keyword(engine, token->text);
+        if (keyword != NULL) {
+            if (keyword->substitution != NULL) {
+                copy_into_word_buffer(word->matched, ELIZA_INPUT_WORD_SIZE, keyword->substitution);
+            }
+            word->is_rule_keyword = keyword_has_rules(keyword);
+        }
+        word_count = word_count + 1;
+    }
+    return word_count;
+}
+
+void eliza_visit_decompositions(const ElizaEngine *engine, ElizaDecompositionVisitor visitor, void *user_data)
+{
+    int keyword_index;
+
+    if (engine == NULL || visitor == NULL) {
+        return;
+    }
+    for (keyword_index = 0; keyword_index < engine->keyword_count; keyword_index++) {
+        const Keyword *keyword = engine->keywords[keyword_index];
+        int decomposition_index;
+
+        for (decomposition_index = 0; decomposition_index < keyword->decomposition_count; decomposition_index++) {
+            char pattern_text[ELIZA_FORCED_PATTERN_SIZE];
+            TextBuffer buffer;
+
+            text_buffer_init(&buffer, pattern_text, sizeof(pattern_text));
+            append_pattern(&buffer, &keyword->decompositions[decomposition_index].pattern);
+            visitor(keyword->word, pattern_text, user_data);
+        }
+    }
+}
+
+int eliza_word_has_tag(const ElizaEngine *engine, const char *word, const char *tag_name)
+{
+    const Keyword *entry;
+
+    if (engine == NULL || word == NULL || tag_name == NULL) {
+        return 0;
+    }
+    entry = eliza_find_keyword(engine, word);
+    if (entry == NULL) {
+        return 0;
+    }
+    return keyword_has_tag(entry, tag_name);
 }
 
 struct ElizaState {

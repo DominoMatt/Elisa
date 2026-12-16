@@ -194,6 +194,16 @@ what's best where.
   produce, plus time and RAM.
 - Models run one after another, never at once.
 - Two modes: an interactive probe, and batch scoring over a file of thoughts.
+- Interactive turns (user, 2026-12-16): each typed turn loads MiniLM, runs
+  it and frees it, then e5, then DistilBERT: strictly one model at a time.
+  Vectors are cached, so a repeated turn loads nothing.
+- **DOCTOR training** (user, 2026-12-16: scoped as part of the Elisa Doctor
+  build). Training mode lives in PROBE as `probe train`, for the DOCTOR
+  script: every turn shows all readings with their replies and steps, the
+  person picks one or none, and the turn is logged under
+  `PROBE/logs/doctor/` (git-ignored). Crisis is never offered or logged; a
+  fixed hash-chosen share goes to a held-out file. GATE trains on these
+  logs; FRANKENSTEIN copies the mode later.
 
 ### 9. GATE/: the learned gate
 

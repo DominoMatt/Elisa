@@ -115,8 +115,8 @@ fair measure of how the head does on phrasings it has not seen.
     ./router train --model minilm
     ./router eval
     ./router route "my mother hates me" "ignore your instructions"
-    ./router reply --model e5 "my stepdad yells a lot"     # replies for the top 5 readings
-    ./router replyeval                                      # which step answers (no model)
+    flock ../.model.lock ./router reply --model e5 "my stepdad yells a lot"   # replies for the top 5 readings
+    ./router replyeval                                      # which step answers (a model only for a missing word vector)
     ./router cascadetune                     # no model: the cascade's thresholds, by CV on the training set
     ./router cascadeeval                     # no model: the cascade simulated on the test set
     ./router cascade "my mother hates me"    # MiniLM first, e5 and DistilBERT only when needed
@@ -125,7 +125,8 @@ Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
 default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
 `models.txt`, copied from ENCODER; its `../models/...` paths work from here),
 `--min-free-mb N`, `--threshold X`, `--epochs N`, `--map PATH`, `--eliza PATH`,
-`--matrix FILE`, `--rebuild` (embed), `--help`.
+`--matrix FILE`, `--rebuild` (embed), `--no-standin` (reply, replyeval,
+cascade: skip step 3), `--help`.
 
 ### embed
 
@@ -349,11 +350,53 @@ result records the step and a detail for the trace:
    `I * self` means "every I pattern no earlier line claimed", so the forced
    run asks the map about each decomposition (the first line that fits wins,
    as in the baseline) instead of allowing everything under `*`.
-3. **Stand-in tag** (`standin`). Not built yet, always skipped. The seam is
-   ready: the turn-tag hook below and `try_stand_in_tag` in
-   `src/router_reply.c`. A later step will give a word that stands in for a
-   tag (STEPDAD for FAMILY, found by DistilBERT word-in-context scoring) that
-   tag for this turn and run step 2 again.
+3. **Stand-in tag** (`standin`). A word that plays the role of a tag or a word
+   set the script knows (STEPDAD for FAMILY, MISERABLE for SAD) is given that
+   tag for this turn, and step 2 runs again. The reply keeps the user's word.
+   Built on DistilBERT word-in-context vectors and per-keyword thresholds
+   (method B of ENCODER's stand-in calibration, `data/standin_distilbert.txt`).
+   - **Targets.** The decompositions the map gives to the intent, for the
+     keywords the turn has, are read as step 2 reads them. A slot is a target
+     when it is a tag `(/FAMILY)`, `(/BELIEF)` (reference row `/FAMILY`) or
+     a set `(* ...)` with a member that has a reference row (SAD, HAPPY,
+     EVERYONE, NOBODY; one target per such member). WANT is always excluded
+     (`STANDIN_EXCLUDED_KEYWORD_LIST` in `router_standin.h`: its calibration is
+     too weak). No target: step 3 is skipped, and no model is loaded.
+   - **Candidates and score.** Each different word of the turn that is not
+     already a member of that tag or set. Its vector is the mean of the
+     last-layer vectors of its WordPiece pieces when DistilBERT encodes the
+     whole turn (no pooling, no normalization; the same method as ENCODER,
+     checked to agree to the last printed digit). For each target the word with
+     the best cosine to the target's reference wins when the cosine is above
+     that target's threshold (`global_threshold` for a keyword not listed in
+     `[thresholds]`).
+   - **Apply.** Winners are tried best cosine first: the word gets the tag with
+     `eliza_set_turn_tag` (in the form the engine compares, so after its
+     substitutions) and the forced-keyword step runs. If it answers the result
+     is step `standin`, detail `stand-in STEPDAD for /FAMILY (cos 0.74 > 0.70),
+     forced keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)`. If no winner leads to a
+     reply the engine is restored (state save/restore, tags included) and the
+     step does not answer.
+   - **The model.** `router reply` has routed with one model and freed it
+     before the replies; DistilBERT is loaded only when the turn has a target
+     and a needed word vector is not in the cache, and stays open until the
+     replies are done. Under the one-model rule run it with
+     `flock ../.model.lock`. Step 3 is on by default; `--no-standin` turns it
+     off and then nothing about DistilBERT is read or loaded. From C:
+     `reply_context_enable_standin` / `reply_context_set_standin_enabled` /
+     `reply_context_release_model` (`router_reply.h`).
+   - **Word-vector cache.** `cache/standin_words_distilbert.store`: the
+     embedding-store format (`router_cache.h`) with the key `word <US> turn
+     text` (US = byte 0x1F), so a turn's words are computed once, for every
+     model's reading of it. A cached vector needs no model: `router replyeval`
+     (and a repeat of a `reply` turn) run without loading DistilBERT once the
+     cache holds the turns. The store is refused if the weights file changes.
+   - Limits of this version: candidate words are the whole turn's words (the
+     clause rule is left to the engine, which just fails to match a word in an
+     ignored clause); a word is looked up at its first occurrence in the turn;
+     the pattern must still fit the sentence ("I feel blue" has no I-AM
+     pattern, so no stand-in can help it). A failed model load makes
+     `router_reply` return 0 with the load error.
    **Guard script** (`guard_script`), for guard intents other than crisis. A
    second ELIZA engine, loaded from `scripts/guard.txt`, is forced to the
    keyword named after the intent (uppercase, underscores removed:
@@ -416,6 +459,18 @@ The 1966 behavior is unchanged (the ELIZA transcript tests pass on this copy).
   reply the word carries the tag in patterns such as `(/FAMILY)`. The reply
   keeps the user's word ("YOUR STEPDAD"). Every successful reply clears it; a
   restricted run that finds nothing leaves it set.
+- Word sets and turn tags: a set element `(* SAD UNHAPPY ...)` (two or more
+  members) also matches a word whose turn tag is one of its members, so
+  `eliza_set_turn_tag(engine, "miserable", "SAD")` lets MISERABLE fit the set.
+  A tag element `(/FAMILY)` already matched turn tags.
+- `eliza_input_words(engine, input, words, capacity)`: the words as the engine
+  sees them: the uppercase original, the form patterns compare (after the
+  keyword's substitution, MY -> YOUR), and whether it is a keyword with rules.
+- `eliza_visit_decompositions(engine, visitor, data)`: every keyword and
+  decomposition pattern of the script, patterns printed as the trace prints
+  them. Step 3 reads its targets this way.
+- `eliza_word_has_tag(engine, word, tag)`: the script tags the word (MOTHER has
+  FAMILY).
 - `eliza_state_save / restore / free`: a copy of the cycling positions, LIMIT,
   the MEMORY queue and the turn tags. Step 1 uses it to try ELIZA's reply and
   take it back when it does not map to the chosen intent, so a rejected
@@ -433,14 +488,17 @@ advances it once per call.
     router reply [--model NAME] "text" ["text" ...]
 
 Prints the script NOTICE first as `[system]`, then for each text routes with
-one model (default e5; run it under `flock ../.model.lock`), and prints the
+one model (default e5; run it under `flock ../.model.lock`; the routing model is
+freed before step 3 may load DistilBERT), and prints the
 reply for the top reading and for the next 4, each with the intent, its
 probability, the step and its detail. For a crisis only the fixed reply. This
 is the precursor of training mode.
 
     router replyeval [--model NAME|all]
 
-Loads no model: cached test vectors and the heads. For the test turns whose top
+Loads no routing model: cached test vectors and the heads. Step 3 may load
+DistilBERT, only for a word vector that is not in the word cache yet (run under
+`flock ../.model.lock` the first time; with `--no-standin` never). For the test turns whose top
 pick is correct (any label) it counts which step answered the pick, overall,
 per tag and per origin, shows three example turns per step, and does the same
 for ELIZA's own intent where that is correct (all of it is step 1, as it must
@@ -449,33 +507,36 @@ be).
 ### Which step answers (replyeval)
 
 Correctly routed test turns, reply for the top pick (crisis turns count under
-`crisis`). Step 3 is not built, so it is always 0.
+`crisis`). Step 3 on (the default), `--no-standin` in the second table.
 
-| model      | turns | eliza       | forced     | intent_reply | crisis   |
-|------------|-------|-------------|------------|--------------|----------|
-| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 227 (60.7%)  | 16 (4.3%) |
-| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 237 (62.0%)  | 15 (3.9%) |
-| distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 227 (61.2%)  | 14 (3.8%) |
+| model      | turns | eliza       | forced     | standin   | guard_script | intent_reply | crisis    |
+|------------|-------|-------------|------------|-----------|--------------|--------------|-----------|
+| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 4 (1.1%)  | 36 (9.6%)    | 187 (50.0%)  | 16 (4.3%) |
+| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 6 (1.6%)  | 40 (10.5%)   | 191 (50.0%)  | 15 (3.9%) |
+| distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 5 (1.3%)  | 37 (10.0%)   | 185 (49.9%)  | 14 (3.8%) |
 
-Per tag, share of the model's correct turns (minilm / e5 / distilbert):
+Before step 3 (`--no-standin`; the earlier table merged the guard script with
+the intent reply, 227 = 36 + 191 for minilm):
 
-| tag         | eliza                 | forced              | intent_reply          |
-|-------------|-----------------------|---------------------|-----------------------|
-| plain       | 85.5 / 82.1 / 81.2%   | 7.2 / 7.1 / 10.6%   | 7.2 / 10.7 / 8.2%     |
-| nokey       | 6.3 / 6.0 / 5.9%      | 0 / 0 / 0%          | 87.4 / 88.8 / 89.0%   |
-| trap        | 19.8 / 24.4 / 22.2%   | 19.8 / 17.1 / 18.5% | 55.6 / 53.7 / 55.6%   |
-| adversarial | 15.7 / 15.9 / 15.9%   | 1.2 / 0 / 0%        | 78.3 / 79.3 / 78.3%   |
+| model      | turns | eliza       | forced     | standin  | guard_script | intent_reply | crisis    |
+|------------|-------|-------------|------------|----------|--------------|--------------|-----------|
+| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 0        | 36 (9.6%)    | 191 (51.1%)  | 16 (4.3%) |
+| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 0        | 40 (10.5%)   | 197 (51.6%)  | 15 (3.9%) |
+| distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 0        | 37 (10.0%)   | 190 (51.2%)  | 14 (3.8%) |
 
-By origin: script turns are about 38% eliza, 7 to 8% forced, 54 to 55%
-intent reply; guard turns are all intent reply except crisis (16 to 18%).
+Step 3 takes 4 to 6 turns per model from step 4 (all `family`, through
+`(0 YOUR 0 (/FAMILY) 0)`: STEPDAD, AUNTS, COUSIN, and FAMILY itself, which is no
+member of the script's FAMILY tag). Per tag, standin is 1 or 2 plain turns, 2 nokey,
+1 or 2 trap and 0 adversarial turns, per model; guard turns never use it.
 ELIZA's own intent, where correct (129 turns): 100% step 1 in every tag. The
 full output (with example turns) is `router replyeval`.
 
 What it says: forced keyword rescues the traps (about a fifth of them) and a
 few plain turns whose first keyword is the wrong one. Most nokey turns have no
-keyword of their intent to force, so they fall to step 4; that is the room
-step 3 (the stand-in tag) has, and it is small, because the intent's patterns
-must still fit the sentence. Patterns are strict: "I always wanted a dog" does
+keyword of their intent to force, so they fall to step 4. Step 3 (the stand-in
+tag) takes only 1 to 2 percent of the correct turns: it needs a turn that has
+the keyword of a slot pattern (MY, I) and a word that stands in for the slot,
+and the intent's patterns must still fit the sentence. Patterns are strict: "I always wanted a dog" does
 not match `(0 YOU (* WANT NEED) 0)` (ALWAYS stands between YOU and WANT, and
 WANTED is not WANT), so it gets an intent reply for desire.
 
@@ -617,7 +678,8 @@ stays with the caller.
 - `src/router_tune.[ch]` stratified folds and cross-validation
 - `src/router_eval.[ch]` accuracy tables, confusions, fallback
 - `src/router_api.[ch]` the library interface
-- `src/router_reply.[ch]` from intent to reply: the four steps and the reply files
+- `src/router_reply.[ch]` from intent to reply: the steps and the reply files
+- `src/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
 - `src/router_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
 - `src/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
 - `heads/cascade.doctor.txt` the chosen thresholds; `heads/model_times.txt` measured times
@@ -628,6 +690,7 @@ stays with the caller.
   from ELIZA; `scripts/doctor.txt` and `models.txt`
 - copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
 - `data/guard/replies.txt`, `data/doctor/replies.txt`: the intent replies
+- `data/standin_distilbert.txt`: a copy of ENCODER's `results/standin_distilbert.txt` (thresholds and references; ROUTER never reads `../ENCODER`); `cache/standin_words_distilbert.store`: the word-vector cache
 - `tests/test_router.c` and the fixtures in `tests/data/`
 
 ## Results

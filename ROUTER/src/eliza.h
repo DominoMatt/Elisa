@@ -133,6 +133,44 @@ int eliza_set_turn_tag(ElizaEngine *engine, const char *word, const char *tag_na
 
 void eliza_clear_turn_tags(ElizaEngine *engine);
 
+/* A turn tag also fits a word set: a set element such as (* SAD UNHAPPY
+ * DEPRESSED SICK) matches a word whose turn tag is one of the set's members,
+ * so a word tagged SAD stands in for the set. Only sets of two or more
+ * members; a single literal word in a pattern is never matched this way. */
+
+#define ELIZA_INPUT_WORD_SIZE 32
+#define ELIZA_INPUT_WORD_CAPACITY 64
+
+/* One word of an input line as the engine sees it. */
+typedef struct ElizaInputWord {
+    char original[ELIZA_INPUT_WORD_SIZE];   /* uppercase, as typed */
+    char matched[ELIZA_INPUT_WORD_SIZE];    /* what patterns compare: the substitution, if the word has one */
+    int is_rule_keyword;                    /* 1: the word is a keyword with decomposition rules */
+} ElizaInputWord;
+
+/* Splits input into words with the engine's own tokenizer (delimiters are
+ * dropped, no clause rule is applied). Fills at most capacity entries and
+ * returns how many. Changes nothing in the engine. */
+int eliza_input_words(const ElizaEngine *engine,
+                      const char *input,
+                      ElizaInputWord *words,
+                      int capacity);
+
+/* Calls visitor(keyword_word, pattern_text, user_data) for every
+ * decomposition of every keyword that has rules, with the pattern printed
+ * the way the trace prints it. Changes nothing in the engine. */
+typedef void (*ElizaDecompositionVisitor)(const char *keyword_word,
+                                          const char *pattern_text,
+                                          void *user_data);
+
+void eliza_visit_decompositions(const ElizaEngine *engine,
+                                ElizaDecompositionVisitor visitor,
+                                void *user_data);
+
+/* 1 when the script tags word (uppercase, in the form patterns compare) with
+ * tag_name, as (MOTHER DLIST(/NOUN FAMILY)) tags MOTHER with FAMILY. */
+int eliza_word_has_tag(const ElizaEngine *engine, const char *word, const char *tag_name);
+
 /* A copy of what changes between replies: reassembly cycling, LIMIT, the
  * MEMORY queue and the turn tags. Lets a caller try a reply and take it
  * back. NULL when memory runs out. Free with eliza_state_free. */

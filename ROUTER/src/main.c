@@ -87,6 +87,10 @@
 #define CASCADE_SHOWN_CHOICES 3
 #define CASCADE_TIMING_MARKER "--- timing (these lines differ from run to run) ---"
 #define LINE_SIZE 256
+#define STANDIN_FILE_STEM "standin_"
+#define STANDIN_FILE_EXTENSION ".txt"
+#define STANDIN_WORD_CACHE_STEM "standin_words_"
+#define STANDIN_WORD_CACHE_EXTENSION ".store"
 
 static const char *const KNOWN_MODEL_NAMES[] = {"minilm", "e5", "distilbert"};
 #define KNOWN_MODEL_COUNT 3
@@ -106,6 +110,7 @@ typedef struct {
     unsigned long min_free_mb;
     unsigned long epochs;
     int rebuild;                      /* embed: delete the store first */
+    int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
     double threshold;
     const char *texts[MAX_ROUTE_TEXTS];
     size_t text_count;
@@ -119,8 +124,8 @@ static void print_usage(const char *program_name)
     printf("       %s tune --model NAME|all [--epochs N]\n", program_name);
     printf("       %s eval [--model NAME|all] [--threshold X] [--matrix FILE]\n", program_name);
     printf("       %s route [--model NAME|all] \"text\" [\"text\" ...]\n", program_name);
-    printf("       %s reply [--model NAME] \"text\" [\"text\" ...]\n", program_name);
-    printf("       %s replyeval [--model NAME|all]\n", program_name);
+    printf("       %s reply [--model NAME] [--no-standin] \"text\" [\"text\" ...]\n", program_name);
+    printf("       %s replyeval [--model NAME|all] [--no-standin]\n", program_name);
     printf("       %s cascade \"text\" [\"text\" ...]\n", program_name);
     printf("       %s cascadetune [--epochs N]\n", program_name);
     printf("       %s cascadeeval\n", program_name);
@@ -143,7 +148,8 @@ static void print_usage(const char *program_name)
     printf("  route   embed the given text(s) with each model in turn and print the top 3 intents\n");
     printf("  reply   route with ONE model (default %s) and print the reply for the top reading and the\n", REPLY_DEFAULT_MODEL);
     printf("          next %d readings, each with its step (eliza, forced, standin, intent_reply, crisis)\n", REPLY_SHOWN_READINGS - 1);
-    printf("  replyeval  for the correctly routed test turns, count which step answered (no model loaded)\n");
+    printf("  replyeval  for the correctly routed test turns, count which step answered (no routing model loaded; step 3\n"
+           "          loads DistilBERT only for a word vector that is not in cache/standin_words_distilbert.store)\n");
     printf("  cascade  ask MiniLM first; only when it is unsure free it and ask e5, then DistilBERT. Prints the\n");
     printf("          models that ran, why it stopped, the readings and the reply for the top reading\n");
     printf("  cascadetune  5-fold cross-validation on the training set (no model loaded): chooses the confidence and\n");
@@ -166,6 +172,7 @@ static void print_usage(const char *program_name)
     printf("  --epochs N         training epochs (default %d)\n", HEAD_DEFAULT_EPOCHS);
     printf("  --threshold X      below this top probability the ELIZA answer is used (default %.2f)\n",
            DEFAULT_FALLBACK_THRESHOLD);
+    printf("  --no-standin       reply, replyeval, cascade: skip step 3 (the stand-in tag); DistilBERT is then never loaded\n");
     printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
@@ -304,6 +311,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             index++;
         } else if (strcmp(argument, "--rebuild") == 0) {
             options->rebuild = 1;
+        } else if (strcmp(argument, "--no-standin") == 0) {
+            options->no_standin = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
             fprintf(stderr, "unknown option %s (try --help)\n", argument);
             return -1;
@@ -1786,6 +1795,40 @@ static int load_reply_context(const Options *options, const IntentTable *table, 
     return 1;
 }
 
+/* Switches step 3 on (unless --no-standin): data/standin_distilbert.txt, DistilBERT's profile and the
+ * word-vector cache cache/standin_words_distilbert.store. Loads no model. No ELIZA, no step 3. */
+static int enable_standin_step(const Options *options, const ProfileTable *profiles, const Baseline *baseline,
+                               ReplyContext *context)
+{
+    char calibration_path[PATH_SIZE];
+    char cache_path[PATH_SIZE];
+    char error_text[REPLY_ERROR_TEXT_SIZE];
+    const ModelProfile *profile;
+
+    if (options->no_standin || baseline == NULL) {
+        return 1;
+    }
+    profile = profile_table_find(profiles, STANDIN_MODEL_NAME);
+    if (profile == NULL) {
+        fprintf(stderr, "step 3 needs the model \"%s\" in %s (or give --no-standin)\n", STANDIN_MODEL_NAME,
+                options->profile_path);
+        return 0;
+    }
+    if (!build_file_path(options->data_directory, STANDIN_FILE_STEM, STANDIN_MODEL_NAME, STANDIN_FILE_EXTENSION,
+                         calibration_path, sizeof(calibration_path))
+        || !build_file_path(options->cache_directory, STANDIN_WORD_CACHE_STEM, STANDIN_MODEL_NAME,
+                            STANDIN_WORD_CACHE_EXTENSION, cache_path, sizeof(cache_path))) {
+        fprintf(stderr, "the stand-in file path is too long\n");
+        return 0;
+    }
+    if (!reply_context_enable_standin(context, calibration_path, profile, cache_path, options->min_free_mb,
+                                      error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    return 1;
+}
+
 static void print_one_reply(ReplyContext *context, const char *text, const char *intent_name,
                             const char *label, double probability, int show_probability)
 {
@@ -1845,6 +1888,7 @@ static int command_reply(const Options *options)
     size_t text_index;
     int has_terms;
     int baseline_status;
+    int standin_ready;
     int succeeded;
 
     if (options->text_count == 0) {
@@ -1875,7 +1919,8 @@ static int command_reply(const Options *options)
     has_terms = load_crisis_terms(options, &crisis_terms);
     head = open_checked_head(options, &table, model_name);
     results = (RouteResult *)calloc(options->text_count, sizeof(RouteResult));
-    if (head == NULL || results == NULL) {
+    standin_ready = enable_standin_step(options, &profiles, baseline_status > 0 ? &baseline : NULL, &context);
+    if (head == NULL || results == NULL || !standin_ready) {
         reply_context_free(&context);
         router_head_close(head);
         free(results);
@@ -2104,9 +2149,18 @@ static int command_replyeval(const Options *options)
         example_set_free(&test_set);
         return 1;
     }
+    if (!enable_standin_step(options, &profiles, baseline_status > 0 ? &baseline : NULL, &context)) {
+        reply_context_free(&context);
+        if (baseline_status > 0) {
+            baseline_free(&baseline);
+        }
+        example_set_free(&test_set);
+        return 1;
+    }
     printf("script %s: %lu test examples from %s\n", options->script_name, (unsigned long)test_set.count,
            source_path);
-    printf("steps: eliza = ELIZA as is, forced = forced keyword, standin = stand-in tag (not built, always 0),\n");
+    printf("steps: eliza = ELIZA as is, forced = forced keyword, standin = stand-in tag%s,\n",
+           options->no_standin ? " (off: --no-standin)" : " (DistilBERT word vectors, cached)");
     printf("       guard_script = a specific pattern of scripts/guard.txt (guard intents),\n");
     printf("       intent_reply = reply from the data files, crisis = the fixed safety reply\n");
 
@@ -2418,6 +2472,9 @@ static int command_cascade(const Options *options)
         return 1;
     }
     has_terms = load_crisis_terms(options, &crisis_terms);
+    if (!enable_standin_step(options, &profiles, baseline_status > 0 ? &baseline : NULL, &context)) {
+        goto cleanup;
+    }
     for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
         cascade.heads[model_index] = open_checked_head(options, &table, KNOWN_MODEL_NAMES[model_index]);
         if (cascade.heads[model_index] == NULL) {
