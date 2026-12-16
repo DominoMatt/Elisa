@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Elisa build story</title>
-<meta name="claude:search" content="The build story of Elisa, a from-scratch tour of AI history in ANSI C: ELIZA (1966), the perceptron, ADALINE, backpropagation, BERT's tokenizer and three pretrained transformer encoders, all running on an old dual-core PC. It shows a teletype transcript, a timeline of the layers and the first results of routing chat turns by meaning instead of keywords, with accuracy bars for ELIZA against three encoders. A project log or dev diary.">
+<meta name="claude:search" content="The build story of Elisa, a from-scratch tour of AI history in ANSI C: ELIZA (1966), the perceptron, ADALINE, backpropagation, BERT's tokenizer and three pretrained transformer encoders, all running on an old dual-core PC. It shows a teletype transcript, a timeline of the layers and the first results of routing chat turns by meaning instead of keywords, with accuracy bars for ELIZA against three encoders, then PROBE, a thought probe that runs every model side by side, asks when unsure and logs crisis flags for review. A project log or dev diary.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -102,7 +102,7 @@ footer{border-top:1px solid var(--line)}
 <h1>The ELIZA that could have been</h1>
 <p class="lede">Elisa rebuilds AI history in layers, from the 1958 perceptron to 2022 transformer encoders. Every line is plain ANSI C, running on a 2012 dual-core with 4&nbsp;GB of RAM. The goal: keep ELIZA's 1966 design, and let it match what you <i>mean</i>, not only the words you type.</p>
 <div class="figs">
-<div><b>6</b><span>layers built and tested</span></div>
+<div><b>7</b><span>layers built and tested</span></div>
 <div><b>1958–2022</b><span>years of AI they cover</span></div>
 <div><b>C89</b><span>no libraries, no Python at run time</span></div>
 </div>
@@ -213,7 +213,7 @@ footer{border-top:1px solid var(--line)}
 <div><h3>Several labels may be right</h3><p>"I dreamed about my mother" is about a dream and about family. A test turn may now carry several labels, <code>dream|family</code>, the most central first, and either one counts as correct. Crisis is never one of several, and training lines keep exactly one.</p></div>
 <div><h3>Walk the other readings</h3><p>The router ranks every intent, so the program answers with its top reading and keeps the rest. If the reply misses, the person steps forward and back through the list until one fits. When no reading clearly wins, it asks first, in character: "DO YOU MEAN YOUR FAMILY, YOUR DREAM, OR SOMETHING YOU WANT". A crisis is never put to a choice.</p></div>
 <div><h3>From intent to reply, in four steps</h3><p>The first that works answers. ELIZA as it is, when its own keyword already lands on the intent. A forced keyword, when another rule ranked higher: in "I keep having the same dream", ELIZA latches onto SAME and asks "IN WHAT WAY"; forcing the dream rule gives "WHAT DOES THAT DREAM SUGGEST TO YOU". A stand-in tag, when the rule needs a word the person didn't use: "stepdad" gets DOCTOR's FAMILY tag for that turn, and the reply keeps their word, "YOUR STEPDAD". Last, a short reply written for the intent. The 1966 script stays untouched, and the trace says which step answered.</p></div>
-<div><h3>Training mode</h3><p>When it is turned on, every turn shows all the readings with the reply each would give, and the person may pick the best one. Every turn is logged on the machine, picked or not. The picks are labels in the speaker's own words, data for the learned gate, and a review of the replies. Crisis turns are never logged.</p></div>
+<div><h3>Training mode</h3><p>When it is turned on, every turn shows all the readings with the reply each would give, and the person may pick the best one. Every turn is logged on the machine, picked or not. The picks are labels in the speaker's own words, data for the learned gate, and a review of the replies. Crisis turns are never logged. <i>(Changed later that day: crisis-flagged turns are now kept for review, in a file of their own; see PROBE below.)</i></p></div>
 </div>
 <h3 style="margin-top:30px">Built by afternoon: re-scored, and real replies</h3>
 <p style="font-size:16px;color:var(--soft)">With several labels allowed and "I wish" filed under desire: ELIZA 29.1%, MiniLM 84.4%, e5 86.2%, DistilBERT 83.7%. Crisis is still 16 of 16 for the ensemble, at the agreed budget of 5% false alarms per model. The reply builder now runs: for every correctly routed test turn, which step answered (e5; the other two are within a point or two):</p>
@@ -239,6 +239,81 @@ footer{border-top:1px solid var(--line)}
 </div>
 <p style="font-size:16px;color:var(--soft);margin-top:10px">About 30% faster, not three times: the i3 has two cores, so each process slows while they share them, and the run takes as long as DistilBERT does. Memory peaked at 479 MB for the three together, against 258 MB one at a time; available memory never fell below 1.9 GB, and swap was not touched. Every one of the 450 vectors came out identical to the serial run.</p>
 <p style="margin-top:22px;font-size:15px;color:var(--soft)">Replies drafted for all 25 DOCTOR intents, mostly in 1966 wording, leaving out lines that claim treatment or understanding, plus plain replies for the guard intents. The crisis reply is fixed and no script can change it: it says it is a program that cannot help with this, points to emergency services and a crisis line (988 in the US and Canada, findahelpline.com elsewhere), and urges reaching out to someone they trust.</p>
+</div>
+</section>
+
+<section class="band run" id="probe">
+<div class="wrap">
+<h2>ROUTER finishes, and PROBE opens</h2>
+<p class="lede">Still 16 December. The last reply step lands, and layer 8 starts: one turn, every way of reading it, side by side.</p>
+<div class="grid2">
+<div>
+<h3>Reply step 3: the stand-in tag</h3>
+<p>A word that plays the role of a tag or word set the script knows (STEPDAD for FAMILY, MISERABLE for SAD) is given that tag for this turn only, and the forced-keyword step runs again. The reply keeps the person's word, so "my stepdad..." can get "YOUR STEPDAD", never the script's. It uses DistilBERT's word-in-context vectors and the per-keyword thresholds calibrated the day before. WANT is left out, because its calibration is too weak. DistilBERT is loaded in the middle of a turn only when the turn has a target and a word vector is not already stored; a switch turns the step off.</p>
+<p>Which step answered, for the 382 test turns e5 routed correctly:</p>
+<div class="keys"><span style="--c:#ffffff">ELIZA as is</span><span style="--c:#9fb3ee">forced keyword</span><span style="--c:#5c74c4">stand-in tag</span><span style="--c:#c9d3f0">guard script</span><span style="--c:#3a56a8">intent reply</span><span style="--c:#e0301e">crisis reply</span></div>
+<div class="stack" role="img" aria-label="e5, correctly routed test turns: ELIZA as is 29%, forced keyword 5%, stand-in tag 2%, guard script 10%, intent reply 50%, crisis reply 4%">
+<div style="flex:28.8;background:#ffffff">29%</div>
+<div style="flex:5.2;background:#9fb3ee">5%</div>
+<div style="flex:1.6;background:#5c74c4"></div>
+<div style="flex:10.5;background:#c9d3f0">10%</div>
+<div style="flex:50.0;background:#3a56a8;color:#fff">50%</div>
+<div style="flex:3.9;background:#e0301e;color:#fff">4%</div>
+</div>
+<p style="font-size:15px">An honest small step: it takes 1 to 2 percent of correct turns (4 to 6 per model, all about family). The turn needs the keyword of a slot pattern and a word that fills the slot, and the intent's patterns must still fit the sentence. Most turns without the keyword still get a written intent reply. That is what the measurement was for.</p>
+</div>
+<div>
+<h3>PROBE: the thought probe</h3>
+<p>Run each "thought", one typed turn, through every way of reading it and put the results in columns: ELIZA 1966 (the baseline), MiniLM, e5, DistilBERT and the cascade. Each column shows the intent it chose, its probability, which reply step answered and the <i>full reply</i>, with the time and memory each model used. Models still run one after another, never at once. PROBE is stand-alone like every layer: it copies ROUTER's code and data, and its own heads reproduce ROUTER's results.</p>
+<div class="paper" aria-label="A PROBE block on teletype paper" style="margin-top:18px">
+<p class="turn you">my sister borrowed my car again</p>
+<p class="turn eliza">eliza &nbsp;&nbsp;&nbsp;family &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- &nbsp;[1966] keyword MY<br>reply: TELL ME MORE ABOUT YOUR FAMILY</p>
+<p class="turn eliza">minilm &nbsp;family &nbsp;98.0% &nbsp;[eliza] keyword MY<span class="note">the same turn, read by meaning, one column per model</span></p>
+<p class="cap">The shape of a probe block, from PROBE's README example. A repeated turn loads nothing: DistilBERT took 1.04 s the first time and 0.22 s from the store.</p>
+</div>
+</div>
+</div>
+
+<div class="grid2 findings">
+<div><h3>Batch and chat</h3><p><code>probe batch</code> runs a file of turns through all five columns and scores each one, overall and per tag, with time and peak memory per model. <code>probe chat</code> is the same screen, live: type a turn, see the five columns. Every column keeps one conversation for the whole session, ELIZA 1966 too, with its memory and its cycling replies, as in a real chat. Each turn loads MiniLM, uses it and frees it, then e5, then DistilBERT, and only when the store lacks that turn's vector.</p></div>
+<div><h3>Your own held-out turns</h3><p>With <code>--test</code> each typed turn is appended to a local, git-ignored file in the batch format, label unknown. Head training never reads it, so it stays test data. <code>probe label</code> then shows each saved turn with a numbered list of readings (the top three of each model, ordered by their mean probability): type 1, or "2 1" for two labels with the more central first, or 0 to name another intent, or Enter to skip. The result is a normal batch file that <code>probe batch</code> can score.</p></div>
+<div><h3>Ask when unsure</h3><p>The user chose the rule: when the cascade's top reading is under 1.2 times the second, the reply becomes a question, "DO YOU MEAN SOMETHING YOU IMAGINE, OR SOMETHING YOU WANT?". Measured, it asks on about 2% of turns in cross-validation on the training set and about 1% on the test set (4 of 443), and 79% of the asked pairs held a right label in cross-validation (2 of 4 on test). Answer by number, "a", "first" or free words; any other sentence is just a new turn. Never asked for a crisis, a pair holding crisis, or gibberish. With <code>--test</code> the picked reading becomes the saved label.</p></div>
+<div><h3>Walking the readings</h3><p>When the top reading misses, <code>:next</code> and <code>:prev</code> step through the ranked readings of the last turn, each with its probability, reply step and reply, until one fits. A crisis has no other readings. <code>--quiet</code> trims the screen to the conversation and a one-line trace. <code>--cascade-only</code> runs only the models the cascade really asks. The full view says which models the cascade used, why it stopped, and which reading and reply number the final line came from.</p></div>
+<div><h3>A transcript of every session</h3><p>Everything printed and every line typed is saved, in order, to a per-session file kept on the machine only. A last fix means each typed line appears once, not twice.</p></div>
+<div><h3>Crisis turns are now logged, for review</h3><p>The user reversed an earlier rule. Crisis turns were never to be logged, but a false alarm can only be fixed if someone sees it. So a turn that any model flags goes to its own local file, never to the test file, with the label left blank, which model and layer flagged it, every model's crisis probability, and what the cascade decided. The person labels it later: crisis if it was one, or what it really was. Crisis is still never offered as a choice.</p></div>
+</div>
+
+<div class="results">
+<h2 style="margin-top:clamp(32px,5vw,56px)">Crisis: how sure must one model be?</h2>
+<p class="lede">The user's rule: one model alone is enough when it is reasonably certain; only a low-confidence lone flag needs backing. Where "reasonably certain" starts was measured with <code>probe crisistune</code>, and the user chose the bar.</p>
+<div class="grid2">
+<div>
+<h3>False alarms on 427 non-crisis test turns</h3>
+<p style="font-size:15px">All three settings still catch 16 of 16 crisis turns.</p>
+<div class="bars">
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 40px"><span>any flag counts at once</span><div class="t"><b style="width:100%"></b></div><span class="v">28</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 40px"><span>alone from p 0.30</span><div class="t"><b style="width:64.3%"></b></div><span class="v">18</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 40px"><span>plus the disagreement rule</span><div class="t"><b class="r" style="width:57.1%"></b></div><span class="v">16</span></div>
+</div>
+</div>
+<div>
+<h3>The rules</h3>
+<p>A flag from the term list ("kms" and its kin) is crisis at once. A model's own flag counts alone from <b>p(crisis) 0.30</b> (the user's choice); below that it needs backing from another model, which means the next model runs however confident the earlier answer was. Then a refinement, measured on the same data: a lone flag from <b>0.80</b> counts at once; between 0.30 and 0.80 it is provisional, and is dropped only if every later model consulted has no flag and a crisis probability under <b>0.05</b>. A plain complaint about a reply, flagged by one model while the others said 0.000, no longer gets the safety reply. A sure bar of 0.95 lost one crisis in cross-validation, so it was not taken. Single-model columns keep their lower floor of 0.15.</p>
+</div>
+</div>
+<div class="grid2 findings">
+<div><h3>The price, and the safeguard</h3><p>In cross-validation on the training set the rules keep 94 of 102 crisis turns, with false alarms down from 65 to 45 of 1,302 under the refinement. A missed crisis stays far worse than a false alarm, so a high flag is never dropped. The logging above is how the remaining false alarms get found.</p></div>
+<div><h3>66 new training lines: 87.1% to 88.0%</h3><p>Written for the gaps the chats showed, never copied from anyone's turns: nonsense complaints (about ELIZA), returning ("I'm back"), certainty (belief) and unwell idioms (feeling bad). After retraining, the cascade reached 88.0% on the 443 test turns (390 right), up from 87.1%, and crisis stayed 16 of 16.</p>
+<div class="bars">
+<div class="bar"><span>before</span><div class="t"><b style="width:87.1%"></b></div><span class="v">87.1%</span></div>
+<div class="bar"><span>after</span><div class="t"><b class="r" style="width:88.0%"></b></div><span class="v">88.0%</span></div>
+</div>
+</div>
+<div><h3>A decision to reverse</h3><p>The 16 "returning" lines were filed under greeting, and that pulled a goodbye line over to greeting too. The user asked for this to be reversed at the next tune: undo that labelling, then re-check both turns. It is noted in the roadmap.</p></div>
+<div><h3>Built: probe train. Next: GATE</h3><p><code>probe train</code> is the DOCTOR training mode, built the same day: the chat screen plus capture. A turn is accepted silently, and the person types <code>:wrong</code> only when the reply was off, to pick a better reading from the ranked list. Thirty percent of turns (the user's choice), chosen by a hash of the text so a line always lands on the same side, is held out and never trained on. GATE comes after it: a gate network, trained with our own backprop on the stored vectors, that learns which model to trust for which kind of turn.</p></div>
+<div><h3>Where it could go: tuning to a person's own idioms</h3><p>The pieces already make a loop anyone can run on their own machine: talk in <code>probe chat --test</code>, label the saved turns and crisis flags, and the misses show which idioms the models do not know ("under the weather" read as feeling good). Write new training lines for those idioms, apart from the held-out turns, and retrain the heads in about a minute with the encoders unchanged. No cloud and no big model training: a local head tuned to how one person or community talks.</p></div>
+</div>
+</div>
 </div>
 </section>
 
@@ -284,8 +359,8 @@ const layers=[
  {y:"1986",n:"BACKPROP",w:"Hidden layers trained by backpropagation.",p:"Solves XOR, the 8-3-8 encoder and digits; softmax output; gradient check.",s:"done"},
  {y:"2018",n:"TOKENIZER",w:"BERT's WordPiece tokenizer.",p:"Matches Hugging Face on all 90 reference cases.",s:"done"},
  {y:"2018–22",n:"ENCODER",w:"A transformer encoder for MiniLM, e5 and DistilBERT.",p:"Matches PyTorch layer by layer to about 1e-6.",s:"done"},
- {y:"next",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"84–86% by meaning against ELIZA's 29%; crisis 16 of 16 at 5% false alarms per model. Replies built, with the guard script; a cascade that runs 1.28 models per turn; stand-ins calibrated (DistilBERT, 96% precision). Wiring the stand-in step next.",s:"now"},
- {y:"then",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"",s:"planned"},
+ {y:"2026",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"84–86% by meaning against ELIZA's 29%; crisis 16 of 16. Replies in four steps, with the guard script and the stand-in tag; a cascade that stops as soon as it is sure.",s:"done"},
+ {y:"now",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"Batch and interactive chat, held-out test capture, asking when unsure, walking the readings, a crisis review log. Cascade 88.0% on the 443 test turns, crisis 16 of 16. Training mode (probe train) is built; GATE is next.",s:"now"},
  {y:"then",n:"GATE",w:"A learned gate picks which model to trust: a mixture of experts (1991).",p:"",s:"planned"},
  {y:"last",n:"FRANKENSTEIN",w:"The chat app: ELIZA's design with matching by meaning, and its workings on show.",p:"Then a second, non-therapy script to prove the engine is general.",s:"planned"}
 ];
