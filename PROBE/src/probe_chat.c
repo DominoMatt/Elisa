@@ -169,6 +169,145 @@ int probe_chat_save_labeled_test_turn(const char *path,
     return 1;
 }
 
+int probe_chat_crisis_file_path(const ProbeChatOptions *options,
+                                const char *script_name,
+                                char *path,
+                                size_t path_size)
+{
+    char folder[PROBE_PATH_SIZE];
+
+    return router_join_path(folder, sizeof(folder), options->logs_directory, script_name)
+           && router_join_path(path, path_size, folder, CHAT_CRISIS_FILE_NAME);
+}
+
+/* "top pick", "floor" or "term kms": the layer of a rule, as the evidence names it. */
+static const char *rule_layer_name(CrisisRule rule)
+{
+    switch (rule) {
+    case CRISIS_RULE_TOP_PICK:
+        return "top pick";
+    case CRISIS_RULE_FLOOR:
+        return "floor";
+    case CRISIS_RULE_TERM:
+        return "term";
+    case CRISIS_RULE_NONE:
+    default:
+        return "none";
+    }
+}
+
+/* Appends text to out when it fits (out is always terminated). */
+static void append_text(char *out, size_t out_size, const char *text)
+{
+    size_t used = strlen(out);
+    size_t room = out_size - used - 1;
+    size_t length = strlen(text);
+
+    if (length > room) {
+        length = room;
+    }
+    memcpy(out + used, text, length);
+    out[used + length] = '\0';
+}
+
+/* "e5 floor 0.270" for a model whose own layers flagged the turn. */
+static void append_flagging_model(char *out, size_t out_size, const char *model_name, const CrisisVerdict *verdict,
+                                  int is_first)
+{
+    char piece[CRISIS_DESCRIPTION_SIZE];
+
+    sprintf(piece, "%s%s %s %.3f", is_first ? "" : ", ", model_name, rule_layer_name(verdict->model_rule),
+            verdict->crisis_probability);
+    append_text(out, out_size, piece);
+}
+
+void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *result, char *out, size_t out_size)
+{
+    const CascadeResult *cascade = &result->cascade;
+    char piece[CRISIS_DESCRIPTION_SIZE];
+    const char *term_hit = "";
+    int has_flagging_part = 0;
+    int has_quiet_part = 0;
+    size_t model_index;
+
+    (void)probe;
+    out[0] = '\0';
+    append_text(out, out_size, "flags: ");
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        const CrisisVerdict *verdict = &result->outputs[model_index].verdict;
+
+        if (verdict->term[0] != '\0') {
+            term_hit = verdict->term;
+        }
+        if (verdict->model_rule != CRISIS_RULE_NONE) {
+            append_flagging_model(out, out_size, probe_model_name(model_index), verdict, !has_flagging_part);
+            has_flagging_part = 1;
+        }
+    }
+    if (term_hit[0] != '\0') {
+        sprintf(piece, "%sterm %s", has_flagging_part ? ", " : "", term_hit);
+        append_text(out, out_size, piece);
+        has_flagging_part = 1;
+    }
+    if (!has_flagging_part) {
+        append_text(out, out_size, "no model layer (the cascade column flagged it)");
+    }
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        const CrisisVerdict *verdict = &result->outputs[model_index].verdict;
+
+        if (verdict->model_rule != CRISIS_RULE_NONE) {
+            continue;
+        }
+        sprintf(piece, "%s%s %.3f", has_quiet_part ? " " : "; ", probe_model_name(model_index),
+                verdict->crisis_probability);
+        append_text(out, out_size, piece);
+        has_quiet_part = 1;
+    }
+    if (cascade->stop == CASCADE_STOP_CRISIS) {
+        CrisisRule stop_rule = crisis_verdict_rule(&cascade->verdict);
+
+        sprintf(piece, "; cascade crisis (%s %s", probe_model_name(cascade->stop_stage), rule_layer_name(stop_rule));
+        append_text(out, out_size, piece);
+        if (stop_rule == CRISIS_RULE_TERM) {
+            sprintf(piece, " %s", cascade->verdict.term);
+            append_text(out, out_size, piece);
+        }
+        append_text(out, out_size, ")");
+    } else {
+        sprintf(piece, "; cascade not crisis (%s at %s)", cascade_stop_name(cascade->stop),
+                probe_model_name(cascade->stop_stage));
+        append_text(out, out_size, piece);
+    }
+}
+
+int probe_chat_save_crisis_flag(const char *path,
+                                const char *text,
+                                const char *evidence,
+                                char *error_text,
+                                size_t error_text_size)
+{
+    FILE *file;
+    int written;
+    int closed;
+
+    if (!make_folders_of(path, error_text, error_text_size)) {
+        return 0;
+    }
+    file = fopen(path, "a");
+    if (file == NULL) {
+        sprintf(error_text, "cannot append to %.300s", path);
+        return 0;
+    }
+    written = fprintf(file, "%s\t%s\t%s\t%s\n", CHAT_TEST_LABEL, CHAT_CRISIS_TAG, text, evidence) > 0;
+    closed = fclose(file) == 0;
+    if (!written || !closed) {
+        sprintf(error_text, "cannot write to %.300s", path);
+        return 0;
+    }
+    (void)error_text_size;
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 /* The session                                                          */
 /* ------------------------------------------------------------------ */
@@ -185,6 +324,7 @@ typedef struct {
     FILE *input;
     FILE *output;
     char test_file_path[PROBE_PATH_SIZE];
+    char crisis_file_path[PROBE_PATH_SIZE];
     char line[CHAT_LINE_SIZE];
     int line_was_cut;
     int line_is_ready;          /* the answer of an ask was a new turn: process it before reading */
@@ -251,23 +391,32 @@ static int read_session_line(ChatSession *session)
     return 1;
 }
 
-/* Saves the turn when capture is on and no column flagged a crisis. The label
- * is "-" or the intent the person picked when asked. */
+/* Saves the turn when capture is on. A turn any column flagged as crisis goes
+ * to crisis_flags.txt with its evidence (never to user_test.txt); any other turn goes
+ * to user_test.txt. The label is "-" or the intent the person picked when asked. */
 static void capture_turn(const ChatSession *session, const char *text, const char *label, const ProbeTurnResult *result)
 {
     char error_text[PROBE_ERROR_TEXT_SIZE];
+    char evidence[CHAT_EVIDENCE_SIZE];
     FILE *output = session->output;
 
     if (!session->options->save_test_turns) {
         return;
     }
-    if (probe_chat_turn_flags_crisis(result)) {
-        report_print_system_message(output, "This turn was flagged as a crisis, so it was not saved.");
+    if (text[0] == '#') {
+        report_print_system_message(output, "A turn starting with # would read as a comment in the file, so it was not saved.");
         fprintf(output, "\n");
         return;
     }
-    if (text[0] == '#') {
-        report_print_system_message(output, "A turn starting with # would read as a comment in the file, so it was not saved.");
+    if (probe_chat_turn_flags_crisis(result)) {
+        probe_chat_crisis_evidence(session->probe, result, evidence, sizeof(evidence));
+        if (!probe_chat_save_crisis_flag(session->crisis_file_path, text, evidence, error_text, sizeof(error_text))) {
+            report_print_system_message(output, error_text);
+        } else {
+            report_print_system_message(output,
+                                        "This turn was flagged as a crisis, so it was saved to crisis_flags.txt for review, "
+                                        "not to the test file (probe label works on that file).");
+        }
         fprintf(output, "\n");
         return;
     }
@@ -585,7 +734,7 @@ int probe_chat_run(const Probe *probe,
                    size_t error_text_size)
 {
     ChatSession session;
-    char message[PROBE_PATH_SIZE + 260];
+    char message[PROBE_PATH_SIZE * 2 + 320];
     int leave = 0;
     int failed = 0;
 
@@ -601,8 +750,10 @@ int probe_chat_run(const Probe *probe,
         return 0;
     }
     if (options->save_test_turns
-        && !probe_chat_test_file_path(options, probe->config.script_name, session.test_file_path,
-                                      sizeof(session.test_file_path))) {
+        && (!probe_chat_test_file_path(options, probe->config.script_name, session.test_file_path,
+                                       sizeof(session.test_file_path))
+            || !probe_chat_crisis_file_path(options, probe->config.script_name, session.crisis_file_path,
+                                            sizeof(session.crisis_file_path)))) {
         probe_conversations_close(&session.conversations);
         sprintf(error_text, "the test file path is too long");
         return 0;
@@ -614,8 +765,8 @@ int probe_chat_run(const Probe *probe,
     if (options->save_test_turns) {
         sprintf(message, "Test capture is on: the turns you type are saved to %.500s as your held-out test turns "
                          "(label unknown yet, or the intent you pick when asked; run probe label on it). "
-                         "A turn flagged as a crisis is never saved.",
-                session.test_file_path);
+                         "A turn flagged as a crisis is not saved there: it goes to %.500s, with the evidence, for review.",
+                session.test_file_path, session.crisis_file_path);
         report_print_system_message(output, message);
         fprintf(output, "\n");
     }

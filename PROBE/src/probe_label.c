@@ -580,6 +580,7 @@ int probe_label_run(const Probe *probe,
     LabelFile file;
     size_t *line_numbers = NULL;
     const char **texts = NULL;
+    char **text_copies = NULL;
     ProbeTurnResult *results = NULL;
     size_t unlabeled_count = 0;
     size_t line_index;
@@ -594,7 +595,8 @@ int probe_label_run(const Probe *probe,
     }
     line_numbers = (size_t *)malloc((file.count + 1) * sizeof(size_t));
     texts = (const char **)malloc((file.count + 1) * sizeof(const char *));
-    if (line_numbers == NULL || texts == NULL) {
+    text_copies = (char **)calloc(file.count + 1, sizeof(char *));
+    if (line_numbers == NULL || texts == NULL || text_copies == NULL) {
         sprintf(error_text, "out of memory");
         goto cleanup;
     }
@@ -602,8 +604,19 @@ int probe_label_run(const Probe *probe,
         const char *text_start;
 
         if (label_line_is_unlabeled(file.lines[line_index], &text_start)) {
+            /* the text ends at the next TAB: a fourth field (a note) is not part of it */
+            size_t text_length = strcspn(text_start, "\t");
+            char *text_copy = (char *)malloc(text_length + 1);
+
+            if (text_copy == NULL) {
+                sprintf(error_text, "out of memory");
+                goto cleanup;
+            }
+            memcpy(text_copy, text_start, text_length);
+            text_copy[text_length] = '\0';
+            text_copies[unlabeled_count] = text_copy;
             line_numbers[unlabeled_count] = line_index;
-            texts[unlabeled_count] = text_start;
+            texts[unlabeled_count] = text_copy;
             unlabeled_count++;
         }
     }
@@ -643,7 +656,6 @@ int probe_label_run(const Probe *probe,
                 sprintf(error_text, "out of memory");
                 goto cleanup;
             }
-            /* texts[position] points into the old line: it is not read again */
             free(file.lines[line_numbers[position]]);
             file.lines[line_numbers[position]] = new_line;
             labeled_count++;
@@ -660,6 +672,12 @@ int probe_label_run(const Probe *probe,
 
 cleanup:
     free(results);
+    if (text_copies != NULL) {
+        for (line_index = 0; line_index < unlabeled_count; line_index++) {
+            free(text_copies[line_index]);
+        }
+    }
+    free(text_copies);
     free(texts);
     free(line_numbers);
     label_file_free(&file);

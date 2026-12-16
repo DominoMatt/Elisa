@@ -46,7 +46,16 @@
  * LOGS/SCRIPT/user_test.txt as a batch line "-<TAB>user<TAB>text" (label
  * unknown yet; `probe label` fills it in). It is held-out data: heads, tune
  * and cascadetune read only the training files of data/, never this file.
- * A turn that ANY column flags as crisis is never written. When the turn
+ * A turn that ANY column flags as crisis is not written there; it goes to its
+ * own file LOGS/SCRIPT/crisis_flags.txt as "-<TAB>crisis_flag<TAB>text<TAB>
+ * evidence" (label unknown; the fourth field is ignored by batch and label, and
+ * kept when label rewrites the file; `probe label` works on that file, crisis
+ * being a possible label, or the turn's real intent), so false alarms can be
+ * seen and fixed. The evidence reads like
+ *   flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)
+ * the flagging models with their layer (top pick, floor) and p(crisis), a term
+ * net hit as "term kms", then the other models' p(crisis), then the cascade's
+ * verdict. When the turn
  * was asked about, the line is written after the answer and its label is the
  * intent the person picked (they named it in their own words), else "-".
  *
@@ -64,6 +73,9 @@
 #define CHAT_TEST_FILE_NAME "user_test.txt"
 #define CHAT_TEST_LABEL "-"
 #define CHAT_TEST_TAG "user"
+#define CHAT_CRISIS_FILE_NAME "crisis_flags.txt"
+#define CHAT_CRISIS_TAG "crisis_flag"
+#define CHAT_EVIDENCE_SIZE 512
 #define CHAT_PROMPT "> "
 #define CHAT_COMMAND_QUIT ":quit"
 #define CHAT_COMMAND_RESET ":reset"
@@ -99,6 +111,24 @@ int probe_chat_test_file_path(const ProbeChatOptions *options,
                               const char *script_name,
                               char *path,
                               size_t path_size);
+
+/* LOGS/SCRIPT/crisis_flags.txt */
+int probe_chat_crisis_file_path(const ProbeChatOptions *options,
+                                const char *script_name,
+                                char *path,
+                                size_t path_size);
+
+/* The evidence text of a flagged turn (see above), written into out. The
+ * result must hold the models' outputs, each model's verdict and the cascade. */
+void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *result, char *out, size_t out_size);
+
+/* Appends "-<TAB>crisis_flag<TAB>text<TAB>evidence" to the file, making its
+ * folders first. */
+int probe_chat_save_crisis_flag(const char *path,
+                                const char *text,
+                                const char *evidence,
+                                char *error_text,
+                                size_t error_text_size);
 
 /* Appends "-<TAB>user<TAB>text" to the file, making its folders first. */
 int probe_chat_save_test_turn(const char *path,

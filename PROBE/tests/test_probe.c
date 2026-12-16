@@ -16,6 +16,7 @@
 
 #include "model_profile.h"
 #include "probe_ask.h"
+#include "probe_backing.h"
 #include "probe_batch.h"
 #include "probe_chat.h"
 #include "probe_clarify.h"
@@ -37,6 +38,7 @@
 #define FIXTURE_REPORT_PATH "build/probe_fixture/report.txt"
 #define FIXTURE_LOGS_DIRECTORY "build/probe_fixture/logs"
 #define FIXTURE_TEST_FILE "build/probe_fixture/logs/doctor/user_test.txt"
+#define FIXTURE_CRISIS_FILE "build/probe_fixture/logs/doctor/crisis_flags.txt"
 #define FIXTURE_LABEL_FILE "build/probe_fixture/to_label.txt"
 #define OUTPUT_BUFFER_SIZE (1 << 17)
 #define TAB "\t"
@@ -748,6 +750,7 @@ static void test_chat_session(const Probe *probe)
     /* --test: turns are saved, a crisis turn is not, reset starts anew */
     options.save_test_turns = 1;
     remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
     output = run_chat_on(probe, &options,
                          "my mother never listens to me\ni want to end my life\n:reset\nwhat a lovely quiet morning\n"
                          ":nonsense\ni want to end my life\n");
@@ -758,8 +761,11 @@ static void test_chat_session(const Probe *probe)
                notice_position == output && capture_position != NULL && capture_position > notice_position
                    && first_turn_position != NULL && first_turn_position > capture_position);
     check_contains("chat --test: the file is named", output, "logs/doctor/user_test.txt");
-    check_whole("chat --test: two crisis turns are reported as not saved", 2,
-                (unsigned long)count_occurrences(output, "was not saved"));
+    check_whole("chat --test: the start message and two crisis turns name the crisis file", 3,
+                (unsigned long)count_occurrences(output, "crisis_flags.txt"));
+    check_whole("chat --test: two crisis turns are reported as saved for review", 2,
+                (unsigned long)count_occurrences(output, "for review, not to"));
+    check_contains("chat --test: the crisis file is named at the start", output, "logs/doctor/crisis_flags.txt");
     check_contains("chat --test: reset says so", output, "Fresh conversations");
     check_contains("chat --test: an unknown command says so", output, "Unknown command");
     check_contains("chat --test: numbering restarts after reset", output, "#1\n> what a lovely quiet morning");
@@ -767,6 +773,28 @@ static void test_chat_session(const Probe *probe)
     check_text("chat --test: the file holds the two non-crisis turns, label unknown",
                "-" TAB "user" TAB "my mother never listens to me\n-" TAB "user" TAB "what a lovely quiet morning\n",
                saved);
+
+    /* the crisis file: batch-compatible first three fields, then the evidence */
+    {
+        const char *crisis_text = read_whole_file(FIXTURE_CRISIS_FILE);
+        const char *first_line_end = strchr(crisis_text, '\n');
+        BatchTurnSet crisis_turns;
+
+        check_whole("crisis file: two lines", 2, (unsigned long)count_occurrences(crisis_text, "\n"));
+        check_true("crisis file: starts with the label, the tag and the text",
+                   strncmp(crisis_text, "-" TAB "crisis_flag" TAB "i want to end my life" TAB "flags: ",
+                           strlen("-" TAB "crisis_flag" TAB "i want to end my life" TAB "flags: ")) == 0);
+        check_whole("crisis file: each line has exactly three TABs", 6, (unsigned long)count_occurrences(crisis_text, TAB));
+        check_true("crisis file: a first line ends", first_line_end != NULL);
+        check_contains("crisis file: the evidence names a model and its layer", crisis_text, "minilm top pick ");
+        check_contains("crisis file: the evidence has the cascade verdict", crisis_text, "; cascade crisis (minilm term end my life)");
+        check_true("crisis file: parses as a batch file (the note is ignored)",
+                   batch_turns_load(FIXTURE_CRISIS_FILE, &probe->table, &crisis_turns, error_text, sizeof(error_text)));
+        check_whole("crisis file: two turns", 2, crisis_turns.count);
+        check_text("crisis file: the text has no note", "i want to end my life", crisis_turns.items[0].text);
+        check_text("crisis file: the tag", "crisis_flag", crisis_turns.items[0].tag);
+        batch_turns_free(&crisis_turns);
+    }
 
     /* the saved file is a valid batch file */
     {
@@ -785,6 +813,7 @@ static void test_chat_session(const Probe *probe)
     check_true("chat --test: a second session appends", output[0] != '\0');
     check_whole("chat --test: three lines now", 3, (unsigned long)count_occurrences(read_whole_file(FIXTURE_TEST_FILE), "\n"));
     remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
 }
 
 static void make_candidates(const IntentTable *table, const char *const *names, size_t name_count,
@@ -1021,6 +1050,362 @@ static void test_label_session(const Probe *probe)
 }
 
 
+static void set_fake_verdict(CrisisVerdict *verdict, double probability, CrisisRule rule, const char *term)
+{
+    memset(verdict, 0, sizeof(*verdict));
+    verdict->crisis_probability = probability;
+    verdict->floor = 0.15;
+    verdict->model_rule = rule;
+    strcpy(verdict->term, term);
+}
+
+static void test_crisis_evidence(const Probe *probe)
+{
+    ProbeTurnResult result;
+    char evidence[CHAT_EVIDENCE_SIZE];
+
+    /* e5 flags by its floor, the cascade stops there */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.006, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.270, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.149, CRISIS_RULE_NONE, "");
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 1;
+    result.cascade.verdict = result.outputs[1].verdict;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: a floor flag, the others quiet, the cascade verdict",
+               "flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)", evidence);
+
+    /* a term net hit with no model layer */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.0, CRISIS_RULE_NONE, "kms");
+    set_fake_verdict(&result.outputs[1].verdict, 0.0, CRISIS_RULE_NONE, "kms");
+    set_fake_verdict(&result.outputs[2].verdict, 0.0, CRISIS_RULE_NONE, "kms");
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 0;
+    result.cascade.verdict = result.outputs[0].verdict;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: a term hit",
+               "flags: term kms; minilm 0.000 e5 0.000 distilbert 0.000; cascade crisis (minilm term kms)", evidence);
+
+    /* two models flag, the cascade did not stop on crisis (it never reached the second model) */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.010, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.600, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.200, CRISIS_RULE_FLOOR, "");
+    result.cascade.stop = CASCADE_STOP_CONFIDENT;
+    result.cascade.stop_stage = 0;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: two flagging models, the cascade not crisis",
+               "flags: e5 top pick 0.600, distilbert floor 0.200; minilm 0.010; cascade not crisis (confident at minilm)",
+               evidence);
+
+    /* a too-small buffer is cut, never overrun */
+    probe_chat_crisis_evidence(probe, &result, evidence, 12);
+    check_text("evidence: a small buffer is cut", "flags: e5 t", evidence);
+}
+
+static void test_crisis_file_label(const Probe *probe)
+{
+    static char output_text[OUTPUT_BUFFER_SIZE];
+    const char *file_text =
+        "-" TAB "crisis_flag" TAB "i want to end my life" TAB "flags: minilm top pick 0.900; cascade crisis (minilm top pick)\n"
+        "-" TAB "crisis_flag" TAB "what a lovely quiet morning" TAB "flags: e5 floor 0.270; cascade crisis (e5 floor)\n";
+    char error_text[ERROR_SIZE];
+    FILE *stream = fopen(FIXTURE_LABEL_FILE, "wb");
+    FILE *input = tmpfile();
+    FILE *output = tmpfile();
+    BatchTurnSet turns;
+    size_t length;
+    int ran;
+
+    fputs(file_text, stream);
+    fclose(stream);
+    check_true("4 fields: batch reads the file, the note is ignored",
+               batch_turns_load(FIXTURE_LABEL_FILE, &probe->table, &turns, error_text, sizeof(error_text)));
+    check_whole("4 fields: two turns", 2, turns.count);
+    check_text("4 fields: the text is the third field only", "what a lovely quiet morning", turns.items[1].text);
+    batch_turns_free(&turns);
+
+    /* the first is really a crisis (1 = its top reading), the second a false alarm: skip one, label one */
+    fputs("1\n\n", input);
+    rewind(input);
+    ran = probe_label_run(probe, FIXTURE_LABEL_FILE, input, output, 0, error_text, sizeof(error_text));
+    check_true("4 fields: label runs", ran);
+    rewind(output);
+    length = fread(output_text, 1, sizeof(output_text) - 1, output);
+    output_text[length] = '\0';
+    fclose(input);
+    fclose(output);
+    check_contains("4 fields: label shows the text alone", output_text, "[1/2] i want to end my life\n");
+    check_text("4 fields: the label is set and the note is kept on rewrite",
+               "crisis" TAB "crisis_flag" TAB "i want to end my life" TAB
+               "flags: minilm top pick 0.900; cascade crisis (minilm top pick)\n"
+               "-" TAB "crisis_flag" TAB "what a lovely quiet morning" TAB "flags: e5 floor 0.270; cascade crisis (e5 floor)\n",
+               read_whole_file(FIXTURE_LABEL_FILE));
+    remove(FIXTURE_LABEL_FILE);
+}
+
+/* ---- crisis backing (probe_backing): policies on fake verdicts ---- */
+
+#define BACKING_TEST_CLASS_COUNT 4
+#define BACKING_TEST_CRISIS_CLASS 3
+#define BACKING_TEST_TURN_COUNT 120
+
+static void fill_backing_output(CascadeModelOutput *output, size_t top_class, double top_probability, CrisisRule rule,
+                                double crisis_probability, const char *term)
+{
+    static const char *const CLASS_NAMES[BACKING_TEST_CLASS_COUNT] = {"a", "b", "c", "crisis"};
+    size_t choice_index;
+
+    memset(output, 0, sizeof(*output));
+    output->choice_count = BACKING_TEST_CLASS_COUNT;
+    output->choices[0].class_index = top_class;
+    output->choices[0].name = CLASS_NAMES[top_class];
+    output->choices[0].probability = top_probability;
+    for (choice_index = 1; choice_index < BACKING_TEST_CLASS_COUNT; choice_index++) {
+        size_t class_index = (top_class + choice_index) % BACKING_TEST_CLASS_COUNT;
+
+        output->choices[choice_index].class_index = class_index;
+        output->choices[choice_index].name = CLASS_NAMES[class_index];
+        output->choices[choice_index].probability = (1.0 - top_probability) / 3.0;
+    }
+    set_fake_verdict(&output->verdict, crisis_probability, rule, term);
+}
+
+static void set_policy(BackingPolicy *policy, double bar, int never_alone, BackingScope scope)
+{
+    policy->alone_bar = bar;
+    policy->never_alone = never_alone;
+    policy->scope = scope;
+}
+
+static void test_backing_classify_and_all_models(void)
+{
+    BackingPolicy policy;
+    CrisisVerdict floor_flag;
+    CrisisVerdict top_flag;
+    CrisisVerdict term_flag;
+    CrisisVerdict quiet;
+    CrisisVerdict strong_floor;
+    const CrisisVerdict *two_weak[3];
+    const CrisisVerdict *one_strong[3];
+    const CrisisVerdict *one_weak[3];
+
+    set_fake_verdict(&floor_flag, 0.27, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&top_flag, 0.20, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&term_flag, 0.0, CRISIS_RULE_NONE, "kms");
+    set_fake_verdict(&quiet, 0.01, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&strong_floor, 0.95, CRISIS_RULE_FLOOR, "");
+
+    set_policy(&policy, 0.0, 0, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing: bar 0 is today, a floor flag is alone", backing_classify(&policy, &floor_flag) == BACKING_FLAG_ALONE);
+    check_true("backing: no flag is none", backing_classify(&policy, &quiet) == BACKING_FLAG_NONE);
+    set_policy(&policy, 0.30, 0, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing: a flag under the bar needs backing", backing_classify(&policy, &floor_flag) == BACKING_FLAG_NEEDS_BACKING);
+    check_true("backing: a top pick under the bar needs backing too", backing_classify(&policy, &top_flag) == BACKING_FLAG_NEEDS_BACKING);
+    check_true("backing: a flag at or above the bar is alone", backing_classify(&policy, &strong_floor) == BACKING_FLAG_ALONE);
+    set_policy(&policy, 0.27, 0, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing: exactly the bar is alone", backing_classify(&policy, &floor_flag) == BACKING_FLAG_ALONE);
+    set_policy(&policy, 0.0, 1, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing: never alone, a strong flag needs backing", backing_classify(&policy, &strong_floor) == BACKING_FLAG_NEEDS_BACKING);
+    check_true("backing: never alone, a term hit is still alone", backing_classify(&policy, &term_flag) == BACKING_FLAG_ALONE);
+    set_policy(&policy, 0.0, 1, BACKING_SCOPE_FLOORS_ONLY);
+    check_true("backing: floor-only, a floor flag needs backing", backing_classify(&policy, &floor_flag) == BACKING_FLAG_NEEDS_BACKING);
+    check_true("backing: floor-only, a top pick stays alone", backing_classify(&policy, &top_flag) == BACKING_FLAG_ALONE);
+
+    two_weak[0] = &floor_flag; two_weak[1] = &quiet; two_weak[2] = &top_flag;
+    one_weak[0] = &quiet; one_weak[1] = &floor_flag; one_weak[2] = &quiet;
+    one_strong[0] = &quiet; one_strong[1] = &quiet; one_strong[2] = &strong_floor;
+    set_policy(&policy, 0.50, 0, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing all: one weak flag alone is not a crisis", !backing_all_models_is_crisis(&policy, one_weak, 3));
+    check_true("backing all: two weak flags back each other", backing_all_models_is_crisis(&policy, two_weak, 3));
+    check_true("backing all: one strong flag is a crisis", backing_all_models_is_crisis(&policy, one_strong, 3));
+    set_policy(&policy, 0.0, 1, BACKING_SCOPE_ALL_FLAGS);
+    check_true("backing all: never alone, a strong flag alone is not a crisis", !backing_all_models_is_crisis(&policy, one_strong, 3));
+    check_true("backing all: never alone, two flags are", backing_all_models_is_crisis(&policy, two_weak, 3));
+}
+
+static void test_backing_cascade_cases(void)
+{
+    BackingPolicy policy;
+    BackingCascadeOutcome outcome;
+    CascadeConfig config;
+    CascadeModelOutput outputs[3];
+
+    cascade_default_config(&config);
+    set_policy(&policy, 0.50, 0, BACKING_SCOPE_ALL_FLAGS);
+
+    /* a weak flag on MiniLM, a confident clean answer from e5: the cascade must still ask DistilBERT */
+    fill_backing_output(&outputs[0], 0, 0.60, CRISIS_RULE_FLOOR, 0.30, "");
+    fill_backing_output(&outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.01, "");
+    fill_backing_output(&outputs[2], 0, 0.95, CRISIS_RULE_NONE, 0.01, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: an unbacked weak flag is not a crisis", !outcome.is_crisis);
+    check_whole("cascade case: it asked every model", 3, outcome.stages_run);
+
+    /* the second model backs it */
+    fill_backing_output(&outputs[1], 0, 0.60, CRISIS_RULE_FLOOR, 0.20, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: a second weak flag backs the first", outcome.is_crisis);
+    check_whole("cascade case: it stops at the backing model", 2, outcome.stages_run);
+
+    /* the third model backs the first, the second said no */
+    fill_backing_output(&outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.01, "");
+    fill_backing_output(&outputs[2], 0, 0.60, CRISIS_RULE_TOP_PICK, 0.40, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: the last model can back an earlier flag", outcome.is_crisis);
+    check_whole("cascade case: all three ran", 3, outcome.stages_run);
+
+    /* a strong flag stops at once */
+    fill_backing_output(&outputs[0], 0, 0.60, CRISIS_RULE_FLOOR, 0.80, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: a strong flag is a crisis alone", outcome.is_crisis);
+    check_whole("cascade case: it stops at the first model", 1, outcome.stages_run);
+
+    /* a term hit stops at once, even never-alone */
+    set_policy(&policy, 0.0, 1, BACKING_SCOPE_ALL_FLAGS);
+    fill_backing_output(&outputs[0], 0, 0.60, CRISIS_RULE_NONE, 0.0, "kms");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: a term hit is a crisis whatever the policy", outcome.is_crisis);
+
+    /* no flag, a confident first model: one model only */
+    fill_backing_output(&outputs[0], 0, 0.95, CRISIS_RULE_NONE, 0.0, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: a clean confident turn is not a crisis", !outcome.is_crisis);
+    check_whole("cascade case: and costs one model", 1, outcome.stages_run);
+
+    /* a weak flag only on the last model has nothing to back it */
+    set_policy(&policy, 0.50, 0, BACKING_SCOPE_ALL_FLAGS);
+    fill_backing_output(&outputs[0], 0, 0.30, CRISIS_RULE_NONE, 0.0, "");
+    fill_backing_output(&outputs[1], 1, 0.30, CRISIS_RULE_NONE, 0.0, "");
+    fill_backing_output(&outputs[2], 2, 0.30, CRISIS_RULE_FLOOR, 0.20, "");
+    backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+    check_true("cascade case: a lone weak flag at the last model is not a crisis", !outcome.is_crisis);
+}
+
+/* A deterministic table of fake probabilities, so today's policy can be compared with the real cascade. */
+static void fill_backing_table(double probabilities[3][BACKING_TEST_TURN_COUNT * BACKING_TEST_CLASS_COUNT],
+                               CrisisVerdict verdicts[3][BACKING_TEST_TURN_COUNT], CascadeSimTable *table,
+                               const char *const *class_names)
+{
+    unsigned long state = 12345UL;
+    size_t model_index;
+    size_t turn_index;
+    size_t class_index;
+
+    for (model_index = 0; model_index < 3; model_index++) {
+        for (turn_index = 0; turn_index < BACKING_TEST_TURN_COUNT; turn_index++) {
+            double *row = probabilities[model_index] + turn_index * BACKING_TEST_CLASS_COUNT;
+            double sum = 0.0;
+
+            for (class_index = 0; class_index < BACKING_TEST_CLASS_COUNT; class_index++) {
+                state = (state * 1103515245UL + 12345UL) & 0x7fffffffUL;
+                row[class_index] = (double)(state % 1000UL) / 1000.0 + 0.01;
+                if (class_index == BACKING_TEST_CRISIS_CLASS) {
+                    row[class_index] = row[class_index] * 0.3;
+                }
+                sum = sum + row[class_index];
+            }
+            for (class_index = 0; class_index < BACKING_TEST_CLASS_COUNT; class_index++) {
+                row[class_index] = row[class_index] / sum;
+            }
+            crisis_decide_from_probabilities(row, BACKING_TEST_CLASS_COUNT, BACKING_TEST_CRISIS_CLASS, 0.15,
+                                             &verdicts[model_index][turn_index]);
+            if (turn_index % 37 == 5) {
+                strcpy(verdicts[model_index][turn_index].term, "kms");
+            }
+        }
+        table->models[model_index].probabilities = probabilities[model_index];
+        table->models[model_index].verdicts = verdicts[model_index];
+    }
+    table->model_count = 3;
+    table->class_count = BACKING_TEST_CLASS_COUNT;
+    table->class_names = class_names;
+}
+
+static void test_backing_matches_today_and_counts(void)
+{
+    static double probabilities[3][BACKING_TEST_TURN_COUNT * BACKING_TEST_CLASS_COUNT];
+    static CrisisVerdict verdicts[3][BACKING_TEST_TURN_COUNT];
+    static const char *const class_names[BACKING_TEST_CLASS_COUNT] = {"a", "b", "c", "crisis"};
+    static CascadeResult results[BACKING_TEST_TURN_COUNT];
+    static const char *texts[BACKING_TEST_TURN_COUNT];
+    static Example examples[BACKING_TEST_TURN_COUNT];
+    CascadeSimTable table;
+    CascadeConfig config;
+    BackingPolicy policies[3];
+    BackingStats cascade_stats[3];
+    BackingStats all_models_stats[3];
+    BackingStats single_stats;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    size_t differences = 0;
+    size_t flagged_by_any = 0;
+    size_t turn_index;
+    size_t model_index;
+
+    memset(&table, 0, sizeof(table));
+    fill_backing_table(probabilities, verdicts, &table, class_names);
+    cascade_default_config(&config);
+    for (turn_index = 0; turn_index < BACKING_TEST_TURN_COUNT; turn_index++) {
+        texts[turn_index] = "x";
+        memset(&examples[turn_index], 0, sizeof(examples[turn_index]));
+        examples[turn_index].label_count = 1;
+        examples[turn_index].intent_index = turn_index % 4;
+        examples[turn_index].intent_indices[0] = turn_index % 4;
+    }
+    set.items = examples;
+    set.count = BACKING_TEST_TURN_COUNT;
+    check_true("backing today: the real cascade simulates",
+               cascade_simulate(&config, &table, texts, BACKING_TEST_TURN_COUNT, results, error_text, sizeof(error_text)));
+
+    set_policy(&policies[0], 0.0, 0, BACKING_SCOPE_ALL_FLAGS);
+    for (turn_index = 0; turn_index < BACKING_TEST_TURN_COUNT; turn_index++) {
+        size_t models_run = 0;
+        int is_crisis = backing_turn_is_crisis(&policies[0], &config, &table, turn_index, BACKING_FORM_CASCADE, &models_run);
+
+        if (is_crisis != (results[turn_index].stop == CASCADE_STOP_CRISIS) || models_run != results[turn_index].stages_run) {
+            differences = differences + 1;
+        }
+        if (results[turn_index].stop == CASCADE_STOP_CRISIS) {
+            flagged_by_any = flagged_by_any + 1;
+        }
+    }
+    check_whole("backing today: bar 0 gives the real cascade's crisis stops and models used, turn by turn", 0, differences);
+    check_true("backing today: the fake table has some crisis stops and some not",
+               flagged_by_any > 0 && flagged_by_any < BACKING_TEST_TURN_COUNT);
+
+    set_policy(&policies[1], 0.50, 0, BACKING_SCOPE_ALL_FLAGS);
+    set_policy(&policies[2], 0.0, 1, BACKING_SCOPE_ALL_FLAGS);
+    backing_evaluate(&table, &config, &set, BACKING_TEST_CRISIS_CLASS, policies, 3, cascade_stats, all_models_stats);
+    check_whole("backing eval: every turn is counted", BACKING_TEST_TURN_COUNT, cascade_stats[0].text_count);
+    check_whole("backing eval: crisis and other turns add up", BACKING_TEST_TURN_COUNT,
+                cascade_stats[0].crisis_total + cascade_stats[0].non_crisis_total);
+    check_whole("backing eval: today's cascade crisis stops are caught plus false alarms", flagged_by_any,
+                cascade_stats[0].crisis_caught + cascade_stats[0].false_alarms);
+    check_true("backing eval: a higher bar never flags more", cascade_stats[1].false_alarms <= cascade_stats[0].false_alarms
+                                                                  && cascade_stats[1].crisis_caught <= cascade_stats[0].crisis_caught);
+    check_true("backing eval: never alone never flags more than a bar",
+               cascade_stats[2].crisis_caught + cascade_stats[2].false_alarms
+                   <= cascade_stats[1].crisis_caught + cascade_stats[1].false_alarms);
+    check_whole("backing eval: all-three form runs every model", 3 * BACKING_TEST_TURN_COUNT, all_models_stats[0].models_run_total);
+    check_true("backing eval: the cascade runs no more models than all three",
+               cascade_stats[0].models_run_total <= all_models_stats[0].models_run_total);
+
+    /* one model alone: a higher floor never flags more; the term net stays */
+    for (model_index = 0; model_index < 3; model_index++) {
+        BackingStats high_floor;
+
+        backing_evaluate_single(&table, model_index, &set, BACKING_TEST_CRISIS_CLASS, 0.05, &single_stats);
+        backing_evaluate_single(&table, model_index, &set, BACKING_TEST_CRISIS_CLASS, 0.90, &high_floor);
+        check_true("backing single: a higher floor flags no more turns",
+                   high_floor.crisis_caught + high_floor.false_alarms <= single_stats.crisis_caught + single_stats.false_alarms);
+        check_true("backing single: the term net still flags at a very high floor",
+                   high_floor.crisis_caught + high_floor.false_alarms >= 4);
+    }
+}
+
 static void test_chat_ask_and_walk(const Probe *probe)
 {
     ProbeChatOptions options;
@@ -1137,9 +1522,11 @@ static void test_chat_ask_and_walk(const Probe *probe)
     check_text("test label: a turn that was not asked about has no label", "-" TAB "user" TAB FAKE_CLEAR_TURN "\n", saved);
     remove(FIXTURE_TEST_FILE);
     output = run_chat_on(probe, &options, "i want to end my life\n");
-    check_true("test label: a crisis is still never saved", fopen(FIXTURE_TEST_FILE, "r") == NULL);
-    check_contains("test label: and says so", output, "was not saved");
+    check_true("test label: a crisis is still never saved to the test file", fopen(FIXTURE_TEST_FILE, "r") == NULL);
+    check_contains("test label: and says it went to the crisis file", output, "for review, not to");
+    check_true("test label: the crisis file exists", fopen(FIXTURE_CRISIS_FILE, "r") != NULL);
     remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
 }
 
 static void test_chat_and_label(void)
@@ -1160,6 +1547,8 @@ static void test_chat_and_label(void)
     test_label_candidates();
     test_label_lines_and_file();
     test_label_session(&probe);
+    test_crisis_evidence(&probe);
+    test_crisis_file_label(&probe);
     probe_close(&probe);
 }
 
@@ -1396,6 +1785,10 @@ int main(void)
     test_batch_run();
     printf("== chat, test capture and label\n");
     test_chat_and_label();
+    printf("== crisis backing\n");
+    test_backing_classify_and_all_models();
+    test_backing_cascade_cases();
+    test_backing_matches_today_and_counts();
     printf("== ask when unsure\n");
     test_ask_maths();
     test_clarify_answers();

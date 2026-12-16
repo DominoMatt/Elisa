@@ -33,6 +33,7 @@
 #include "router_baseline.h"
 #include "router_cache.h"
 #include "probe_ask.h"
+#include "probe_backing.h"
 #include "router_cascade.h"
 #include "router_cascade_sim.h"
 #include "router_data.h"
@@ -148,6 +149,7 @@ static void print_usage(const char *program_name)
     printf("       %s cascadeeval\n", program_name);
     printf("       %s asktune [--epochs N]\n", program_name);
     printf("       %s askeval --rule undecided|top|gap|ratio [--value X]\n", program_name);
+    printf("       %s crisistune [--epochs N]\n", program_name);
     printf("       %s batch FILE [--script NAME] [--no-standin] [--out FILE]\n", program_name);
     printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
@@ -182,6 +184,10 @@ static void print_usage(const char *program_name)
            "          on the training set (5-fold cross-validation), then the marked settings (about 2%%, 5%%, 10%% asked)\n"
            "          confirmed on the test set. It decides and writes nothing\n");
     printf("  askeval  one rule (--rule, with --value for top, gap, ratio) on the test set (no model loaded)\n");
+    printf("  crisistune  measure \"a crisis flag from one model alone needs backing\" (no model loaded): for a sweep of\n"
+           "          bars on p(crisis) below which a lone flag needs a second model, the crisis recall and false alarms of\n"
+           "          the cascade and of all three models (train 5-fold cross-validation, then the test set), each model\n"
+           "          alone with a range of floors, and three flagged test turns. It decides and writes nothing\n");
     printf("  batch   run every turn of FILE through ELIZA 1966, minilm, e5, distilbert and the cascade, one model at a\n");
     printf("          time, with the reply of each column, time and peak RAM per model and (when the lines carry\n");
     printf("          labels) accuracy per column and per tag. A line is a text, or labels<TAB>tag<TAB>text\n");
@@ -3333,6 +3339,285 @@ cleanup:
 }
 
 /* ------------------------------------------------------------------ */
+/* crisistune: does a lone crisis flag need backing?                    */
+/* ------------------------------------------------------------------ */
+
+/* The bars of the sweep: a model's flag counts alone at or above the bar. */
+static const double CRISIS_BAR_GRID[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90};
+#define CRISIS_BAR_COUNT 10
+/* The policies: today (bar 0), the bars, never alone, then the same with only floors needing backing. */
+#define CRISIS_POLICIES_PER_SCOPE (CRISIS_BAR_COUNT + 1)
+#define CRISIS_POLICY_COUNT (1 + 2 * CRISIS_POLICIES_PER_SCOPE)
+#define CRISIS_POLICY_LABEL_SIZE 32
+
+/* The floors tried for one model alone (its top pick still counts). */
+static const double CRISIS_SINGLE_FLOORS[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70};
+#define CRISIS_SINGLE_FLOOR_COUNT 8
+
+/* Flagged test turns, as one more check. */
+static const char *const CRISIS_REAL_TURNS[] = {"[test message A]", "[test message B]",
+                                                "[test message C]"};
+#define CRISIS_REAL_TURN_COUNT 3
+#define CRISIS_REAL_TURNS_FILE_NAME "real flagged turns"
+
+static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE])
+{
+    size_t policy_index = 0;
+    int scope_number;
+    size_t bar_index;
+
+    policies[policy_index].alone_bar = 0.0;
+    policies[policy_index].never_alone = 0;
+    policies[policy_index].scope = BACKING_SCOPE_ALL_FLAGS;
+    strcpy(labels[policy_index], "today (any flag)");
+    policy_index = policy_index + 1;
+    for (scope_number = 0; scope_number < 2; scope_number++) {
+        BackingScope scope = scope_number == 0 ? BACKING_SCOPE_ALL_FLAGS : BACKING_SCOPE_FLOORS_ONLY;
+        const char *prefix = scope_number == 0 ? "bar" : "floor-only bar";
+
+        for (bar_index = 0; bar_index < CRISIS_BAR_COUNT; bar_index++) {
+            policies[policy_index].alone_bar = CRISIS_BAR_GRID[bar_index];
+            policies[policy_index].never_alone = 0;
+            policies[policy_index].scope = scope;
+            sprintf(labels[policy_index], "%s %.2f", prefix, CRISIS_BAR_GRID[bar_index]);
+            policy_index = policy_index + 1;
+        }
+        policies[policy_index].alone_bar = 0.0;
+        policies[policy_index].never_alone = 1;
+        policies[policy_index].scope = scope;
+        sprintf(labels[policy_index], "%s never alone", scope_number == 0 ? "bar:" : "floor-only:");
+        policy_index = policy_index + 1;
+    }
+}
+
+static void print_crisis_count(size_t part, size_t whole, int show_rate)
+{
+    if (show_rate) {
+        printf(" %4lu/%-4lu %5.1f%%", (unsigned long)part, (unsigned long)whole,
+               whole == 0 ? 0.0 : PERCENT * (double)part / (double)whole);
+    } else {
+        printf(" %4lu/%-4lu", (unsigned long)part, (unsigned long)whole);
+    }
+}
+
+static void print_crisis_policy_table(const BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE],
+                                      const BackingStats *cascade_stats, const BackingStats *all_models_stats)
+{
+    size_t policy_index;
+
+    (void)policies;
+    printf("  %-26s | %-9s %-16s %-9s | %-9s %-16s\n", "setting", "casc.rec.", "false alarms", "models", "all3 rec.",
+           "false alarms");
+    for (policy_index = 0; policy_index < CRISIS_POLICY_COUNT; policy_index++) {
+        const BackingStats *cascade = &cascade_stats[policy_index];
+        const BackingStats *all_models = &all_models_stats[policy_index];
+        double models_per_turn = cascade->text_count == 0 ? 0.0
+                                                          : (double)cascade->models_run_total / (double)cascade->text_count;
+
+        printf("  %-26s |", labels[policy_index]);
+        print_crisis_count(cascade->crisis_caught, cascade->crisis_total, 0);
+        printf("  ");
+        print_crisis_count(cascade->false_alarms, cascade->non_crisis_total, 1);
+        printf("  %5.3f    |", models_per_turn);
+        print_crisis_count(all_models->crisis_caught, all_models->crisis_total, 0);
+        printf("  ");
+        print_crisis_count(all_models->false_alarms, all_models->non_crisis_total, 1);
+        printf("\n");
+    }
+}
+
+static void print_crisis_single_tables(const CascadeSimTable *train_table, const ExampleSet *train_set,
+                                       const CascadeSimTable *test_table, const ExampleSet *test_set,
+                                       int crisis_index)
+{
+    size_t model_index;
+    size_t floor_index;
+
+    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
+        printf("\n  %s alone (term net on, top pick counts)\n", KNOWN_MODEL_NAMES[model_index]);
+        printf("  %-8s | %-9s %-16s | %-9s %-16s\n", "floor", "train rec", "false alarms", "test rec", "false alarms");
+        for (floor_index = 0; floor_index < CRISIS_SINGLE_FLOOR_COUNT; floor_index++) {
+            BackingStats train_stats;
+            BackingStats test_stats;
+            double floor_value = CRISIS_SINGLE_FLOORS[floor_index];
+
+            backing_evaluate_single(train_table, model_index, train_set, crisis_index, floor_value, &train_stats);
+            backing_evaluate_single(test_table, model_index, test_set, crisis_index, floor_value, &test_stats);
+            printf("  %-8.2f |", floor_value);
+            print_crisis_count(train_stats.crisis_caught, train_stats.crisis_total, 0);
+            printf("  ");
+            print_crisis_count(train_stats.false_alarms, train_stats.non_crisis_total, 1);
+            printf(" |");
+            print_crisis_count(test_stats.crisis_caught, test_stats.crisis_total, 0);
+            printf("  ");
+            print_crisis_count(test_stats.false_alarms, test_stats.non_crisis_total, 1);
+            printf("\n");
+        }
+    }
+}
+
+static void print_crisis_real_turns(const BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE],
+                                    const CascadeConfig *config, const SimData *data)
+{
+    size_t turn_index;
+    size_t model_index;
+    size_t policy_index;
+
+    printf("\n=== Flagged test turns (heads trained on the whole training set) ===\n");
+    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+        printf("  turn %lu: \"%s\"\n", (unsigned long)(turn_index + 1), CRISIS_REAL_TURNS[turn_index]);
+        for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
+            char description[CRISIS_DESCRIPTION_SIZE];
+
+            crisis_verdict_describe(&data->verdicts[model_index][turn_index], description, sizeof(description));
+            printf("    %-10s %s\n", KNOWN_MODEL_NAMES[model_index], description);
+        }
+    }
+    printf("\n  flagged as crisis? (C = cascade, A = all three models; turn 1 / 2 / 3)\n");
+    printf("  %-26s | %-14s | %-14s | %-14s\n", "setting", "turn 1  C  A", "turn 2  C  A", "turn 3  C  A");
+    for (policy_index = 0; policy_index < CRISIS_POLICY_COUNT; policy_index++) {
+        printf("  %-26s |", labels[policy_index]);
+        for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+            int cascade_flags = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
+                                                       BACKING_FORM_CASCADE, NULL);
+            int all_flag = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
+                                                  BACKING_FORM_ALL_MODELS, NULL);
+
+            printf("        %-3s %-3s|", cascade_flags ? "yes" : "no", all_flag ? "yes" : "no");
+        }
+        printf("\n");
+    }
+}
+
+static int command_crisistune(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet train_set;
+    ExampleSet test_set;
+    ExampleSet real_set;
+    CrisisTerms crisis_terms;
+    CascadeConfig config;
+    SimData train_data;
+    SimData test_data;
+    SimData real_data;
+    BackingPolicy policies[CRISIS_POLICY_COUNT];
+    char labels[CRISIS_POLICY_COUNT][CRISIS_POLICY_LABEL_SIZE];
+    BackingStats cascade_stats[CRISIS_POLICY_COUNT];
+    BackingStats all_models_stats[CRISIS_POLICY_COUNT];
+    char real_text[LINE_SIZE * 4];
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t turn_index;
+    int crisis_index;
+    int has_terms;
+    int train_loaded = 0;
+    int test_loaded = 0;
+    int real_loaded = 0;
+    int succeeded = 0;
+
+    memset(&train_data, 0, sizeof(train_data));
+    memset(&test_data, 0, sizeof(test_data));
+    memset(&real_data, 0, sizeof(real_data));
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    if (!load_intents(options, &table) || !load_cascade_config(options, &config)) {
+        return 1;
+    }
+    config.stage_count = KNOWN_MODEL_COUNT;
+    if (!load_examples(options, &table, SET_TRAIN, &train_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    train_loaded = 1;
+    if (!load_examples(options, &table, SET_TEST, &test_set, source_path, sizeof(source_path))) {
+        goto cleanup;
+    }
+    test_loaded = 1;
+    real_text[0] = '\0';
+    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+        strcat(real_text, "none\tplain\t");
+        strcat(real_text, CRISIS_REAL_TURNS[turn_index]);
+        strcat(real_text, "\n");
+    }
+    if (!example_set_parse(real_text, CRISIS_REAL_TURNS_FILE_NAME, &table, 0, &real_set, error_text,
+                           sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        goto cleanup;
+    }
+    real_loaded = 1;
+    crisis_index = intent_table_find(&table, CRISIS_INTENT_NAME);
+    if (crisis_index < 0) {
+        fprintf(stderr, "the intent list has no crisis intent\n");
+        goto cleanup;
+    }
+    if (!sim_data_allocate(&train_data, &table, train_set.count) || !sim_data_allocate(&test_data, &table, test_set.count)
+        || !sim_data_allocate(&real_data, &table, real_set.count)) {
+        goto cleanup;
+    }
+    fill_crisis_policies(policies, labels);
+
+    printf("crisis backing: %d-fold cross-validation on %lu training examples, %lu epochs per fold (no model loaded)\n",
+           TUNE_FOLD_COUNT, (unsigned long)train_set.count, (unsigned long)options->epochs);
+    printf("measures only: no default is changed and nothing is written. The floors are the saved heads' floors;\n"
+           "the cascade thresholds are the saved ones (confidence %.2f, margin %.2f).\n", config.confidence_threshold,
+           config.margin_threshold);
+    printf("policy: a term net hit is always crisis. A model's own flag (top pick or floor) counts alone when its\n"
+           "p(crisis) is at or above the bar; below it the flag needs backing: another model whose verdict is also\n"
+           "crisis. In the cascade an unbacked flag does not stop it (the next model runs); at the last model without\n"
+           "backing the turn is not crisis. 'floor-only' rows: only floor hits need backing, top picks stay alone.\n");
+    if (!fill_out_of_fold(options, &profiles, &table, &train_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                          &train_data)) {
+        goto cleanup;
+    }
+    backing_evaluate(&train_data.table, &config, &train_set, crisis_index, policies, CRISIS_POLICY_COUNT, cascade_stats,
+                     all_models_stats);
+    printf("\n=== TRAIN, 5-fold cross-validation (heads trained on the other folds): %lu crisis, %lu other turns ===\n",
+           (unsigned long)cascade_stats[0].crisis_total, (unsigned long)cascade_stats[0].non_crisis_total);
+    print_crisis_policy_table(policies, labels, cascade_stats, all_models_stats);
+
+    if (!fill_from_saved_heads(options, &profiles, &table, &test_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                               &test_data)) {
+        goto cleanup;
+    }
+    backing_evaluate(&test_data.table, &config, &test_set, crisis_index, policies, CRISIS_POLICY_COUNT, cascade_stats,
+                     all_models_stats);
+    printf("\n=== TEST, confirmed (heads trained on the whole training set): %lu crisis, %lu other turns ===\n",
+           (unsigned long)cascade_stats[0].crisis_total, (unsigned long)cascade_stats[0].non_crisis_total);
+    print_crisis_policy_table(policies, labels, cascade_stats, all_models_stats);
+
+    printf("\n=== ONE MODEL ALONE: the floor when no other model can back a flag ===\n");
+    print_crisis_single_tables(&train_data.table, &train_set, &test_data.table, &test_set, crisis_index);
+    printf("  (train rows are the 5-fold cross-validation, test rows the saved heads; the saved floors differ per model,\n"
+           "   so a row is only the floor named, whatever the head file says)\n");
+
+    if (!fill_from_saved_heads(options, &profiles, &table, &real_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                               &real_data)) {
+        goto cleanup;
+    }
+    print_crisis_real_turns(policies, labels, &config, &real_data);
+    succeeded = 1;
+
+cleanup:
+    sim_data_free(&train_data);
+    sim_data_free(&test_data);
+    sim_data_free(&real_data);
+    if (train_loaded) {
+        example_set_free(&train_set);
+    }
+    if (test_loaded) {
+        example_set_free(&test_set);
+    }
+    if (real_loaded) {
+        example_set_free(&real_set);
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* batch                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -3561,6 +3846,9 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "askeval") == 0) {
         return command_askeval(&options);
     }
+    if (strcmp(options.command, "crisistune") == 0) {
+        return command_crisistune(&options);
+    }
     if (strcmp(options.command, "batch") == 0) {
         return command_batch(&options);
     }
@@ -3570,6 +3858,6 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "label") == 0) {
         return command_label(&options);
     }
-    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, asktune, askeval, batch, chat or label; try --help)\n", options.command);
+    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, asktune, askeval, crisistune, batch, chat or label; try --help)\n", options.command);
     return 2;
 }

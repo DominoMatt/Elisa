@@ -209,6 +209,18 @@ what's best where.
   measured by `probe asktune`: about 2% of turns on train CV, about 1% on
   test; 79% of asked pairs hold a right label). Never for crisis, a pair
   holding crisis, or gibberish. Otherwise the person walks the readings.
+- **Crisis-flagged turns ARE logged in test/training modes** (user,
+  2026-12-16, replacing "crisis turns are never logged"). Reason: false
+  alarms ("[test message A]": e5 alone, floor 27%) can only be
+  fixed if they are seen. They go to their own file,
+  `logs/NAME/crisis_flags.txt` (git-ignored, local only), with which model
+  and layer flagged them and every model's p(crisis), label `-` until the
+  person labels them (crisis, or what it really was). Crisis is still
+  never offered as an A-or-B choice. User's rule (2026-12-16): one model
+  alone is enough when it is reasonably certain; only a low-confidence lone
+  flag needs backing (a second model or the term net). The "reasonably
+  certain" bar is measured next (`probe crisistune`), keeping test recall
+  16/16, and the user picks it.
 
 ### 9. GATE/: the learned gate
 

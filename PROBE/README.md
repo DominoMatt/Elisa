@@ -80,7 +80,9 @@ The second is ROUTER's test line: `labels<TAB>tag<TAB>text`. Several labels are
 all known, all different, `crisis` never one of several). The label and the tag are
 optional: leave the field empty or write `-`. A tag is any short word (ROUTER's
 plain, nokey, trap, adversarial, or your own); the summary scores each tag apart.
-The text is kept exactly (the store is keyed by it), so ROUTER's `test.txt` lines
+A fourth field after the text is allowed (`labels<TAB>tag<TAB>text<TAB>note`, the
+evidence `probe chat --test` writes in `crisis_flags.txt`): it is ignored for scoring
+and kept by `probe label`. The text is kept exactly (the store is keyed by it), so ROUTER's `test.txt` lines
 find their vectors. `#` lines and blank lines are skipped. A line with two fields
 is an error `FILE:LINE: message`.
 
@@ -234,11 +236,23 @@ The rules:
 - **Held out.** The file is never read by `heads`, `tune` or `cascadetune`, which read
   only the training files of `data/`. It is test data for `probe batch` (after
   `probe label`), not training data; it never leaks into a head.
-- **A crisis turn is never written.** A turn that ANY column flags as a crisis is not
-  saved, and a `[system]` line says so (the same rule as the DOCTOR training mode).
-  (The turn's vector is still added to `cache/*.store` like any turn the models
-  read, because the flag is only known after they have read it; the stores hold
-  vectors keyed by text and are git-ignored.)
+- **A crisis-flagged turn goes to its own file.** A turn that ANY column flags as a
+  crisis is NOT written to `user_test.txt`; it is appended to
+  `logs/NAME/crisis_flags.txt` (git-ignored, local only), so false alarms can be
+  seen and fixed, and a `[system]` line says so:
+
+      -<TAB>crisis_flag<TAB>[test message A]<TAB>flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)
+
+  The first three fields are a normal batch line (label `-` until you label it). The
+  4th field is the evidence: the flagging models with the layer that flagged
+  (`top pick` or `floor`) and their p(crisis), a term-net hit as `term kms`, then the
+  other models' p(crisis), then the cascade's verdict (`cascade crisis (e5 floor)`, or
+  `cascade not crisis (confident at minilm)` when it never reached the flagging model).
+  `probe batch` and `probe label` read these 4-field lines (the note is ignored for
+  scoring and kept on rewrite). Label them with `probe label logs/doctor/crisis_flags.txt`:
+  `crisis` (a single label) for a true flag, or the real intent for a false alarm.
+  Crisis is never offered as an A-or-B choice. (The turn's vector is still added to
+  `cache/*.store` like any turn the models read.)
 - A turn starting with `#` is not saved (the file format reads it as a comment).
   Tabs typed in a turn become spaces (the format is tab-separated).
 - When a turn was asked about, it is written after the answer, and its label is the
@@ -269,6 +283,25 @@ turns first, one model after another). Then:
 Comment lines, blank lines, labeled lines and bare-text lines are kept exactly.
 FILE is rewritten in place safely: written to `FILE.tmp`, then renamed over FILE.
 The result is a normal batch file: `probe batch FILE` scores it.
+
+## probe crisistune: does a lone crisis flag need backing?
+
+    ./probe crisistune [--epochs N]
+
+No model is loaded; it measures only (no default is changed, nothing is written).
+Today any one model's flag (top pick or floor) is a crisis at once. The policy
+family: a term-net hit is always crisis; a model's own flag counts **alone** when its
+p(crisis) is at or above a **bar**, otherwise it needs **backing**, another model whose
+verdict is also crisis (floor or top pick). In the cascade an unbacked flag does not
+stop it (the next model runs, however confident); at the last model without backing
+the turn is not crisis. The sweep: bar 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70,
+0.80, 0.90, never alone, plus the same with only floor hits needing backing
+("floor-only"), against `today` (bar 0). Both the cascade and the all-three-models form
+are scored on train (5-fold cross-validation, heads trained on the other folds) and on
+the test set: crisis recall, false alarms (count and rate of the non-crisis turns) and
+the models used per turn. A second table gives each model alone (term net on, top pick
+counting) with the floors 0.15 to 0.70, and a third shows whether three flagged
+test turns stay flagged under each setting. The logic is in `src/probe_backing.[ch]`.
 
 ### Example session
 
@@ -325,6 +358,7 @@ conversation made is found.
 - `src/probe_chat.[ch]` the interactive probe, the test capture, the ask and the walk
 - `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
 - `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
+- `src/probe_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
 - `src/router_*`, the encoder, `network`, ELIZA files: copied from ROUTER

@@ -16,10 +16,15 @@
  * ROUTER's plain, nokey, trap and adversarial, or your own; the summary
  * scores each tag apart.
  *
+ * A fourth field may follow the text (labels <TAB> tag <TAB> text <TAB>
+ * note): `probe chat --test` writes it in logs/NAME/crisis_flags.txt as the
+ * evidence of a crisis flag. It is ignored for scoring, and `probe label`
+ * keeps it when it rewrites the file.
+ *
  * The text is kept exactly as written (the embedding store is keyed by the
  * exact text), so a line of ROUTER's test.txt finds its cached vector.
  * Blank lines and lines starting with # are skipped. A line with two
- * fields, or more than three, is an error "file:LINE: message". */
+ * fields, or more than four, is an error "file:LINE: message". */
 #ifndef PROBE_BATCH_H
 #define PROBE_BATCH_H
 

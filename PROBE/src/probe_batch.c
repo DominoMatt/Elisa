@@ -15,6 +15,7 @@
 #define EMPTY_FIELD_MARK "-"
 #define BATCH_MAX_FIELDS 4
 #define BATCH_FIELD_COUNT_WITH_LABELS 3
+#define BATCH_FIELD_COUNT_WITH_NOTE 4   /* labels tag text note: the note is ignored */
 #define BATCH_FIELD_COUNT_TEXT_ONLY 1
 #define SHOWN_NAME_LENGTH 40
 #define MESSAGE_SIZE 200
@@ -208,7 +209,7 @@ static int parse_turn_line(char *line,
     turn->text = NULL;
     if (field_count == BATCH_FIELD_COUNT_TEXT_ONLY) {
         text_field = fields[0];
-    } else if (field_count == BATCH_FIELD_COUNT_WITH_LABELS) {
+    } else if (field_count == BATCH_FIELD_COUNT_WITH_LABELS || field_count == BATCH_FIELD_COUNT_WITH_NOTE) {
         text_field = fields[2];
         if (!field_is_left_out(fields[0])
             && !parse_labels(fields[0], file_name, line_number, table, turn, error_text, error_text_size)) {
@@ -218,7 +219,7 @@ static int parse_turn_line(char *line,
             return 0;
         }
     } else {
-        sprintf(message, "expected 1 field (text) or 3 TAB-separated fields (labels tag text), found %lu",
+        sprintf(message, "expected 1 field (text), 3 TAB-separated fields (labels tag text) or 4 (a note after the text), found %lu",
                 (unsigned long)field_count);
         file_util_set_error(error_text, error_text_size, file_name, line_number, message);
         return 0;

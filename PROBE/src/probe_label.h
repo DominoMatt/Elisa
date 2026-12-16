@@ -4,7 +4,8 @@
  * A line is a turn to label when it has the three fields
  * "labels<TAB>tag<TAB>text" and the labels field is "-" (or empty). Comment
  * lines, blank lines, lines that already have a label and bare-text lines are
- * kept exactly as they are.
+ * kept exactly as they are. A fourth field after the text (the evidence of
+ * logs/NAME/crisis_flags.txt) is not part of the text and is kept on rewrite.
  *
  * For each such turn the probe shows the text and a numbered list of
  * readings: the union of the top LABEL_TOP_PER_MODEL intents of each of the
