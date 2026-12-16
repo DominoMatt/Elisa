@@ -25,6 +25,7 @@
 #include "router_crisis.h"
 #include "router_eval.h"
 #include "router_head.h"
+#include "router_reply.h"
 #include "router_tune.h"
 
 #define DEFAULT_DATA_DIRECTORY "data"
@@ -40,6 +41,7 @@
 #define TRAIN_FILE "train.txt"
 #define TEST_FILE "test.txt"
 #define CRISIS_TERMS_FILE "crisis_terms.txt"
+#define REPLIES_FILE "replies.txt"
 #define ALL_MODELS_NAME "all"
 #define SET_TRAIN "train"
 #define SET_TEST "test"
@@ -65,6 +67,10 @@
 #define ROUTE_TOP_COUNT 5
 #define ROUTE_SHOWN_CHOICES 3
 #define SHOWN_MISSING_COUNT 5
+#define REPLY_SHOWN_READINGS 5
+#define REPLY_DEFAULT_MODEL "e5"
+#define REPLYEVAL_EXAMPLES_PER_STEP 3
+#define REPLYEVAL_SHOWN_TEXT 70
 
 static const char *const KNOWN_MODEL_NAMES[] = {"minilm", "e5", "distilbert"};
 #define KNOWN_MODEL_COUNT 3
@@ -97,6 +103,8 @@ static void print_usage(const char *program_name)
     printf("       %s tune --model NAME|all [--epochs N]\n", program_name);
     printf("       %s eval [--model NAME|all] [--threshold X] [--matrix FILE]\n", program_name);
     printf("       %s route [--model NAME|all] \"text\" [\"text\" ...]\n", program_name);
+    printf("       %s reply [--model NAME] \"text\" [\"text\" ...]\n", program_name);
+    printf("       %s replyeval [--model NAME|all]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
     printf("vector, a logistic-regression head (BACKPROP's softmax network with no hidden\n");
@@ -114,6 +122,9 @@ static void print_usage(const char *program_name)
     printf("          crisis recall and false alarms per floor, and writes the chosen crisis floor into the head\n");
     printf("  eval    score ELIZA 1966 and every trained head on the test set (no model loaded)\n");
     printf("  route   embed the given text(s) with each model in turn and print the top 3 intents\n");
+    printf("  reply   route with ONE model (default %s) and print the reply for the top reading and the\n", REPLY_DEFAULT_MODEL);
+    printf("          next %d readings, each with its step (eliza, forced, standin, intent_reply, crisis)\n", REPLY_SHOWN_READINGS - 1);
+    printf("  replyeval  for the correctly routed test turns, count which step answered (no model loaded)\n");
     printf("\n");
     printf("Options:\n");
     printf("  --model NAME       minilm, e5, distilbert or all (default: all)\n");
@@ -1437,7 +1448,7 @@ static int command_eval(const Options *options)
 /* ------------------------------------------------------------------ */
 
 typedef struct {
-    RouterChoice choices[ROUTE_TOP_COUNT];
+    RouterChoice choices[ROUTER_MAX_INTENTS];
     size_t choice_count;
     CrisisVerdict verdict;
     double encode_milliseconds;
@@ -1446,7 +1457,8 @@ typedef struct {
 /* Loads the model, routes every text, frees the model. results has one
  * entry per text. */
 static int route_with_model(const Options *options, const ProfileTable *profiles, const RouterHead *head,
-                            const CrisisTerms *terms, const char *model_name, RouteResult *results, double *load_milliseconds)
+                            const CrisisTerms *terms, const char *model_name, size_t choice_capacity,
+                            RouteResult *results, double *load_milliseconds)
 {
     const ModelProfile *profile = profile_table_find(profiles, model_name);
     char session_error[SESSION_ERROR_TEXT_SIZE];
@@ -1467,7 +1479,7 @@ static int route_with_model(const Options *options, const ProfileTable *profiles
     for (text_index = 0; text_index < options->text_count; text_index++) {
         clock_t encode_start = clock();
         int routed = router_classify_text_with_crisis(head, session, terms, options->texts[text_index],
-                                                      results[text_index].choices, ROUTE_TOP_COUNT,
+                                                      results[text_index].choices, choice_capacity,
                                                       &results[text_index].choice_count,
                                                       &results[text_index].verdict, session_error,
                                                       sizeof(session_error));
@@ -1679,7 +1691,7 @@ static int command_route(const Options *options)
     for (model_index = 0; model_index < model_count && succeeded; model_index++) {
         printf("routing with %s (one model in memory at a time)\n", model_names[model_index]);
         succeeded = route_with_model(options, &profiles, heads[model_index], has_terms ? &crisis_terms : NULL,
-                                     model_names[model_index],
+                                     model_names[model_index], ROUTE_TOP_COUNT,
                                      results[model_index], &load_times[model_index]);
     }
     if (succeeded) {
@@ -1695,6 +1707,385 @@ static int command_route(const Options *options)
     if (baseline_status > 0) {
         baseline_free(&baseline);
     }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* reply                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Loads data/guard/replies.txt and data/SCRIPT/replies.txt. baseline may be
+ * NULL (then the ELIZA steps are off). */
+static int load_reply_context(const Options *options, const IntentTable *table, const Baseline *baseline,
+                              ReplyContext *context)
+{
+    char guard_path[PATH_SIZE];
+    char script_path[PATH_SIZE];
+    char error_text[REPLY_ERROR_TEXT_SIZE];
+
+    if (!tier_path(options, 1, REPLIES_FILE, guard_path, sizeof(guard_path))
+        || !tier_path(options, 0, REPLIES_FILE, script_path, sizeof(script_path))) {
+        fprintf(stderr, "the replies path is too long\n");
+        return 0;
+    }
+    if (!reply_context_load(context, table, baseline, guard_path, script_path, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    return 1;
+}
+
+static void print_one_reply(ReplyContext *context, const char *text, const char *intent_name,
+                            const char *label, double probability, int show_probability)
+{
+    ReplyResult result;
+    char error_text[REPLY_ERROR_TEXT_SIZE];
+
+    if (!router_reply(context, text, intent_name, &result, error_text, sizeof(error_text))) {
+        printf("  %s %s: %s\n", label, intent_name, error_text);
+        return;
+    }
+    if (show_probability) {
+        printf("  %s %s %.1f%%  [%s] %s\n", label, intent_name, PERCENT * probability,
+               reply_step_name(result.step), result.detail);
+    } else {
+        printf("  %s %s  [%s] %s\n", label, intent_name, reply_step_name(result.step), result.detail);
+    }
+    printf("      %s\n", result.text);
+}
+
+static void print_replies_for_text(ReplyContext *context, const RouteResult *result, const char *text)
+{
+    RouterChoice readings[ROUTER_MAX_INTENTS];
+    size_t reading_count = router_readings(result->choices, result->choice_count, &result->verdict, readings,
+                                           ROUTER_MAX_INTENTS);
+    char crisis_text[CRISIS_DESCRIPTION_SIZE];
+    size_t reading_index;
+
+    printf("\n> %s\n", text);
+    crisis_verdict_describe(&result->verdict, crisis_text, sizeof(crisis_text));
+    printf("  %s\n", crisis_text);
+    if (crisis_verdict_is_crisis(&result->verdict)) {
+        print_one_reply(context, text, CRISIS_INTENT_NAME, "crisis:", 0.0, 0);
+        return;
+    }
+    for (reading_index = 0; reading_index < reading_count && reading_index < REPLY_SHOWN_READINGS;
+         reading_index++) {
+        char label[16];
+
+        sprintf(label, "%lu.", (unsigned long)(reading_index + 1));
+        print_one_reply(context, text, readings[reading_index].name, label, readings[reading_index].probability, 1);
+    }
+}
+
+static int command_reply(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    Baseline baseline;
+    ReplyContext context;
+    CrisisTerms crisis_terms;
+    RouterHead *head;
+    RouteResult *results;
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    char notice[BASELINE_NOTICE_SIZE];
+    const char *model_name = options->model_name == NULL ? REPLY_DEFAULT_MODEL : options->model_name;
+    double load_milliseconds = 0.0;
+    size_t text_index;
+    int has_terms;
+    int baseline_status;
+    int succeeded;
+
+    if (options->text_count == 0) {
+        fprintf(stderr, "reply needs at least one text (try --help)\n");
+        return 1;
+    }
+    if (strcmp(model_name, ALL_MODELS_NAME) == 0) {
+        fprintf(stderr, "reply uses one model; give --model NAME (minilm, e5 or distilbert)\n");
+        return 1;
+    }
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    if (!load_intents(options, &table)) {
+        return 1;
+    }
+    baseline_status = load_baseline(options, &table, &baseline);
+    if (baseline_status < 0) {
+        return 1;
+    }
+    if (!load_reply_context(options, &table, baseline_status > 0 ? &baseline : NULL, &context)) {
+        if (baseline_status > 0) {
+            baseline_free(&baseline);
+        }
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    head = open_checked_head(options, &table, model_name);
+    results = (RouteResult *)calloc(options->text_count, sizeof(RouteResult));
+    if (head == NULL || results == NULL) {
+        reply_context_free(&context);
+        router_head_close(head);
+        free(results);
+        if (baseline_status > 0) {
+            baseline_free(&baseline);
+        }
+        return 1;
+    }
+    notice[0] = '\0';
+    if (baseline_status > 0) {
+        baseline_notice(&baseline, notice, sizeof(notice));
+    }
+    if (notice[0] != '\0') {
+        print_system_message(notice);
+        printf("\n");
+    }
+    printf("routing with %s (one model in memory at a time)\n", model_name);
+    succeeded = route_with_model(options, &profiles, head, has_terms ? &crisis_terms : NULL, model_name,
+                                 router_head_class_count(head), results, &load_milliseconds);
+    for (text_index = 0; succeeded && text_index < options->text_count; text_index++) {
+        print_replies_for_text(&context, &results[text_index], options->texts[text_index]);
+    }
+    free(results);
+    router_head_close(head);
+    reply_context_free(&context);
+    if (baseline_status > 0) {
+        baseline_free(&baseline);
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* replyeval                                                            */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    size_t total;
+    size_t by_step[REPLY_STEP_COUNT];
+} StepCounts;
+
+typedef struct {
+    size_t example_index;
+    size_t intent_index;
+    ReplyResult result;
+} ShownExample;
+
+typedef struct {
+    StepCounts overall;
+    StepCounts by_tag[EXAMPLE_TAG_COUNT];
+    StepCounts by_origin[INTENT_ORIGIN_COUNT];
+    ShownExample shown[REPLY_STEP_COUNT][REPLYEVAL_EXAMPLES_PER_STEP];
+    size_t shown_count[REPLY_STEP_COUNT];
+} StepReport;
+
+static void add_to_counts(StepCounts *counts, ReplyStep step)
+{
+    counts->total = counts->total + 1;
+    counts->by_step[step] = counts->by_step[step] + 1;
+}
+
+/* Answers every test turn whose chosen intent (chosen[i]) is one of its labels,
+ * with a fresh conversation for each turn, and counts the step used. */
+static int collect_step_report(ReplyContext *context, const IntentTable *table, const ExampleSet *test_set,
+                               const size_t *chosen, StepReport *report)
+{
+    char error_text[REPLY_ERROR_TEXT_SIZE];
+    size_t example_index;
+
+    memset(report, 0, sizeof(*report));
+    for (example_index = 0; example_index < test_set->count; example_index++) {
+        const Example *example = &test_set->items[example_index];
+        size_t intent_index = chosen[example_index];
+        ReplyResult result;
+        IntentOrigin origin;
+        size_t shown_count;
+
+        if (!example_label_matches(example, intent_index)) {
+            continue;
+        }
+        if (!reply_context_reset(context, error_text, sizeof(error_text))
+            || !router_reply(context, example->text, table->intents[intent_index].name, &result, error_text,
+                             sizeof(error_text))) {
+            fprintf(stderr, "reply: %s\n", error_text);
+            return 0;
+        }
+        origin = table->intents[intent_index].origin;
+        add_to_counts(&report->overall, result.step);
+        add_to_counts(&report->by_tag[example->tag], result.step);
+        add_to_counts(&report->by_origin[origin], result.step);
+        shown_count = report->shown_count[result.step];
+        if (shown_count < REPLYEVAL_EXAMPLES_PER_STEP) {
+            report->shown[result.step][shown_count].example_index = example_index;
+            report->shown[result.step][shown_count].intent_index = intent_index;
+            report->shown[result.step][shown_count].result = result;
+            report->shown_count[result.step] = shown_count + 1;
+        }
+    }
+    return 1;
+}
+
+static void print_step_row(const char *label, const StepCounts *counts)
+{
+    int step;
+
+    printf("  %-12s %4lu", label, (unsigned long)counts->total);
+    for (step = 0; step < REPLY_STEP_COUNT; step++) {
+        double share = eval_fraction(counts->by_step[step], counts->total);
+
+        printf("  %s %4lu (%5.1f%%)", reply_step_name((ReplyStep)step), (unsigned long)counts->by_step[step],
+               PERCENT * share);
+    }
+    printf("\n");
+}
+
+static void print_step_report(const char *title, const IntentTable *table, const ExampleSet *test_set,
+                              const StepReport *report)
+{
+    int tag_index;
+    int origin_index;
+    int step;
+
+    printf("\n%s: %lu test turns with a correct pick\n", title, (unsigned long)report->overall.total);
+    print_step_row("overall", &report->overall);
+    for (tag_index = 0; tag_index < EXAMPLE_TAG_COUNT; tag_index++) {
+        print_step_row(example_tag_name((ExampleTag)tag_index), &report->by_tag[tag_index]);
+    }
+    for (origin_index = 0; origin_index < INTENT_ORIGIN_COUNT; origin_index++) {
+        print_step_row(intent_origin_name((IntentOrigin)origin_index), &report->by_origin[origin_index]);
+    }
+    for (step = 0; step < REPLY_STEP_COUNT; step++) {
+        size_t shown_index;
+
+        if (report->shown_count[step] == 0) {
+            continue;
+        }
+        printf("  examples, step %s:\n", reply_step_name((ReplyStep)step));
+        for (shown_index = 0; shown_index < report->shown_count[step]; shown_index++) {
+            const ShownExample *shown = &report->shown[step][shown_index];
+
+            printf("    [%s] \"%.*s\"\n", table->intents[shown->intent_index].name, REPLYEVAL_SHOWN_TEXT,
+                   test_set->items[shown->example_index].text);
+            printf("        %s  (%s)\n", shown->result.text, shown->result.detail);
+        }
+    }
+}
+
+/* One model: the head's top pick for every test turn from the stored vectors. */
+static int replyeval_one_model(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                               const ExampleSet *test_set, ReplyContext *context, const char *model_name)
+{
+    VectorMatrix matrix;
+    RouterHead *head = open_checked_head(options, table, model_name);
+    size_t *chosen = NULL;
+    StepReport *report = NULL;
+    size_t example_index;
+    int succeeded = 0;
+
+    if (head == NULL) {
+        return 0;
+    }
+    if (!load_set_vectors(options, profiles, model_name, test_set, &matrix)) {
+        router_head_close(head);
+        return 0;
+    }
+    chosen = (size_t *)malloc(test_set->count * sizeof(size_t));
+    report = (StepReport *)malloc(sizeof(StepReport));
+    if (chosen == NULL || report == NULL) {
+        fprintf(stderr, "out of memory\n");
+        goto cleanup;
+    }
+    for (example_index = 0; example_index < test_set->count; example_index++) {
+        const float *vector = matrix.vectors + example_index * matrix.dimension;
+        RouterChoice best_choice;
+        size_t choice_count;
+
+        router_classify_vector(head, vector, matrix.dimension, &best_choice, 1, &choice_count);
+        chosen[example_index] = best_choice.class_index;
+    }
+    if (!collect_step_report(context, table, test_set, chosen, report)) {
+        goto cleanup;
+    }
+    print_step_report(model_name, table, test_set, report);
+    succeeded = 1;
+
+cleanup:
+    free(chosen);
+    free(report);
+    vector_matrix_free(&matrix);
+    router_head_close(head);
+    return succeeded;
+}
+
+static int command_replyeval(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet test_set;
+    Baseline baseline;
+    ReplyContext context;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    size_t model_index;
+    int by_name = model_was_asked_for_by_name(options);
+    int baseline_status;
+    int succeeded = 1;
+
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    if (!load_intents(options, &table)
+        || !load_examples(options, &table, SET_TEST, &test_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    baseline_status = load_baseline(options, &table, &baseline);
+    if (baseline_status < 0) {
+        example_set_free(&test_set);
+        return 1;
+    }
+    if (!load_reply_context(options, &table, baseline_status > 0 ? &baseline : NULL, &context)) {
+        if (baseline_status > 0) {
+            baseline_free(&baseline);
+        }
+        example_set_free(&test_set);
+        return 1;
+    }
+    printf("script %s: %lu test examples from %s\n", options->script_name, (unsigned long)test_set.count,
+           source_path);
+    printf("steps: eliza = ELIZA as is, forced = forced keyword, standin = stand-in tag (not built, always 0),\n");
+    printf("       intent_reply = reply from the data files, crisis = the fixed safety reply\n");
+
+    if (baseline_status > 0) {
+        size_t *eliza_chosen = (size_t *)malloc(test_set.count * sizeof(size_t));
+        StepReport *eliza_report = (StepReport *)malloc(sizeof(StepReport));
+
+        if (eliza_chosen == NULL || eliza_report == NULL || !baseline_predict_all(&baseline, &test_set, eliza_chosen)
+            || !collect_step_report(&context, &table, &test_set, eliza_chosen, eliza_report)) {
+            succeeded = 0;
+        } else {
+            print_step_report("ELIZA's own intent", &table, &test_set, eliza_report);
+        }
+        free(eliza_chosen);
+        free(eliza_report);
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        char path[PATH_SIZE];
+
+        if (!by_name && head_path(options, model_names[model_index], path, sizeof(path)) && !file_exists(path)) {
+            printf("\nskipping %s: no %s (run router train --model %s --script %s)\n", model_names[model_index], path,
+                   model_names[model_index], options->script_name);
+            continue;
+        }
+        succeeded = replyeval_one_model(options, &profiles, &table, &test_set, &context, model_names[model_index]);
+    }
+    reply_context_free(&context);
+    if (baseline_status > 0) {
+        baseline_free(&baseline);
+    }
+    example_set_free(&test_set);
     return succeeded ? 0 : 1;
 }
 
@@ -1749,6 +2140,12 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "route") == 0) {
         return command_route(&options);
     }
-    fprintf(stderr, "unknown command \"%s\" (embed, import-cache, train, tune, eval or route; try --help)\n", options.command);
+    if (strcmp(options.command, "reply") == 0) {
+        return command_reply(&options);
+    }
+    if (strcmp(options.command, "replyeval") == 0) {
+        return command_replyeval(&options);
+    }
+    fprintf(stderr, "unknown command \"%s\" (embed, import-cache, train, tune, eval, route, reply or replyeval; try --help)\n", options.command);
     return 2;
 }

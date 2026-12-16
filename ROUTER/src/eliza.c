@@ -531,6 +531,22 @@ static void scan_tokens(const ElizaEngine *engine, const TokenList *tokens, Word
 /* Step 3: decomposition matching                                       */
 /* ------------------------------------------------------------------ */
 
+/* ROUTER hook: a word tagged for this reply only. */
+static int word_has_turn_tag(const ElizaEngine *engine, const char *word_text, const char *tag_name)
+{
+    int tag_index;
+
+    for (tag_index = 0; tag_index < engine->turn_tags.count; tag_index++) {
+        int same_word = strcmp(engine->turn_tags.words[tag_index], word_text) == 0;
+        int same_tag = strcmp(engine->turn_tags.tag_names[tag_index], tag_name) == 0;
+
+        if (same_word && same_tag) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int word_matches_element(const ElizaEngine *engine, const PatternElement *element, const char *word_text)
 {
     int choice_index;
@@ -544,8 +560,12 @@ static int word_matches_element(const ElizaEngine *engine, const PatternElement 
         return 0;
     }
     if (element->kind == ELEMENT_TAG) {
-        Keyword *word_entry = eliza_find_keyword(engine, word_text);
+        Keyword *word_entry;
 
+        if (word_has_turn_tag(engine, word_text, element->tag_name)) {
+            return 1;
+        }
+        word_entry = eliza_find_keyword(engine, word_text);
         if (word_entry == NULL) {
             return 0;
         }
@@ -643,6 +663,30 @@ static Keyword *find_rules_owner(Keyword *keyword)
 
 static ApplyOutcome apply_keyword(ElizaEngine *engine, Keyword *keyword, const WordList *text, WordList *reply, int link_depth);
 
+/* ROUTER hook: asks the active filter about one decomposition. */
+static int filter_allows(const ElizaEngine *engine, const Keyword *keyword, const Decomposition *decomposition)
+{
+    char pattern_text[ELIZA_FORCED_PATTERN_SIZE];
+    TextBuffer buffer;
+
+    text_buffer_init(&buffer, pattern_text, sizeof(pattern_text));
+    append_pattern(&buffer, &decomposition->pattern);
+    return engine->active_filter(keyword->word, pattern_text, engine->active_filter_data);
+}
+
+static void remember_forced_match(ElizaEngine *engine, const Keyword *keyword, const Decomposition *decomposition)
+{
+    TextBuffer buffer;
+
+    if (engine->active_match == NULL) {
+        return;
+    }
+    text_buffer_init(&buffer, engine->active_match->keyword, sizeof(engine->active_match->keyword));
+    text_buffer_append(&buffer, keyword->word);
+    text_buffer_init(&buffer, engine->active_match->pattern, sizeof(engine->active_match->pattern));
+    append_pattern(&buffer, &decomposition->pattern);
+}
+
 static ApplyOutcome apply_chosen_rule(ElizaEngine *engine, const ReassemblyRule *rule, const WordList *text, const PartRange *ranges, WordList *reply, int link_depth)
 {
     WordList rebuilt_text;
@@ -682,6 +726,9 @@ static ApplyOutcome apply_keyword(ElizaEngine *engine, Keyword *keyword, const W
 {
     Keyword *rules_owner;
     int decomposition_index;
+    /* The filter only governs the keyword being tried, not the keywords a
+     * link or PRE hands over to. */
+    int filter_is_active_here = engine->active_filter != NULL && link_depth == 0;
 
     if (link_depth > ELIZA_MAX_LINK_DEPTH) {
         trace_message(engine, "links nest too deeply, giving up on ", keyword->word);
@@ -699,10 +746,16 @@ static ApplyOutcome apply_keyword(ElizaEngine *engine, Keyword *keyword, const W
         Decomposition *decomposition = &rules_owner->decompositions[decomposition_index];
         PartRange ranges[ELIZA_MAX_PATTERN_ELEMENTS];
 
+        if (filter_is_active_here && !filter_allows(engine, keyword, decomposition)) {
+            continue;
+        }
         if (!match_pattern(engine, &decomposition->pattern, text, ranges)) {
             continue;
         }
         trace_match(engine, decomposition_index + 1, decomposition, text, ranges);
+        if (filter_is_active_here) {
+            remember_forced_match(engine, keyword, decomposition);
+        }
         return apply_matched_decomposition(engine, decomposition, text, ranges, reply, link_depth);
     }
     trace_message(engine, "no decomposition pattern matched for ", rules_owner->word);
@@ -816,7 +869,9 @@ static int try_keystack(ElizaEngine *engine, const KeyStack *stack, const WordLi
         ApplyOutcome outcome;
 
         trace_message(engine, "trying keyword ", keyword->word);
-        record_memory(engine, keyword, text);
+        if (engine->active_filter == NULL) {
+            record_memory(engine, keyword, text);
+        }
         outcome = apply_keyword(engine, keyword, text, reply, 0);
         if (outcome == APPLY_REPLIED) {
             return 1;
@@ -833,18 +888,37 @@ static void join_reply(const WordList *reply, char *output, size_t output_size)
     append_word_list(&buffer, reply);
 }
 
-int eliza_respond(ElizaEngine *engine, const char *input, char *output, size_t output_size)
+/* The shared body of eliza_respond and eliza_respond_restricted. With a
+ * filter the run is restricted. Returns 1 when a reply was produced. */
+static int respond_with_filter(ElizaEngine *engine,
+                               const char *input,
+                               ElizaDecompositionFilter filter,
+                               void *filter_data,
+                               char *output,
+                               size_t output_size,
+                               ElizaForcedMatch *match)
 {
     TokenList tokens;
     WordList text;
     WordList reply;
     KeyStack stack;
     int keyword_replied;
+    int restricted = filter != NULL;
+    ElizaState *saved_state = NULL;
 
     if (engine == NULL || input == NULL || output == NULL || output_size == 0) {
         return 0;
     }
     output[0] = '\0';
+    if (restricted) {
+        saved_state = eliza_state_save(engine);
+        if (saved_state == NULL) {
+            return 0;
+        }
+        engine->active_filter = filter;
+        engine->active_filter_data = filter_data;
+        engine->active_match = match;
+    }
     advance_limit_counter(engine);
     trace_message(engine, "input: ", input);
 
@@ -855,12 +929,194 @@ int eliza_respond(ElizaEngine *engine, const char *input, char *output, size_t o
 
     reply.count = 0;
     keyword_replied = try_keystack(engine, &stack, &text, &reply);
-    if (!keyword_replied) {
+    if (restricted) {
+        engine->active_filter = NULL;
+        engine->active_filter_data = NULL;
+        engine->active_match = NULL;
+        if (!keyword_replied) {
+            eliza_state_restore(engine, saved_state);
+            eliza_state_free(saved_state);
+            return 0;
+        }
+        eliza_state_free(saved_state);
+    } else if (!keyword_replied) {
         reply_without_keyword(engine, &text, &reply);
     }
     trace_labelled_words(engine, "reply: ", &reply);
     join_reply(&reply, output, output_size);
+    engine->turn_tags.count = 0;
     return 1;
+}
+
+int eliza_respond(ElizaEngine *engine, const char *input, char *output, size_t output_size)
+{
+    return respond_with_filter(engine, input, NULL, NULL, output, output_size, NULL);
+}
+
+int eliza_respond_restricted(ElizaEngine *engine,
+                             const char *input,
+                             ElizaDecompositionFilter filter,
+                             void *filter_data,
+                             char *output,
+                             size_t output_size,
+                             ElizaForcedMatch *match)
+{
+    if (filter == NULL) {
+        return 0;
+    }
+    return respond_with_filter(engine, input, filter, filter_data, output, output_size, match);
+}
+
+/* ------------------------------------------------------------------ */
+/* Turn tags and saved state (ROUTER hooks)                             */
+/* ------------------------------------------------------------------ */
+
+static void copy_into_word_buffer(char *destination, size_t destination_size, const char *source)
+{
+    size_t copy_length = strlen(source);
+
+    if (copy_length >= destination_size) {
+        copy_length = destination_size - 1;
+    }
+    memcpy(destination, source, copy_length);
+    destination[copy_length] = '\0';
+}
+
+int eliza_set_turn_tag(ElizaEngine *engine, const char *word, const char *tag_name)
+{
+    int slot;
+
+    if (engine == NULL || word == NULL || tag_name == NULL || word[0] == '\0' || tag_name[0] == '\0') {
+        return 0;
+    }
+    if (engine->turn_tags.count >= ELIZA_MAX_TURN_TAGS) {
+        return 0;
+    }
+    slot = engine->turn_tags.count;
+    copy_into_word_buffer(engine->turn_tags.words[slot], ELIZA_WORD_BUFFER_SIZE, word);
+    copy_into_word_buffer(engine->turn_tags.tag_names[slot], ELIZA_WORD_BUFFER_SIZE, tag_name);
+    uppercase_in_place(engine->turn_tags.words[slot]);
+    uppercase_in_place(engine->turn_tags.tag_names[slot]);
+    engine->turn_tags.count = slot + 1;
+    return 1;
+}
+
+void eliza_clear_turn_tags(ElizaEngine *engine)
+{
+    if (engine != NULL) {
+        engine->turn_tags.count = 0;
+    }
+}
+
+struct ElizaState {
+    int limit_counter;
+    int memory_count;
+    WordList memory_queue[ELIZA_MEMORY_QUEUE_SIZE];
+    TurnTags turn_tags;
+    int *next_rule_indices;
+    int decomposition_count;
+};
+
+static int count_decompositions(const Keyword *keyword)
+{
+    if (keyword == NULL) {
+        return 0;
+    }
+    return keyword->decomposition_count;
+}
+
+static int total_decomposition_count(const ElizaEngine *engine)
+{
+    int total = count_decompositions(engine->none_keyword);
+    int keyword_index;
+
+    for (keyword_index = 0; keyword_index < engine->keyword_count; keyword_index++) {
+        total = total + count_decompositions(engine->keywords[keyword_index]);
+    }
+    return total;
+}
+
+/* Visits every decomposition in one fixed order: the keywords in script
+ * order, then the NONE keyword. When to_state is 1 the indices are copied
+ * from the engine into indices, otherwise back. */
+static void copy_rule_indices(ElizaEngine *engine, int *indices, int to_state)
+{
+    int position = 0;
+    int keyword_index;
+    int decomposition_index;
+
+    for (keyword_index = 0; keyword_index <= engine->keyword_count; keyword_index++) {
+        Keyword *keyword = NULL;
+
+        if (keyword_index < engine->keyword_count) {
+            keyword = engine->keywords[keyword_index];
+        } else {
+            keyword = engine->none_keyword;
+        }
+        for (decomposition_index = 0; decomposition_index < count_decompositions(keyword); decomposition_index++) {
+            Decomposition *decomposition = &keyword->decompositions[decomposition_index];
+
+            if (to_state) {
+                indices[position] = decomposition->next_rule_index;
+            } else {
+                decomposition->next_rule_index = indices[position];
+            }
+            position++;
+        }
+    }
+}
+
+ElizaState *eliza_state_save(const ElizaEngine *engine)
+{
+    ElizaState *state;
+    int decomposition_total;
+    size_t index_bytes;
+
+    if (engine == NULL) {
+        return NULL;
+    }
+    state = (ElizaState *)malloc(sizeof(ElizaState));
+    if (state == NULL) {
+        return NULL;
+    }
+    decomposition_total = total_decomposition_count(engine);
+    index_bytes = ((size_t)decomposition_total + 1) * sizeof(int);
+    state->next_rule_indices = (int *)malloc(index_bytes);
+    if (state->next_rule_indices == NULL) {
+        free(state);
+        return NULL;
+    }
+    state->decomposition_count = decomposition_total;
+    state->limit_counter = engine->limit_counter;
+    state->memory_count = engine->memory_count;
+    memcpy(state->memory_queue, engine->memory_queue, sizeof(state->memory_queue));
+    state->turn_tags = engine->turn_tags;
+    copy_rule_indices((ElizaEngine *)engine, state->next_rule_indices, 1);
+    return state;
+}
+
+void eliza_state_restore(ElizaEngine *engine, const ElizaState *state)
+{
+    if (engine == NULL || state == NULL) {
+        return;
+    }
+    if (state->decomposition_count != total_decomposition_count(engine)) {
+        return;
+    }
+    engine->limit_counter = state->limit_counter;
+    engine->memory_count = state->memory_count;
+    memcpy(engine->memory_queue, state->memory_queue, sizeof(engine->memory_queue));
+    engine->turn_tags = state->turn_tags;
+    copy_rule_indices(engine, state->next_rule_indices, 0);
+}
+
+void eliza_state_free(ElizaState *state)
+{
+    if (state == NULL) {
+        return;
+    }
+    free(state->next_rule_indices);
+    free(state);
 }
 
 const char *eliza_opening_line(const ElizaEngine *engine)

@@ -28,6 +28,7 @@
 #define ELIZA_MAX_ALTERNATIVES 16        /* words in a (* A B C) group */
 #define ELIZA_MAX_TAGS 8                 /* per keyword */
 #define ELIZA_MAX_MEMORY_RULES 16
+#define ELIZA_MAX_TURN_TAGS 8            /* words tagged for one reply only */
 
 /* ---- Constants from the 1966 paper's memory mechanism. ---- */
 
@@ -128,6 +129,13 @@ typedef struct MemoryRule {
     ReassemblyText text;
 } MemoryRule;
 
+/* ROUTER hook: words that carry a tag for the next reply only. */
+typedef struct TurnTags {
+    char words[ELIZA_MAX_TURN_TAGS][ELIZA_WORD_BUFFER_SIZE];
+    char tag_names[ELIZA_MAX_TURN_TAGS][ELIZA_WORD_BUFFER_SIZE];
+    int count;
+} TurnTags;
+
 struct ElizaEngine {
     char opening_line[ELIZA_MAX_OPENING_LENGTH];
     char notice[ELIZA_MAX_NOTICE_LENGTH];  /* empty when the script has none */
@@ -143,8 +151,15 @@ struct ElizaEngine {
     WordList memory_queue[ELIZA_MEMORY_QUEUE_SIZE];
     int memory_count;
 
+    TurnTags turn_tags;        /* ROUTER hook: cleared after each reply */
+
     ElizaTraceFunction trace_function;
     void *trace_user_data;
+
+    /* ROUTER hook: set only while eliza_respond_restricted() runs. */
+    ElizaDecompositionFilter active_filter;
+    void *active_filter_data;
+    ElizaForcedMatch *active_match;
 };
 
 /* eliza_script.c */

@@ -256,30 +256,36 @@ static const BaselineRule *find_rule(const Baseline *baseline, const char *keywo
     return NULL;
 }
 
-int baseline_classify(const Baseline *baseline,
-                      const char *text,
-                      BaselineResult *result,
-                      char *error_text,
-                      size_t error_text_size)
+int baseline_intent_for(const Baseline *baseline, const char *keyword, const char *pattern)
 {
-    ElizaEngine *engine;
+    const BaselineRule *rule = find_rule(baseline, keyword, pattern);
+
+    if (rule == NULL) {
+        return NOT_FOUND_INDEX;
+    }
+    return (int)rule->intent_index;
+}
+
+int baseline_classify_with_engine(const Baseline *baseline,
+                                  ElizaEngine *engine,
+                                  const char *text,
+                                  BaselineResult *result,
+                                  char *error_text,
+                                  size_t error_text_size)
+{
     TraceState state;
     const BaselineRule *rule;
+    int replied;
 
     memset(&state, 0, sizeof(state));
     memset(result, 0, sizeof(*result));
-    engine = eliza_load_script_from_string(baseline->script_text, "doctor.txt", error_text, error_text_size);
-    if (engine == NULL) {
-        return 0;
-    }
     eliza_set_trace(engine, trace_line_received, &state);
-    if (!eliza_respond(engine, text, result->reply, sizeof(result->reply))) {
+    replied = eliza_respond(engine, text, result->reply, sizeof(result->reply));
+    eliza_set_trace(engine, NULL, NULL);
+    if (!replied) {
         file_util_set_error(error_text, error_text_size, "eliza", 0, "no reply could be produced");
-        eliza_free(engine);
         return 0;
     }
-    eliza_free(engine);
-
     result->intent_index = baseline->none_intent_index;
     result->was_mapped = 1;
     if (state.no_keyword_replied || state.keyword[0] == '\0') {
@@ -294,6 +300,25 @@ int baseline_classify(const Baseline *baseline,
     }
     result->intent_index = rule->intent_index;
     return 1;
+}
+
+int baseline_classify(const Baseline *baseline,
+                      const char *text,
+                      BaselineResult *result,
+                      char *error_text,
+                      size_t error_text_size)
+{
+    ElizaEngine *engine;
+    int classified;
+
+    memset(result, 0, sizeof(*result));
+    engine = eliza_load_script_from_string(baseline->script_text, "doctor.txt", error_text, error_text_size);
+    if (engine == NULL) {
+        return 0;
+    }
+    classified = baseline_classify_with_engine(baseline, engine, text, result, error_text, error_text_size);
+    eliza_free(engine);
+    return classified;
 }
 
 /* ------------------------------------------------------------------ */

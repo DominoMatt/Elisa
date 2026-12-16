@@ -23,10 +23,10 @@ ELIZA_HEADERS = src/eliza.h src/eliza_internal.h src/sexpr.h src/text_util.h
 
 ROUTER_SOURCES = src/router_data.c src/router_cache.c src/router_head.c \
                  src/router_baseline.c src/router_eval.c src/router_api.c \
-                 src/router_crisis.c src/router_tune.c
+                 src/router_crisis.c src/router_tune.c src/router_reply.c
 ROUTER_HEADERS = src/router_data.h src/router_cache.h src/router_head.h \
                  src/router_baseline.h src/router_eval.h src/router_api.h \
-                 src/router_crisis.h src/router_tune.h
+                 src/router_crisis.h src/router_tune.h src/router_reply.h
 
 LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES)
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS)

@@ -220,6 +220,14 @@ The mash-up that demos every layer.
   agree. Crisis stops it at once. A first simulation on the test set
   (thresholds not yet cross-validated) matched the three-model vote
   (87.8%) at about a quarter of the encoding time. It is GATE's baseline.
+  - **Development exception to the serial rule** (user, 2026-12-16): the
+    default is one model at a time everywhere, development included.
+    Only when a session explicitly asks for it, `--resident` keeps all
+    three encoders loaded
+    (about 480 MB), and only when the memory gate finds room for all of
+    them plus headroom; otherwise it falls back to serial and says so.
+    Models still encode one after another (no threads), and results must
+    match the serial run exactly. Built with the cascade.
 - **Ask when unsure, A or B** (user idea, 2026-12-15): when the cascade
   ends undecided between two intents, ask the user in character ("DO YOU
   MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"). This replaces the
@@ -264,8 +272,11 @@ The mash-up that demos every layer.
   answer, the first step that works gives the reply, and the trace names it:
   1. ELIZA as is, when its own keyword already lands on that intent.
   2. Forced keyword: only the keywords and patterns that map to the intent
-     (`eliza_map.txt` read backwards). Fixes traps: "I always wanted a dog"
-     gets the desire rule instead of ALWAYS.
+     (`eliza_map.txt` read backwards). Fixes traps: in "I keep having the
+     same dream" ELIZA takes SAME ("IN WHAT WAY"); forcing DREAM gives
+     "WHAT DOES THAT DREAM SUGGEST TO YOU". Built 2026-12-16: step 1
+     answers about 29% of correctly routed test turns, step 2 about 6%,
+     step 4 about 61% (87-89% of no-keyword turns), so step 3 matters.
   3. Stand-in tag: when the intent's patterns need a tag (/FAMILY, /BELIEF
      or a word set) and no word has it, a word that stands in for one
      (DistilBERT word-in-context vectors, a threshold per tag) gets the

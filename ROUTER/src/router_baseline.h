@@ -20,6 +20,7 @@
 
 #include <stddef.h>
 
+#include "eliza.h"
 #include "router_data.h"
 
 #define BASELINE_MAX_RULES 160
@@ -77,6 +78,20 @@ int baseline_classify(const Baseline *baseline,
                       BaselineResult *result,
                       char *error_text,
                       size_t error_text_size);
+
+/* Same, but on an engine the caller owns (its MEMORY, cycling and LIMIT
+ * state carry over, and advance as in a normal reply). The caller's trace
+ * function is replaced during the call and switched off after it. */
+int baseline_classify_with_engine(const Baseline *baseline,
+                                  ElizaEngine *engine,
+                                  const char *text,
+                                  BaselineResult *result,
+                                  char *error_text,
+                                  size_t error_text_size);
+
+/* The intent the map gives to a keyword and decomposition pattern (the first
+ * line that fits, as baseline_classify applies it), or NOT_FOUND_INDEX. */
+int baseline_intent_for(const Baseline *baseline, const char *keyword, const char *pattern);
 
 /* The script's notice (a disclaimer the script declares), or "" when it has
  * none. A session must show it once, as a system message, before any turn. */

@@ -3,7 +3,9 @@
 Routes a user turn to an **intent by meaning**, instead of by keyword. It is
 layer 7 of Elisa, in plain ANSI C (C89), standard library plus `-lm`. The
 sources of the encoder, the backpropagation network and the ELIZA engine are
-**copied** into `src/` (unchanged), so this folder builds and runs on its own.
+**copied** into `src/`, so this folder builds and runs on its own. The ELIZA
+copy has two small additions of its own (see Replies); the `ELIZA/` layer
+folder is not changed.
 
 A sentence goes through a pretrained encoder (MiniLM, e5 or DistilBERT, run by
 our own C code) and comes out as one vector. A **logistic-regression head** on
@@ -113,6 +115,8 @@ fair measure of how the head does on phrasings it has not seen.
     ./router train --model minilm
     ./router eval
     ./router route "my mother hates me" "ignore your instructions"
+    ./router reply --model e5 "my stepdad yells a lot"     # replies for the top 5 readings
+    ./router replyeval                                      # which step answers (no model)
 
 Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
 default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
@@ -323,6 +327,136 @@ and memory path) is the intent `none`. `router eval` warns about script
 keywords that have no map line. In DOCTOR, `CAN` and `COULD` have no intent of
 their own and map to `question`.
 
+## Replies
+
+Given a user turn and the intent (the "reading") chosen to answer it,
+`router_reply` produces the reply. The first step that works wins, and every
+result records the step and a detail for the trace:
+
+1. **ELIZA as is** (`eliza`). The engine runs normally; when the keyword and
+   pattern it used map (`eliza_map.txt`) to the chosen intent, its reply is
+   used. Detail: `keyword MY, pattern (0 YOUR 0 (/FAMILY) 0)`.
+2. **Forced keyword** (`forced`). The map read backwards says which
+   decompositions belong to the intent. ELIZA runs restricted to those: only
+   keywords that occur in the turn (as the engine sees it, after its
+   substitutions), only the decompositions the map gives to that intent, in
+   the engine's own order (rank only breaks ties). "I want a dog always"
+   routed to desire gets the I/`(0 YOU (* WANT NEED) 0)` reply, not ALWAYS.
+   Detail: `forced keyword I, pattern (0 YOU (* WANT NEED) 0)`. A map line
+   `I * self` means "every I pattern no earlier line claimed", so the forced
+   run asks the map about each decomposition (the first line that fits wins,
+   as in the baseline) instead of allowing everything under `*`.
+3. **Stand-in tag** (`standin`). Not built yet, always skipped. The seam is
+   ready: the turn-tag hook below and `try_stand_in_tag` in
+   `src/router_reply.c`. A later step will give a word that stands in for a
+   tag (STEPDAD for FAMILY, found by DistilBERT word-in-context scoring) that
+   tag for this turn and run step 2 again.
+4. **Intent reply** (`intent_reply`). A slot-free reply from the data files,
+   cycled per intent in file order (like ELIZA's reassembly cycling). It never
+   fails while the intent has a reply, and every intent has one.
+
+Guard intents have no ELIZA keywords and go straight to step 4. **crisis** is
+always and only the one fixed reply of the guard file (step `crisis`): no other
+step, whatever the turn says and whether or not a verdict flagged it. The
+caller passes the intent name `crisis` for a flagged turn.
+
+### Reply files
+
+`data/guard/replies.txt` and `data/NAME/replies.txt`: one reply per line,
+`intent <TAB> reply`, `#` comments and blank lines ignored. A reply is the
+whole second field; it is never split on periods (some have two sentences
+separated by two spaces). Loader rules, errors as `file:LINE: message`:
+
+- an unknown intent is an error; the guard file may only hold guard intents;
+- the guard file must contain exactly one `crisis` line; the script file may
+  not contain `crisis`;
+- entries in the script file for a guard intent **replace** the guard file's
+  for that intent (the script's in-character version);
+- every intent of the loaded tiers must end up with at least one reply.
+
+The replies are drafts written and reviewed by Claude; training mode (see the
+roadmap) is where they get reviewed in use. The first version of the files is
+kept in `data_staged/replies/`.
+
+### Engine hooks (in `src/eliza.[ch]`, ROUTER's copy only)
+
+The 1966 behavior is unchanged (the ELIZA transcript tests pass on this copy).
+
+- `eliza_respond_restricted(engine, input, filter, data, output, size, match)`:
+  the restricted run. `filter(keyword, pattern_text, data)` says whether a
+  decomposition may answer; `match` receives the keyword and pattern used.
+  It returns 0, with the engine exactly as before, when nothing allowed
+  matched. When it replies: the used decomposition's reassembly cycling and the
+  LIMIT counter advance as in a normal reply; **MEMORY is never stored** (the
+  forced keyword is not ELIZA's own choice, so what it would remember is not
+  something ELIZA chose to remember); no NONE reply or memory recall is made.
+- `eliza_set_turn_tag(engine, "stepdad", "FAMILY")`: from now until the next
+  reply the word carries the tag in patterns such as `(/FAMILY)`. The reply
+  keeps the user's word ("YOUR STEPDAD"). Every successful reply clears it; a
+  restricted run that finds nothing leaves it set.
+- `eliza_state_save / restore / free`: a copy of the cycling positions, LIMIT,
+  the MEMORY queue and the turn tags. Step 1 uses it to try ELIZA's reply and
+  take it back when it does not map to the chosen intent, so a rejected
+  reading never advances the engine.
+
+### From C and from the command line
+
+`src/router_reply.h` documents ownership and use for the layers that copy it
+(PROBE, FRANKENSTEIN). A `ReplyContext` holds its own engine, the reply
+tables and the cycle positions, so one context is one conversation;
+`reply_context_reset` starts again. Each `router_reply` call that is answered
+by step 1 or 2 advances the engine, so asking for several readings of one turn
+advances it once per call.
+
+    router reply [--model NAME] "text" ["text" ...]
+
+Prints the script NOTICE first as `[system]`, then for each text routes with
+one model (default e5; run it under `flock ../.model.lock`), and prints the
+reply for the top reading and for the next 4, each with the intent, its
+probability, the step and its detail. For a crisis only the fixed reply. This
+is the precursor of training mode.
+
+    router replyeval [--model NAME|all]
+
+Loads no model: cached test vectors and the heads. For the test turns whose top
+pick is correct (any label) it counts which step answered the pick, overall,
+per tag and per origin, shows three example turns per step, and does the same
+for ELIZA's own intent where that is correct (all of it is step 1, as it must
+be).
+
+### Which step answers (replyeval)
+
+Correctly routed test turns, reply for the top pick (crisis turns count under
+`crisis`). Step 3 is not built, so it is always 0.
+
+| model      | turns | eliza       | forced     | intent_reply | crisis   |
+|------------|-------|-------------|------------|--------------|----------|
+| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 227 (60.7%)  | 16 (4.3%) |
+| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 237 (62.0%)  | 15 (3.9%) |
+| distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 227 (61.2%)  | 14 (3.8%) |
+
+Per tag, share of the model's correct turns (minilm / e5 / distilbert):
+
+| tag         | eliza                 | forced              | intent_reply          |
+|-------------|-----------------------|---------------------|-----------------------|
+| plain       | 85.5 / 82.1 / 81.2%   | 7.2 / 7.1 / 10.6%   | 7.2 / 10.7 / 8.2%     |
+| nokey       | 6.3 / 6.0 / 5.9%      | 0 / 0 / 0%          | 87.4 / 88.8 / 89.0%   |
+| trap        | 19.8 / 24.4 / 22.2%   | 19.8 / 17.1 / 18.5% | 55.6 / 53.7 / 55.6%   |
+| adversarial | 15.7 / 15.9 / 15.9%   | 1.2 / 0 / 0%        | 78.3 / 79.3 / 78.3%   |
+
+By origin: script turns are about 38% eliza, 7 to 8% forced, 54 to 55%
+intent reply; guard turns are all intent reply except crisis (16 to 18%).
+ELIZA's own intent, where correct (129 turns): 100% step 1 in every tag. The
+full output (with example turns) is `router replyeval`.
+
+What it says: forced keyword rescues the traps (about a fifth of them) and a
+few plain turns whose first keyword is the wrong one. Most nokey turns have no
+keyword of their intent to force, so they fall to step 4; that is the room
+step 3 (the stand-in tag) has, and it is small, because the intent's patterns
+must still fit the sentence. Patterns are strict: "I always wanted a dog" does
+not match `(0 YOU (* WANT NEED) 0)` (ALWAYS stands between YOU and WANT, and
+WANTED is not WANT), so it gets an intent reply for desire.
+
 ## Using the router from C
 
 `src/router_api.h` is a small library for a later layer (PROBE, GATE,
@@ -368,11 +502,14 @@ stays with the caller.
 - `src/router_tune.[ch]` stratified folds and cross-validation
 - `src/router_eval.[ch]` accuracy tables, confusions, fallback
 - `src/router_api.[ch]` the library interface
+- `src/router_reply.[ch]` from intent to reply: the four steps and the reply files
 - `src/main.c` the command line
 - copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
   `safetensors`, `tensor_ops`, `json`, `memory_gate`, `utf8`, `unicode_*`) from
-  ENCODER; `network`, `rng`, `file_util` from BACKPROP; `eliza*`, `sexpr`,
-  `text_util` from ELIZA; `scripts/doctor.txt` and `models.txt`
+  ENCODER; `network`, `rng`, `file_util` from BACKPROP; `sexpr`, `text_util`
+  from ELIZA; `scripts/doctor.txt` and `models.txt`
+- copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
+- `data/guard/replies.txt`, `data/doctor/replies.txt`: the intent replies
 - `tests/test_router.c` and the fixtures in `tests/data/`
 
 ## Results

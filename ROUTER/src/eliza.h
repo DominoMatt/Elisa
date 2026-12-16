@@ -54,4 +54,67 @@ int eliza_respond(ElizaEngine *engine,
 
 void eliza_free(ElizaEngine *engine);
 
+/* ---- Hooks added in ROUTER's copy of the engine ----
+ *
+ * The 1966 behavior of eliza_respond() is unchanged. These hooks let a
+ * caller steer one reply toward an intent. */
+
+/* Decides whether the decomposition pattern pattern_text (printed the way
+ * the trace prints it, for example "(0 YOUR 0 (/FAMILY) 0)") of the keyword
+ * keyword_word may answer. Return 1 to allow it. */
+typedef int (*ElizaDecompositionFilter)(const char *keyword_word,
+                                        const char *pattern_text,
+                                        void *user_data);
+
+#define ELIZA_FORCED_KEYWORD_SIZE 32
+#define ELIZA_FORCED_PATTERN_SIZE 128
+
+/* Which keyword and decomposition pattern a restricted reply used. */
+typedef struct ElizaForcedMatch {
+    char keyword[ELIZA_FORCED_KEYWORD_SIZE];
+    char pattern[ELIZA_FORCED_PATTERN_SIZE];
+} ElizaForcedMatch;
+
+/* Restricted run: the same scan as eliza_respond() (substitutions, clause
+ * delimiters), but only keywords found in the input with at least one
+ * decomposition that filter allows may answer, and only allowed
+ * decompositions are tried. The keystack order (rank, then first found)
+ * only breaks ties among the allowed keywords. No NONE reply, no memory
+ * recall.
+ *
+ * Returns 1 when a reply was made (match is filled when not NULL), 0 when
+ * nothing allowed matched (output is "", and the engine state is exactly as
+ * before the call) or an argument is unusable.
+ *
+ * State when it replies, as for a normal reply: the used decomposition's
+ * reassembly cycling and the LIMIT counter advance, and the turn tags are
+ * cleared. Different from a normal reply: MEMORY is never stored. The forced
+ * keyword is not ELIZA's own choice, so what it would remember is not
+ * something ELIZA chose to remember. */
+int eliza_respond_restricted(ElizaEngine *engine,
+                             const char *input,
+                             ElizaDecompositionFilter filter,
+                             void *filter_data,
+                             char *output,
+                             size_t output_size,
+                             ElizaForcedMatch *match);
+
+/* Turn tag: from now until the next reply, word (any case) carries the tag
+ * tag_name in patterns such as (/FAMILY), as if the script had tagged it.
+ * The reply keeps the user's word. Cleared by every successful reply
+ * (eliza_respond or eliza_respond_restricted) and by eliza_clear_turn_tags.
+ * Returns 0 when the table of tagged words is full or an argument is empty. */
+int eliza_set_turn_tag(ElizaEngine *engine, const char *word, const char *tag_name);
+
+void eliza_clear_turn_tags(ElizaEngine *engine);
+
+/* A copy of what changes between replies: reassembly cycling, LIMIT, the
+ * MEMORY queue and the turn tags. Lets a caller try a reply and take it
+ * back. NULL when memory runs out. Free with eliza_state_free. */
+typedef struct ElizaState ElizaState;
+
+ElizaState *eliza_state_save(const ElizaEngine *engine);
+void eliza_state_restore(ElizaEngine *engine, const ElizaState *state);
+void eliza_state_free(ElizaState *state);
+
 #endif
