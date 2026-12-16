@@ -829,13 +829,34 @@ int probe_phase_models_cascade_only(const Probe *probe,
     return succeeded;
 }
 
+int probe_cascade_reply_model_index(const ProbeTurnResult *result, size_t *model_index)
+{
+    const CascadeResult *cascade = &result->cascade;
+    int stopped_on_one_model = cascade->stop == CASCADE_STOP_CONFIDENT || cascade->stop == CASCADE_STOP_AGREE;
+
+    if (!stopped_on_one_model || crisis_verdict_is_crisis(&cascade->verdict)) {
+        return 0;
+    }
+    if (cascade->stop_stage >= PROBE_MODEL_COUNT) {
+        return 0;
+    }
+    *model_index = cascade->stop_stage;
+    return 1;
+}
+
 int probe_reply_cycle_position(const ProbeConversations *conversations,
+                               size_t column_index,
                                int intent_index,
                                size_t *position,
                                size_t *count)
 {
-    const ReplyContext *context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    const ReplyContext *context;
     const ReplyList *list;
+
+    if (column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
+        return 0;
+    }
+    context = &conversations->contexts[column_index - PROBE_COLUMN_FIRST_MODEL];
 
     if (intent_index < 0 || (size_t)intent_index >= ROUTER_MAX_INTENTS) {
         return 0;
@@ -944,6 +965,25 @@ static int enable_standin_step(const Probe *probe, ReplyContext *context, char *
                                         error_text, error_text_size);
 }
 
+/* One turn's answer for one column, in the column's own conversation. */
+static void reply_for_one_turn(const Probe *probe, ReplyContext *context, ProbeColumn *column, const char *text)
+{
+    char error_text[REPLY_ERROR_TEXT_SIZE];
+    const char *intent_name;
+
+    column->has_reply = 0;
+    if (!column->has_reading) {
+        return;
+    }
+    intent_name = probe_column_intent_name(probe, column);
+    if (router_reply(context, text, intent_name, &column->reply, error_text, sizeof(error_text))) {
+        column->has_reply = 1;
+    } else {
+        memset(&column->reply, 0, sizeof(column->reply));
+        strncpy(column->reply.text, error_text, REPLY_TEXT_SIZE - 1);
+    }
+}
+
 /* The turn's answers for one column, in turn order, in the column's own conversation. */
 static void reply_for_column(const Probe *probe, ReplyContext *context, size_t column_index,
                              const char *const *texts, size_t text_count, ProbeTurnResult *results)
@@ -952,21 +992,76 @@ static void reply_for_column(const Probe *probe, ReplyContext *context, size_t c
 
     for (text_index = 0; text_index < text_count; text_index++) {
         ProbeColumn *column = &results[text_index].columns[column_index];
-        char error_text[REPLY_ERROR_TEXT_SIZE];
-        const char *intent_name;
 
-        column->has_reply = 0;
-        if (!column->has_reading) {
+        reply_for_one_turn(probe, context, column, texts[text_index]);
+    }
+}
+
+/* 1 when the model's column already holds the reply the cascade would give: a
+ * real (non-crisis) reply for the same intent. */
+static int model_column_reply_fits_cascade(const ProbeColumn *model_column, const ProbeColumn *cascade_column)
+{
+    if (!model_column->has_reading || !model_column->has_reply || model_column->is_crisis) {
+        return 0;
+    }
+    return model_column->intent_index == cascade_column->intent_index;
+}
+
+/* The cascade column's answers. When the cascade stopped on one model, the
+ * reply is that model column's own reply (same text, step and reply number,
+ * from the model's conversation, so the cascade's conversation does not
+ * advance). Only when that column answered something else (it flagged a crisis
+ * the cascade did not accept) is a reply made in the model's conversation for
+ * the cascade's intent. Any other turn (undecided, crisis) uses the cascade's
+ * own conversation. */
+static int reply_for_cascade_column(const Probe *probe, ProbeConversations *conversations, int use_standin,
+                                    const char *const *texts, size_t text_count, ProbeTurnResult *results,
+                                    char *error_text, size_t error_text_size)
+{
+    ReplyContext *own_context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    size_t text_index;
+
+    if (use_standin) {
+        if (!enable_standin_step(probe, own_context, error_text, error_text_size)) {
+            return 0;
+        }
+    } else {
+        reply_context_set_standin_enabled(own_context, 0);
+    }
+    for (text_index = 0; text_index < text_count; text_index++) {
+        ProbeTurnResult *result = &results[text_index];
+        ProbeColumn *cascade_column = &result->columns[PROBE_COLUMN_CASCADE];
+        size_t model_index = 0;
+
+        if (!probe_cascade_reply_model_index(result, &model_index)) {
+            reply_for_one_turn(probe, own_context, cascade_column, texts[text_index]);
             continue;
         }
-        intent_name = probe_column_intent_name(probe, column);
-        if (router_reply(context, texts[text_index], intent_name, &column->reply, error_text, sizeof(error_text))) {
-            column->has_reply = 1;
-        } else {
-            memset(&column->reply, 0, sizeof(column->reply));
-            strncpy(column->reply.text, error_text, REPLY_TEXT_SIZE - 1);
+        {
+            const ProbeColumn *model_column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
+
+            if (model_column_reply_fits_cascade(model_column, cascade_column)) {
+                cascade_column->reply = model_column->reply;
+                cascade_column->has_reply = 1;
+                continue;
+            }
+        }
+        {
+            ReplyContext *model_context = &conversations->contexts[model_index];
+
+            if (use_standin) {
+                if (!enable_standin_step(probe, model_context, error_text, error_text_size)) {
+                    return 0;
+                }
+            } else {
+                reply_context_set_standin_enabled(model_context, 0);
+            }
+            reply_for_one_turn(probe, model_context, cascade_column, texts[text_index]);
+            reply_context_release_model(model_context);
         }
     }
+    reply_context_release_model(own_context);
+    return 1;
 }
 
 int probe_phase_replies(const Probe *probe,
@@ -992,7 +1087,7 @@ int probe_phase_replies(const Probe *probe,
                          STANDIN_WORD_CACHE_NAME)) {
         word_cache_size_before = file_size_or_zero(word_cache_path);
     }
-    for (reply_column_index = 0; reply_column_index < PROBE_REPLY_COLUMN_COUNT; reply_column_index++) {
+    for (reply_column_index = 0; reply_column_index < PROBE_MODEL_COUNT; reply_column_index++) {
         ReplyContext *context = &conversations->contexts[reply_column_index];
         size_t column_index = reply_column_index + PROBE_COLUMN_FIRST_MODEL;
 
@@ -1010,6 +1105,14 @@ int probe_phase_replies(const Probe *probe,
         reply_for_column(probe, context, column_index, texts, text_count, results);
         reply_context_release_model(context);
     }
+    if (probe->config.progress != NULL) {
+        fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "replies, step 3 %s\n",
+                probe_column_name(PROBE_COLUMN_CASCADE), use_standin ? "on" : "off");
+    }
+    if (!reply_for_cascade_column(probe, conversations, use_standin, texts, text_count, results, error_text,
+                                  error_text_size)) {
+        return 0;
+    }
     if (router_join_path(word_cache_path, sizeof(word_cache_path), probe->config.cache_directory,
                          STANDIN_WORD_CACHE_NAME)) {
         word_cache_size_after = file_size_or_zero(word_cache_path);
@@ -1022,6 +1125,7 @@ int probe_phase_replies(const Probe *probe,
 
 int probe_reply_for_reading(const Probe *probe,
                             ProbeConversations *conversations,
+                            size_t column_index,
                             int use_standin,
                             const char *text,
                             const char *intent_name,
@@ -1029,9 +1133,14 @@ int probe_reply_for_reading(const Probe *probe,
                             char *error_text,
                             size_t error_text_size)
 {
-    ReplyContext *context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    ReplyContext *context;
     int replied;
 
+    if (column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
+        set_error(error_text, error_text_size, "no such conversation");
+        return 0;
+    }
+    context = &conversations->contexts[column_index - PROBE_COLUMN_FIRST_MODEL];
     if (use_standin) {
         if (!enable_standin_step(probe, context, error_text, error_text_size)) {
             return 0;

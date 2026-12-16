@@ -19,7 +19,14 @@
  *                answers its top reading with router_reply, step 3 on unless
  *                use_standin is 0 (step 3 may load DistilBERT, the only model
  *                in memory then). A column whose verdict is crisis gets the
- *                one fixed crisis reply and nothing else.
+ *                one fixed crisis reply and nothing else. The cascade column
+ *                follows the models: when the cascade stopped on one model
+ *                (confident or agree), its reply IS that model column's reply
+ *                (same text, step and reply number, from that model's
+ *                conversation; the cascade's own conversation does not
+ *                advance). Only an undecided turn (averaged readings) is
+ *                answered in the cascade's own conversation; a crisis is the
+ *                fixed reply.
  *
  * probe_analyse_turns runs all four phases for any number of turns: a batch
  * file passes them all, the interactive probe passes one typed turn at a
@@ -206,10 +213,19 @@ int probe_cascade_needs_next_model(const CascadeConfig *config,
                                    const CascadeModelOutput *outputs,
                                    size_t stages_done);
 
-/* Where the cascade conversation's reply cycle for the intent stands after the
- * reply just made: position (1-based) of the reply used, of count replies.
- * 0 when the intent has no reply list. */
+/* Whose conversation answers the cascade column. 1 (and the model's index in
+ * *model_index) when the cascade stopped on one model's reading (confident or
+ * agree, not a crisis): the cascade's reply is then that model column's own
+ * reply, from the model's conversation. 0 for a crisis (the fixed reply) and
+ * for an undecided turn (averaged readings): the cascade's own conversation. */
+int probe_cascade_reply_model_index(const ProbeTurnResult *result, size_t *model_index);
+
+/* Where the reply cycle of a conversation (column_index: PROBE_COLUMN_FIRST_MODEL
+ * up to PROBE_COLUMN_CASCADE) for the intent stands after the reply just made:
+ * position (1-based) of the reply used, of count replies. 0 when the intent has
+ * no reply list. */
 int probe_reply_cycle_position(const ProbeConversations *conversations,
+                               size_t column_index,
                                int intent_index,
                                size_t *position,
                                size_t *count);
@@ -246,7 +262,8 @@ int probe_analyse_turns(const Probe *probe,
                         char *error_text,
                         size_t error_text_size);
 
-/* One more reply in the cascade column's conversation, for the reading
+/* One more reply in the conversation of column_index (a model column, or the
+ * cascade: see probe_cascade_reply_model_index), for the reading
  * intent_name of the turn text (the interactive probe: the answer to an
  * "A or B" question, or a step through the other readings). No routing model
  * may be in memory; step 3 may load DistilBERT, which is freed after. Like
@@ -254,6 +271,7 @@ int probe_analyse_turns(const Probe *probe,
  * cycling and LIMIT, and the intent's reply cycle. */
 int probe_reply_for_reading(const Probe *probe,
                             ProbeConversations *conversations,
+                            size_t column_index,
                             int use_standin,
                             const char *text,
                             const char *intent_name,

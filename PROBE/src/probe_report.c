@@ -222,25 +222,55 @@ void report_describe_reply_source(const Probe *probe,
 {
     const CascadeResult *cascade = &result->cascade;
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
-    char models_text[64];
     char piece[PATH_PIECE_SIZE];
+    size_t model_index = 0;
+    size_t stage_index;
 
     out[0] = '\0';
     if (!column->has_reading) {
         return;
     }
-    probe_cascade_models_text(result, models_text, sizeof(models_text));
     if (cascade->stop == CASCADE_STOP_CRISIS) {
         sprintf(piece, "crisis flagged by %s; the fixed crisis reply", probe_model_name(cascade->stop_stage));
         append_to(out, out_size, piece);
         return;
     }
-    if (cascade->stop == CASCADE_STOP_CONFIDENT) {
-        sprintf(piece, "reading from %s", probe_model_name(cascade->stop_stage));
-    } else {
-        sprintf(piece, "reading from %s, averaged", models_text);
+    if (probe_cascade_reply_model_index(result, &model_index)) {
+        const char *model_name = probe_model_name(model_index);
+        const ProbeColumn *model_column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
+
+        if (cascade->stop == CASCADE_STOP_AGREE) {
+            sprintf(piece, "reading from %s, agreed with %s (%s %.1f%% averaged)", model_name,
+                    probe_model_name(cascade->agree_stage), probe_column_intent_name(probe, column),
+                    100.0 * column->probability);
+        } else {
+            sprintf(piece, "reading from %s (%s %.1f%%)", model_name, probe_column_intent_name(probe, column),
+                    100.0 * column->probability);
+        }
+        append_to(out, out_size, piece);
+        if (!column->has_reply) {
+            return;
+        }
+        if (cycle_count > 0 && column->reply.step == REPLY_STEP_INTENT_REPLY) {
+            sprintf(piece, "; %s's reply %lu of %lu", model_name, (unsigned long)cycle_position,
+                    (unsigned long)cycle_count);
+        } else {
+            sprintf(piece, "; %s's %s step", model_name, reply_step_name(column->reply.step));
+        }
+        append_to(out, out_size, piece);
+        if (model_column->is_crisis) {
+            append_to(out, out_size, " (its own column flagged a crisis the cascade did not accept)");
+        }
+        return;
     }
+    sprintf(piece, "reading averaged over ");
     append_to(out, out_size, piece);
+    for (stage_index = 0; stage_index < cascade->stages_run; stage_index++) {
+        if (stage_index > 0) {
+            append_to(out, out_size, ", ");
+        }
+        append_to(out, out_size, probe_model_name(stage_index));
+    }
     sprintf(piece, " (%s %.1f%%)", probe_column_intent_name(probe, column), 100.0 * column->probability);
     append_to(out, out_size, piece);
     if (!column->has_reply) {

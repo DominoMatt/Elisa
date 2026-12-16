@@ -535,6 +535,7 @@ typedef struct {
     RouterChoice readings[ROUTER_MAX_INTENTS];
     size_t reading_count;
     size_t reading_position;
+    size_t reading_conversation_column;   /* whose conversation answers the readings: a model column or the cascade */
     RouterChoice wrong_choices[CHAT_WRONG_SHOWN_READINGS];   /* what :wrong lists: the ranked readings, no crisis */
     size_t wrong_count;
     /* training mode: the last turn, written when the next one is typed, on :reset and at the end */
@@ -784,6 +785,18 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
     fprintf(output, "\n");
 }
 
+/* The conversation that answers the cascade's readings of a turn: the model's
+ * when the cascade stopped on one model, else the cascade's own. */
+static size_t answering_conversation_column(const ProbeTurnResult *result)
+{
+    size_t model_index = 0;
+
+    if (probe_cascade_reply_model_index(result, &model_index)) {
+        return PROBE_COLUMN_FIRST_MODEL + model_index;
+    }
+    return PROBE_COLUMN_CASCADE;
+}
+
 /* Full view: where the final ELIZA line came from, just above it. */
 static void print_reply_source_line(const ChatSession *session, const ProbeTurnResult *result)
 {
@@ -795,7 +808,8 @@ static void print_reply_source_line(const ChatSession *session, const ProbeTurnR
     if (session->options->quiet || !column->has_reading) {
         return;
     }
-    if (!probe_reply_cycle_position(&session->conversations, column->intent_index, &cycle_position, &cycle_count)) {
+    if (!probe_reply_cycle_position(&session->conversations, answering_conversation_column(result),
+                                    column->intent_index, &cycle_position, &cycle_count)) {
         cycle_count = 0;
     }
     report_describe_reply_source(session->probe, result, cycle_position, cycle_count, source_text,
@@ -829,6 +843,7 @@ static void remember_turn(ChatSession *session, const char *text, const ProbeTur
     session->reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict,
                                              session->readings, ROUTER_MAX_INTENTS);
     session->reading_position = 0;
+    session->reading_conversation_column = answering_conversation_column(result);
     session->wrong_count = router_readings(cascade->choices, cascade->choice_count, NULL, session->wrong_choices,
                                            CHAT_WRONG_SHOWN_READINGS);
 }
@@ -845,13 +860,14 @@ static void show_reading(const ChatSession *session, size_t position, const Repl
             (unsigned long)session->reading_count, intent_name, PERCENT_SCALE * reading->probability,
             reply_step_name(reply->step));
     if (!session->options->quiet) {
-        fprintf(output, " %s", reply->detail);
+        fprintf(output, " %s (%s's conversation)", reply->detail,
+                probe_column_name(session->reading_conversation_column));
     }
     fprintf(output, "\n");
     print_eliza_line(output, reply->text);
 }
 
-/* The reply of one reading of the last turn, in the cascade conversation. */
+/* The reply of one reading of the last turn, in the conversation that answered the turn. */
 static void reply_for_position(ChatSession *session, size_t position)
 {
     const RouterChoice *reading = &session->readings[position];
@@ -859,7 +875,8 @@ static void reply_for_position(ChatSession *session, size_t position)
     ReplyResult reply;
     char error_text[PROBE_ERROR_TEXT_SIZE];
 
-    if (!probe_reply_for_reading(session->probe, &session->conversations, session->options->use_standin,
+    if (!probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
+                                 session->options->use_standin,
                                  session->last_text, intent_name, &reply, error_text, sizeof(error_text))) {
         report_print_system_message(session->output, error_text);
         return;
@@ -1115,7 +1132,7 @@ static int parse_wrong_number(const ChatSession *session, const char *answer)
     return (int)number;
 }
 
-/* The reply of the picked intent, in the cascade conversation, as :next shows one. */
+/* The reply of the picked intent, in the conversation that answered the turn, as :next shows one. */
 static void show_picked_reply(ChatSession *session, const char *intent_name, double probability)
 {
     ReplyResult reply;
@@ -1124,7 +1141,8 @@ static void show_picked_reply(ChatSession *session, const char *intent_name, dou
     int intent_index = intent_table_find(&session->probe->table, intent_name);
     size_t position;
 
-    if (!probe_reply_for_reading(session->probe, &session->conversations, session->options->use_standin,
+    if (!probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
+                                 session->options->use_standin,
                                  session->pending_text, intent_name, &reply, error_text, sizeof(error_text))) {
         report_print_system_message(output, error_text);
         return;
@@ -1135,7 +1153,8 @@ static void show_picked_reply(ChatSession *session, const char *intent_name, dou
     }
     fprintf(output, "  [%s]", reply_step_name(reply.step));
     if (!session->options->quiet) {
-        fprintf(output, " %s", reply.detail);
+        fprintf(output, " %s (%s's conversation)", reply.detail,
+                probe_column_name(session->reading_conversation_column));
     }
     fprintf(output, "\n");
     print_eliza_line(output, reply.text);

@@ -25,20 +25,22 @@
  * the end of the block is "ELIZA: DO YOU MEAN <A>, OR <B>?" instead of the
  * reply, and the next typed line is the answer: 1 or a picks A, 2 or b picks
  * B, and the reply of the picked reading is then printed ("ELIZA: ...", in
- * the cascade column's conversation). Anything else is no answer: the line is
+ * the conversation that answered the turn, below). Anything else is no answer: the line is
  * a new turn (a bare yes or no repeats the question once, with the options
  * numbered). Never asked for a crisis, a pair holding crisis, or gibberish.
  * The phrases come from data/clarify.txt (loaded once; file:LINE errors).
  * The reply of the top reading was already computed for the block, so an
- * asked turn has used one reply of the cascade conversation before the
- * picked reading's reply (router_reply advances the conversation: accepted).
+ * asked turn has used one reply of that conversation before the picked
+ * reading's reply (router_reply advances the conversation: accepted).
  *
  * Walk the readings: :next and :prev show the reply for the next or the
  * previous reading of the LAST turn: the cascade's ranked readings, crisis
  * never one of them. A crisis turn has no other readings. Each step prints
  * the reading's intent, probability and step, then "ELIZA: <reply>", and
  * calls router_reply again, so the conversation advances once per step
- * (accepted). The position starts at the reading that answered (the top
+ * (accepted). The conversation is the one that answered the turn: the model's
+ * the cascade stopped on (confident or agree), else the cascade's own; :wrong
+ * picks use it too, and the full view names it ("(minilm's conversation)"). The position starts at the reading that answered (the top
  * one, or the one picked in an ask); :next at the last reading and :prev at
  * the first say so and stay.
  *
@@ -67,10 +69,12 @@
  * Where the answer came from: the full view prints the cascade's path under
  * its row (the models it used and why it stopped) and marks a model column the
  * cascade did not consult "(not used by cascade)". Above the final "ELIZA:"
- * line it says which model the reading came from and where the reply stands in
- * the cascade's own conversation ("reply 2 of 3"): every column is its own
- * conversation, so the same intent may be at a different reply in each column,
- * and the final line is the cascade's, not a copy of any column's. The quiet
+ * line it says which model the reading came from and where the reply stands
+ * ("minilm's reply 2 of 3"). When the cascade stopped on one model its reply IS
+ * that model column's reply, from that model's conversation (the cascade's own
+ * conversation does not advance); only an undecided turn is answered in the
+ * cascade's own conversation ("reading averaged over minilm, e5, distilbert
+ * (...); reply 2 of 3 in the cascade's own conversation"). The quiet
  * trace names the models: "cascade: greeting 100.0% via minilm [intent_reply]".
  *
  * --cascade-only (ProbeConfig.cascade_only, set by the caller): only the models

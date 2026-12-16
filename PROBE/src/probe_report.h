@@ -45,11 +45,15 @@ void report_print_system_message(FILE *out, const char *message);
 void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size);
 
 /* Where the final ELIZA line came from, for the full chat view: "reading from
- * minilm (greeting 100.0%); reply 2 of 3 in the cascade's own conversation".
- * The reading is the cascade's (agree and undecided say "averaged"); a crisis
- * says "the fixed crisis reply". cycle_count is 0 when the position is not
- * known (or the reply did not come from an intent's reply cycle): the line then
- * names the reply step instead. */
+ * minilm (greeting 100.0%); minilm's reply 2 of 3" when the cascade stopped on
+ * one model (confident, or agree: "reading from e5, agreed with minilm (...)"),
+ * because its reply is then that model column's own. An undecided turn says
+ * "reading averaged over minilm, e5, distilbert (...); reply 2 of 3 in the
+ * cascade's own conversation"; a crisis "the fixed crisis reply". cycle_position
+ * and cycle_count are those of the conversation that answered (the model's, or
+ * the cascade's own). cycle_count is 0 when the position is not known (or the
+ * reply did not come from an intent's reply cycle): the line then names the
+ * reply step instead. */
 void report_describe_reply_source(const Probe *probe,
                                   const ProbeTurnResult *result,
                                   size_t cycle_position,
