@@ -241,6 +241,11 @@ The mash-up that demos every layer.
     processes side by side, one per model (no threads in our code), started
     a few seconds apart so each memory check sees the previous load. Each
     model writes its own store, and the vectors must match a serial run.
+    Benchmarked 2026-12-16 on 150 test turns: serial 95 s, side by side
+    66 s (about 30% faster; each process slows as they share the two
+    cores). Peak memory of the three together 479 MB against 258 MB
+    serial; available memory never fell below 1.9 GB; no swap used.
+    Every vector identical to the serial run and to the main store.
 - **Ask when unsure, A or B** (user idea, 2026-12-15): when the cascade
   ends undecided between two intents, ask the user in character ("DO YOU
   MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"). This replaces the
