@@ -12,11 +12,11 @@
  *   probe batch   a file of turns through every column, with replies and a summary
  *   probe chat    the interactive probe (also what plain `probe` starts); --test saves the turns
  *   probe label   gives labels to the unlabeled turns of a batch file
+ *   probe train   the DOCTOR training mode: chat that saves every turn with a label (:wrong fixes the last one)
  *
- * `probe train` is reserved for the later DOCTOR training mode; the head
- * training command is `probe heads`.
+ * The head training command is `probe heads`.
  *
- * Only embed, route, reply, cascade, batch, chat and label load an encoder. Each model is
+ * Only embed, route, reply, cascade, batch, chat, train and label load an encoder. Each model is
  * freed before the next one is loaded, and the memory gate checks free RAM
  * before every load. */
 
@@ -153,6 +153,7 @@ static void print_usage(const char *program_name)
     printf("       %s crisistune [--epochs N]\n", program_name);
     printf("       %s batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]\n", program_name);
     printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet] [--cascade-only]\n", program_name);
+    printf("       %s train [--script NAME] [--no-standin] [--quiet] [--cascade-only]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
@@ -198,6 +199,12 @@ static void print_usage(const char *program_name)
     printf("          When the top reading is under %.1f times the second it asks \"DO YOU MEAN X, OR Y?\" (answer 1 or 2);\n", CLARIFY_RATIO_THRESHOLD);
     printf("          :next and :prev walk the other readings of the last turn. :quit, :reset, :help. Run it, like every\n");
     printf("          command that may load a model, as: flock ../.model.lock %s chat\n", program_name);
+    printf("  train   the DOCTOR training mode: chat (same screen, cascade and commands) that saves every turn with a label, the\n"
+           "          cascade's intent, unless you type :wrong after it and pick the right reading (0: unknown).\n");
+    printf("          %d%% of the turns, by a fixed hash of the text, are held out to logs/SCRIPT/user_test.txt; the rest go to\n"
+           "          logs/SCRIPT/user_train.txt; crisis-flagged turns go to crisis_flags.txt.\n", CHAT_TRAIN_HELD_OUT_PERCENT);
+    printf("          The last turn is saved when the next is typed or on :quit. Not used by %s heads yet.\n"
+           "          Run it as: flock ../.model.lock %s train\n", program_name, program_name);
     printf("  label   for each line \"-<TAB>tag<TAB>text\" of FILE, show the readings of the three models and ask for the\n");
     printf("          label (numbers such as 2 1, 0 and an intent name, or Enter to skip); the file is rewritten safely\n");
     printf("\n");
@@ -3786,7 +3793,7 @@ cleanup_turns:
 /* chat and label                                                       */
 /* ------------------------------------------------------------------ */
 
-static int command_chat(const Options *options)
+static int command_chat(const Options *options, int train_mode)
 {
     ProbeConfig config;
     ProbeChatOptions chat_options;
@@ -3794,6 +3801,10 @@ static int command_chat(const Options *options)
     char error_text[PROBE_ERROR_TEXT_SIZE];
     int succeeded;
 
+    if (train_mode && options->test_capture) {
+        fprintf(stderr, "train does not take --test: it already saves every turn (held-out turns to user_test.txt)\n");
+        return 2;
+    }
     if (options->text_count != 0) {
         fprintf(stderr, "chat reads its turns from the keyboard or a pipe, not from the command line (try --help)\n");
         return 2;
@@ -3809,6 +3820,7 @@ static int command_chat(const Options *options)
     chat_options.use_standin = !options->no_standin;
     chat_options.show_prompt = probe_chat_stdin_is_terminal();
     chat_options.save_test_turns = options->test_capture;
+    chat_options.train_mode = train_mode;
     chat_options.quiet = options->quiet;
     succeeded = probe_chat_run(&probe, &chat_options, stdin, stdout, error_text, sizeof(error_text));
     if (!succeeded) {
@@ -3857,7 +3869,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (options.command == NULL) {
-        return command_chat(&options);
+        return command_chat(&options, 0);
     }
     if (strcmp(options.command, "embed") == 0) {
         if (options.model_name == NULL) {
@@ -3914,11 +3926,14 @@ int main(int argc, char **argv)
         return command_batch(&options);
     }
     if (strcmp(options.command, "chat") == 0) {
-        return command_chat(&options);
+        return command_chat(&options, 0);
+    }
+    if (strcmp(options.command, "train") == 0) {
+        return command_chat(&options, 1);
     }
     if (strcmp(options.command, "label") == 0) {
         return command_label(&options);
     }
-    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, asktune, askeval, crisistune, batch, chat or label; try --help)\n", options.command);
+    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, asktune, askeval, crisistune, batch, chat, train or label; try --help)\n", options.command);
     return 2;
 }

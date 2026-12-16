@@ -304,6 +304,46 @@ The rules:
   names the file. Typed lines appear as `> text`, once: in a session with a transcript the
   turn block starts with `#N` and the columns, without repeating the typed text.
 
+## probe train: the DOCTOR training mode
+
+    flock ../.model.lock ./probe train [--script NAME] [--no-standin] [--quiet] [--cascade-only]
+
+`probe train` is `probe chat` (the same screen, cascade, columns, commands `:next` `:prev`
+`:reset` `:help` `:quit`, the same "DO YOU MEAN X, OR Y?" question and the same session
+transcript) plus training capture. It takes the options of `chat` except `--test`, which
+it refuses (train already does what `--test` does and more). Logs go under `logs/NAME/`
+(NAME the script, default `doctor`).
+
+- **Labels only when wrong.** Every turn is accepted silently: its label is the cascade's
+  final intent (the intent you picked, when it asked). When the reply was off, type
+  `:wrong` right after the turn. It lists the cascade's ranked readings of that turn, the
+  top 5, numbered with their probability (crisis is never in the list), then `0  none of
+  these`, and reads one answer: a number picks that reading (its reply is shown, as
+  `:next` does, and the turn's label becomes that intent), `0` sets the label to `-`
+  (unknown, to fix later with `probe label`), an intent name typed exactly also works,
+  and an empty line or anything else cancels with no change. `:wrong` with no turn yet
+  says so.
+- **The last turn is pending.** It stays in memory, so `:wrong` can fix it, and is
+  written when the next turn is typed, on `:reset`, on `:quit` and at the end of input.
+  The start message and `:help` say so.
+- **30% held out by a fixed hash.** Each non-crisis turn goes either to
+  `logs/NAME/user_test.txt` (held out, the file `--test` writes) or to
+  `logs/NAME/user_train.txt`. The choice is FNV-1a (32 bits) over the turn lowercased
+  (ASCII): bucket = hash % 100, bucket below 30 is held out. The same text always
+  goes the same way, in every session. Held-out turns must never be trained on.
+- **The line format** is the batch line with a note:
+  `label<TAB>user<TAB>text<TAB>note`. The note says how the label was got: `accepted`
+  (the cascade's intent, silently), `asked` (the answer to DO YOU MEAN), `picked` (chosen
+  with `:wrong`) or `none` (`:wrong` then `0`, label `-`). `probe batch` and `probe label`
+  read these lines like any 4-field line (the note is ignored for scoring and kept on
+  rewrite); `probe label` offers the `-` ones.
+- **Crisis-flagged turns** go to `logs/NAME/crisis_flags.txt` exactly as under `--test`
+  (label `-`, the evidence as the note), never to `user_test.txt` or `user_train.txt`. If
+  you type `:wrong` after one, the same numbered list is offered and the pick becomes
+  that line's label (a false alarm, labeled); `0` keeps `-`.
+- **Not used by `probe heads` yet.** `user_train.txt` is only collected for now; feeding it
+  into training is a later step. `user_test.txt` must never be trained on, ever.
+
 ## probe label: giving the saved turns a label
 
     flock ../.model.lock ./probe label FILE [--script NAME]
@@ -469,7 +509,7 @@ conversation made is found.
 - `src/probe_summary.[ch]` the counting: accuracy per column and tag, confusions
 - `src/probe_core.[ch]` the engine: open, the four phases, time and RAM
 - `src/probe_report.[ch]` the text of a run
-- `src/probe_chat.[ch]` the interactive probe, the test capture, the ask and the walk
+- `src/probe_chat.[ch]` the interactive probe, the test capture, `probe train`, the ask and the walk
 - `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
 - `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
 - `src/probe_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)

@@ -473,8 +473,8 @@ held-out test set and the ELIZA 1966 match as the baseline.
 
 ## Order of work
 
-1. ROUTER/ (in progress: the stand-in reply step remains)
-2. PROBE/
+1. ROUTER/ (done: all reply steps, stand-in included)
+2. PROBE/ (in progress: probe train being built)
 3. GATE/
 4. FRANKENSTEIN/
 

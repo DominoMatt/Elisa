@@ -80,6 +80,27 @@
  * the default, runs and logs every column. Step 3 (the stand-in tag) may
  * still load DistilBERT for word vectors afterwards.
  *
+ * Training mode (`probe train`, train_mode): the same screen and cascade, plus
+ * training capture. Every non-crisis turn is accepted silently: its label is
+ * the cascade's final intent (the intent picked in an ask, when it asked) and
+ * it is written as a four-field batch line "label<TAB>user<TAB>text<TAB>note".
+ * The note says how the label was got: "accepted" (the cascade's intent),
+ * "asked" (the answer to DO YOU MEAN), "picked" (chosen with :wrong) or "none"
+ * (:wrong then 0: label "-", to fix later with probe label). The file is
+ * decided by a fixed hash of the text: CHAT_TRAIN_HELD_OUT_PERCENT percent of the
+ * texts go to LOGS/SCRIPT/user_test.txt (held out: never trained on), the rest
+ * to LOGS/SCRIPT/user_train.txt. A turn any column flags as crisis goes to
+ * crisis_flags.txt as under --test (label "-", the evidence as the note).
+ *
+ * :wrong fixes the label of the LAST turn: it lists the cascade's ranked
+ * readings (crisis never among them) numbered, then "0  none of these", and
+ * reads one answer: a number picks that reading (its reply is shown, the label
+ * becomes that intent), 0 sets the label to "-", an intent name typed exactly
+ * also works, anything else (an empty line too) cancels. For a crisis-flagged
+ * turn the pick labels its crisis_flags.txt line. The last turn stays pending
+ * in memory and is written when the next turn is typed, on :reset, on :quit and
+ * at the end of input. Training mode keeps the session transcript like --test.
+ *
  * The whole session runs under `flock ../.model.lock ./probe ...`. */
 #ifndef PROBE_CHAT_H
 #define PROBE_CHAT_H
@@ -104,6 +125,14 @@
 #define CHAT_COMMAND_HELP ":help"
 #define CHAT_COMMAND_NEXT ":next"
 #define CHAT_COMMAND_PREV ":prev"
+#define CHAT_COMMAND_WRONG ":wrong"
+#define CHAT_TRAIN_FILE_NAME "user_train.txt"
+#define CHAT_TRAIN_HELD_OUT_PERCENT 30
+#define CHAT_WRONG_SHOWN_READINGS 5
+#define CHAT_NOTE_ACCEPTED "accepted"
+#define CHAT_NOTE_PICKED "picked"
+#define CHAT_NOTE_ASKED "asked"
+#define CHAT_NOTE_NONE "none"
 #define CHAT_CLARIFY_FILE_NAME "clarify.txt"
 #define CHAT_SESSION_FILE_PREFIX "session_"
 #define CHAT_SESSION_FILE_SUFFIX ".txt"
@@ -115,6 +144,7 @@ typedef struct {
     int use_standin;              /* step 3 (the stand-in tag) */
     int show_prompt;              /* print "> " before each read (a terminal) */
     int save_test_turns;          /* --test */
+    int train_mode;               /* `probe train`: capture every turn with a label (see above); implies the capture of --test */
     int quiet;                    /* --quiet: only the notice, the ELIZA lines, the questions and a trace line */
     double ask_ratio;             /* ask when top < ask_ratio * second; default CLARIFY_RATIO_THRESHOLD */
     const char *logs_directory;   /* the folder of logs/SCRIPT/, default "logs" */
@@ -138,6 +168,20 @@ int probe_chat_test_file_path(const ProbeChatOptions *options,
                               const char *script_name,
                               char *path,
                               size_t path_size);
+
+/* LOGS/SCRIPT/user_train.txt */
+int probe_chat_train_file_path(const ProbeChatOptions *options,
+                               const char *script_name,
+                               char *path,
+                               size_t path_size);
+
+/* FNV-1a, 32 bits, over the text with its ASCII letters lowercased (the value
+ * is always below 2^32; the FNV-1a of "" is 2166136261, of "a" is 0xe40c292c). */
+unsigned long probe_chat_text_hash(const char *text);
+
+/* 1 when the text belongs to the held-out share: hash % 100 is below
+ * CHAT_TRAIN_HELD_OUT_PERCENT. The same text always gives the same answer. */
+int probe_chat_text_is_held_out(const char *text);
 
 /* LOGS/SCRIPT/crisis_flags.txt */
 int probe_chat_crisis_file_path(const ProbeChatOptions *options,
@@ -170,6 +214,23 @@ int probe_chat_save_labeled_test_turn(const char *path,
                                       const char *text,
                                       char *error_text,
                                       size_t error_text_size);
+
+/* The same with a note as a fourth field: "label<TAB>user<TAB>text<TAB>note"
+ * (training mode). */
+int probe_chat_save_noted_turn(const char *path,
+                               const char *label,
+                               const char *text,
+                               const char *note,
+                               char *error_text,
+                               size_t error_text_size);
+
+/* The crisis-flag line with a label: "label<TAB>crisis_flag<TAB>text<TAB>evidence". */
+int probe_chat_save_labeled_crisis_flag(const char *path,
+                                        const char *label,
+                                        const char *text,
+                                        const char *evidence,
+                                        char *error_text,
+                                        size_t error_text_size);
 
 /* LOGS/SCRIPT/session_YYYY-MM-DD_HHMMSS.txt for the local time `when`
  * (C89 localtime and strftime; "session_unknown-time.txt" when the time cannot
