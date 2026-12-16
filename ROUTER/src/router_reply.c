@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "file_util.h"
 #include "router_crisis.h"
@@ -14,11 +15,16 @@
 
 #define DETAIL_ELIZA_NO_KEYWORD "no keyword replied (ELIZA's NONE or memory reply)"
 #define DETAIL_CRISIS "fixed safety reply"
+#define GUARD_SCRIPT_NAME "guard script"
+#define CATCH_ALL_PATTERN "(0)"
+#define UNDERSCORE_CHARACTER '_'
+#define KEYWORD_NAME_SIZE 64
 
 static const char *const STEP_NAMES[REPLY_STEP_COUNT] = {
     "eliza",
     "forced",
     "standin",
+    "guard_script",
     "intent_reply",
     "crisis"
 };
@@ -110,6 +116,12 @@ void reply_context_free(ReplyContext *context)
         eliza_free(context->engine);
         context->engine = NULL;
     }
+    if (context->guard_engine != NULL) {
+        eliza_free(context->guard_engine);
+        context->guard_engine = NULL;
+    }
+    free(context->guard_script_text);
+    context->guard_script_text = NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -252,6 +264,22 @@ static int start_engine(ReplyContext *context, char *error_text, size_t error_te
     return context->engine != NULL;
 }
 
+/* The guard script's engine; nothing to do when there is no guard script. */
+static int start_guard_engine(ReplyContext *context, const char *guard_script_name, char *error_text,
+                              size_t error_text_size)
+{
+    if (context->guard_engine != NULL) {
+        eliza_free(context->guard_engine);
+        context->guard_engine = NULL;
+    }
+    if (context->guard_script_text == NULL) {
+        return 1;
+    }
+    context->guard_engine = eliza_load_script_from_string(context->guard_script_text, guard_script_name,
+                                                          error_text, error_text_size);
+    return context->guard_engine != NULL;
+}
+
 int reply_context_create(ReplyContext *context,
                          const IntentTable *table,
                          const Baseline *baseline,
@@ -259,6 +287,8 @@ int reply_context_create(ReplyContext *context,
                          const char *guard_file_name,
                          const char *script_replies_text,
                          const char *script_file_name,
+                         const char *guard_script_text,
+                         const char *guard_script_name,
                          char *error_text,
                          size_t error_text_size)
 {
@@ -286,6 +316,16 @@ int reply_context_create(ReplyContext *context,
     if (loaded) {
         loaded = start_engine(context, error_text, error_text_size);
     }
+    if (loaded && guard_script_text != NULL) {
+        context->guard_script_text = copy_text(guard_script_text);
+        if (context->guard_script_text == NULL) {
+            set_line_error(error_text, error_text_size, guard_script_name, 0, "out of memory");
+            loaded = 0;
+        }
+    }
+    if (loaded) {
+        loaded = start_guard_engine(context, guard_script_name, error_text, error_text_size);
+    }
     if (!loaded) {
         reply_context_free(context);
     }
@@ -297,11 +337,13 @@ int reply_context_load(ReplyContext *context,
                        const Baseline *baseline,
                        const char *guard_replies_path,
                        const char *script_replies_path,
+                       const char *guard_script_path,
                        char *error_text,
                        size_t error_text_size)
 {
     char *guard_text = file_util_read_all(guard_replies_path, error_text, error_text_size);
     char *script_text;
+    char *guard_script_text = NULL;
     int created;
 
     if (guard_text == NULL) {
@@ -312,10 +354,20 @@ int reply_context_load(ReplyContext *context,
         free(guard_text);
         return 0;
     }
+    if (guard_script_path != NULL) {
+        guard_script_text = file_util_read_all(guard_script_path, error_text, error_text_size);
+        if (guard_script_text == NULL) {
+            free(guard_text);
+            free(script_text);
+            return 0;
+        }
+    }
     created = reply_context_create(context, table, baseline, guard_text, guard_replies_path, script_text,
-                                   script_replies_path, error_text, error_text_size);
+                                   script_replies_path, guard_script_text, guard_script_path, error_text,
+                                   error_text_size);
     free(guard_text);
     free(script_text);
+    free(guard_script_text);
     return created;
 }
 
@@ -326,7 +378,10 @@ int reply_context_reset(ReplyContext *context, char *error_text, size_t error_te
     for (intent_index = 0; intent_index < context->table->count; intent_index++) {
         context->lists[intent_index].next_index = FIRST_REPLY_INDEX;
     }
-    return start_engine(context, error_text, error_text_size);
+    if (!start_engine(context, error_text, error_text_size)) {
+        return 0;
+    }
+    return start_guard_engine(context, GUARD_SCRIPT_NAME, error_text, error_text_size);
 }
 
 /* ------------------------------------------------------------------ */
@@ -431,6 +486,61 @@ static int try_stand_in_tag(ReplyContext *context, const char *turn_text, size_t
     return 0;
 }
 
+/* The guard script keyword of an intent: uppercase, underscores removed. */
+static void guard_keyword_for_intent(const char *intent_name, char *keyword_name, size_t keyword_name_size)
+{
+    size_t written = 0;
+    size_t position;
+
+    for (position = 0; intent_name[position] != '\0' && written + 1 < keyword_name_size; position++) {
+        char character = intent_name[position];
+
+        if (character == UNDERSCORE_CHARACTER) {
+            continue;
+        }
+        keyword_name[written] = (char)toupper((unsigned char)character);
+        written++;
+    }
+    keyword_name[written] = '\0';
+}
+
+/* Only specific decomposition patterns may answer in the guard script. */
+static int pattern_is_not_catch_all(const char *keyword_word, const char *pattern_text, void *user_data)
+{
+    (void)keyword_word;
+    (void)user_data;
+    return strcmp(pattern_text, CATCH_ALL_PATTERN) != 0;
+}
+
+/* Step 3b. Returns 1 when a specific pattern of the intent's guard keyword
+ * produced the reply. */
+static int try_guard_script(ReplyContext *context, const char *turn_text, size_t intent_index,
+                            ReplyResult *result)
+{
+    char keyword_name[KEYWORD_NAME_SIZE];
+    ElizaRestrictedOptions options;
+    ElizaForcedMatch match;
+    char reply_text[REPLY_TEXT_SIZE];
+    char detail[REPLY_DETAIL_SIZE];
+    int replied;
+
+    if (context->guard_engine == NULL) {
+        return 0;
+    }
+    guard_keyword_for_intent(context->table->intents[intent_index].name, keyword_name, sizeof(keyword_name));
+    options.forced_keyword = keyword_name;
+    options.keep_whole_input = 1;
+    replied = eliza_respond_restricted_with_options(context->guard_engine, turn_text, &options,
+                                                    pattern_is_not_catch_all, NULL, reply_text,
+                                                    sizeof(reply_text), &match);
+    if (!replied) {
+        return 0;
+    }
+    sprintf(detail, "guard keyword %s, pattern %s", match.keyword, match.pattern);
+    fill_result(result, REPLY_STEP_GUARD_SCRIPT, reply_text, detail);
+    return 1;
+}
+
 /* Step 4. */
 static int use_intent_reply(ReplyContext *context, size_t intent_index, ReplyResult *result)
 {
@@ -488,6 +598,11 @@ int router_reply(ReplyContext *context,
             return 1;
         }
         if (try_stand_in_tag(context, turn_text, intent_index, result)) {
+            return 1;
+        }
+    }
+    if (context->table->intents[intent_index].origin == INTENT_ORIGIN_GUARD) {
+        if (try_guard_script(context, turn_text, intent_index, result)) {
             return 1;
         }
     }

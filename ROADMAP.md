@@ -296,6 +296,11 @@ The mash-up that demos every layer.
      tag for this turn only, and step 2 runs again. The reply keeps the
      person's word ("YOUR STEPDAD"), never the script's. May load
      DistilBERT mid-turn under the one-model rule; a switch turns it off.
+  3b. Guard script (added 2026-12-16): for guard intents other than crisis,
+     a second engine loaded from `guard.txt` is forced to the intent's
+     keyword (METAIDENTITY ...), whole input kept, catch-all excluded, so
+     "are you chatgpt" gets the CHATGPT pattern; otherwise step 4.
+     `PROBE/BRIDGE.md` is now the as-built design of this whole path.
   4. Intent reply: slot-free replies per intent, cycled like ELIZA's, in
      `data/guard/replies.txt` (shared) and `data/NAME/replies.txt` (the
      script's, which may restate guard replies in character). Crisis is

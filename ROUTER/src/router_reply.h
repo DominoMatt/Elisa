@@ -17,11 +17,22 @@
  *                     next reply only) and eliza_respond_restricted(), so a
  *                     later step can tag a word that stands in for FAMILY and
  *                     run step 2 again.
+ *   3b. GUARD SCRIPT  for a guard intent other than crisis: a second engine,
+ *                     loaded from scripts/guard.txt, is forced to the keyword
+ *                     named after the intent (uppercase, underscores removed:
+ *                     meta_identity -> METAIDENTITY). The keyword is not in
+ *                     the user's text, so the run keeps the whole input (no
+ *                     delimiter rule) and only specific decomposition
+ *                     patterns may answer: the catch-all (0) is excluded.
+ *                     "are you chatgpt" reaches the CHATGPT pattern.
+ *                     Detail: "guard keyword METAIDENTITY, pattern (...)".
  *   4. INTENT REPLY   a slot-free reply from the data files, cycled per
  *                     intent in file order. Never fails while the intent has
  *                     a reply, and every intent of the loaded tiers has one.
  *
- * Guard intents have no ELIZA keywords, so they go straight to step 4.
+ * Guard intents have no DOCTOR keywords, so they skip steps 1 to 3 and try
+ * the guard script, then step 4 (the script's in-character reply from
+ * data/NAME/replies.txt, else the guard file's default).
  * CRISIS is always and only the one fixed reply of the guard file: no other
  * step, whatever the turn says and whether or not a crisis verdict flagged
  * it. The caller passes the intent name "crisis" for a flagged turn.
@@ -46,7 +57,7 @@
  *     ReplyContext context;
  *     reply_context_load(&context, &table, &baseline,
  *                        "data/guard/replies.txt", "data/doctor/replies.txt",
- *                        error, sizeof(error));
+ *                        "scripts/guard.txt", error, sizeof(error));
  *     ReplyResult result;
  *     router_reply(&context, "my stepdad yells a lot", "family", &result,
  *                  error, sizeof(error));
@@ -54,7 +65,7 @@
  *     reply_context_free(&context);
  *
  * Ownership: the context owns its own ELIZA engine (created from the
- * baseline's script text), the reply tables and the cycle positions. It only
+ * baseline's script text), its guard-script engine, the reply tables and the cycle positions. It only
  * borrows table and baseline: both must outlive the context and must not
  * move. baseline may be NULL (a script with no ELIZA map): steps 1 to 3 are
  * then skipped. The ReplyResult belongs to the caller and holds copies.
@@ -83,6 +94,7 @@ typedef enum {
     REPLY_STEP_ELIZA,         /* 1: ELIZA as is */
     REPLY_STEP_FORCED,        /* 2: forced keyword */
     REPLY_STEP_STANDIN,       /* 3: stand-in tag; not built yet, skipped */
+    REPLY_STEP_GUARD_SCRIPT,  /* 3b: guard script, for guard intents */
     REPLY_STEP_INTENT_REPLY,  /* 4: intent reply */
     REPLY_STEP_CRISIS,        /* the fixed crisis reply */
     REPLY_STEP_COUNT
@@ -106,15 +118,19 @@ typedef struct {
     const IntentTable *table;   /* borrowed */
     const Baseline *baseline;   /* borrowed; NULL: no ELIZA steps */
     ElizaEngine *engine;        /* owned; NULL when baseline is NULL */
+    ElizaEngine *guard_engine;  /* owned; the guard script; NULL: step 3b off */
+    char *guard_script_text;    /* owned copy, to start a new conversation */
     ReplyList lists[ROUTER_MAX_INTENTS];
     int crisis_index;           /* NOT_FOUND_INDEX when the table has no crisis */
 } ReplyContext;
 
-/* "eliza", "forced", "standin", "intent_reply" or "crisis". */
+/* "eliza", "forced", "standin", "guard_script", "intent_reply" or "crisis". */
 const char *reply_step_name(ReplyStep step);
 
-/* Builds a context from the text of the two reply files (file names are for
- * error messages only). script_replies_text may be NULL for a script with
+/* Builds a context from the text of the two reply files and of the guard
+ * script (file names are for error messages only). guard_script_text may be
+ * NULL to switch the guard script step off; when it is given and does not
+ * load, creation fails with the engine's "file:line: ..." message. script_replies_text may be NULL for a script with
  * no replies file of its own, then the guard file must cover every guard
  * intent and the table must have no script intents. On failure returns 0
  * with a message and nothing to free. */
@@ -125,19 +141,22 @@ int reply_context_create(ReplyContext *context,
                          const char *guard_file_name,
                          const char *script_replies_text,
                          const char *script_file_name,
+                         const char *guard_script_text,
+                         const char *guard_script_name,
                          char *error_text,
                          size_t error_text_size);
 
-/* The same, reading the two files. */
+/* The same, reading the files. guard_script_path may be NULL (step 3b off). */
 int reply_context_load(ReplyContext *context,
                        const IntentTable *table,
                        const Baseline *baseline,
                        const char *guard_replies_path,
                        const char *script_replies_path,
+                       const char *guard_script_path,
                        char *error_text,
                        size_t error_text_size);
 
-/* A new conversation: a fresh ELIZA engine (no MEMORY, cycling and LIMIT at
+/* A new conversation: fresh ELIZA engines (no MEMORY, cycling and LIMIT at
  * the start) and every reply cycle back at its first reply. */
 int reply_context_reset(ReplyContext *context, char *error_text, size_t error_text_size);
 

@@ -354,11 +354,23 @@ result records the step and a detail for the trace:
    `src/router_reply.c`. A later step will give a word that stands in for a
    tag (STEPDAD for FAMILY, found by DistilBERT word-in-context scoring) that
    tag for this turn and run step 2 again.
+   **Guard script** (`guard_script`), for guard intents other than crisis. A
+   second ELIZA engine, loaded from `scripts/guard.txt`, is forced to the
+   keyword named after the intent (uppercase, underscores removed:
+   meta_identity -> METAIDENTITY) although the user's text does not hold it.
+   The run keeps the whole input (no delimiter rule: "hello there, are you
+   chatgpt" still reaches the CHATGPT pattern) and only specific patterns may
+   answer: the catch-all `(0)` is excluded. Detail: `guard keyword
+   METAIDENTITY, pattern (0 (* CHATGPT GPT ...) 0)`. `scripts/guard.txt` is a
+   copy of PROBE's; it has no CRISIS block (crisis is only the fixed reply).
+   If it does not load, the reply context is not created.
 4. **Intent reply** (`intent_reply`). A slot-free reply from the data files,
    cycled per intent in file order (like ELIZA's reassembly cycling). It never
    fails while the intent has a reply, and every intent has one.
 
-Guard intents have no ELIZA keywords and go straight to step 4. **crisis** is
+Guard intents have no DOCTOR keywords: they try the guard script, then step 4
+(the script's in-character reply from `data/NAME/replies.txt`, else the guard
+file's default). **crisis** is
 always and only the one fixed reply of the guard file (step `crisis`): no other
 step, whatever the turn says and whether or not a verdict flagged it. The
 caller passes the intent name `crisis` for a flagged turn.
@@ -382,6 +394,13 @@ roadmap) is where they get reviewed in use. The first version of the files is
 kept in `data_staged/replies/`.
 
 ### Engine hooks (in `src/eliza.[ch]`, ROUTER's copy only)
+
+- `eliza_respond_restricted_with_options(engine, input, options, filter, data,
+  output, size, match)`: the restricted run with `ElizaRestrictedOptions`:
+  `forced_keyword` (the keystack holds only that keyword, whether or not the
+  input has it; an unknown keyword gives no reply) and `keep_whole_input`
+  (the delimiter rule is off, so commas and BUT end nothing). Used by the
+  guard script step. Same state rules as below.
 
 The 1966 behavior is unchanged (the ELIZA transcript tests pass on this copy).
 

@@ -492,7 +492,8 @@ static int token_ends_clause(const Token *token)
  * already been found, the rest of the input is ignored. If no keyword
  * has been found yet, the text before the delimiter is thrown away and
  * scanning goes on with what follows. */
-static void scan_tokens(const ElizaEngine *engine, const TokenList *tokens, WordList *text, KeyStack *stack)
+static void scan_tokens(const ElizaEngine *engine, const TokenList *tokens, WordList *text, KeyStack *stack,
+                        int keep_whole_input)
 {
     int token_index;
 
@@ -503,6 +504,10 @@ static void scan_tokens(const ElizaEngine *engine, const TokenList *tokens, Word
         Keyword *keyword;
 
         if (token_ends_clause(token)) {
+            if (keep_whole_input) {
+                /* ROUTER hook: the delimiter rule is off, the input stays whole. */
+                continue;
+            }
             if (stack->count > 0) {
                 trace_message(engine, "delimiter after a keyword: rest of input ignored: ", token->text);
                 return;
@@ -860,6 +865,20 @@ static void reply_without_keyword(ElizaEngine *engine, const WordList *text, Wor
 /* Public interface                                                     */
 /* ------------------------------------------------------------------ */
 
+/* ROUTER hook: the keystack becomes the one named keyword, whether or not
+ * the input holds it. An unknown keyword, or one with no rules, leaves the
+ * keystack empty so that nothing answers. */
+static void force_keystack(const ElizaEngine *engine, const char *keyword_name, KeyStack *stack)
+{
+    Keyword *keyword = eliza_find_keyword(engine, keyword_name);
+
+    stack->count = 0;
+    if (keyword == NULL || !keyword_has_rules(keyword)) {
+        return;
+    }
+    keystack_insert(stack, keyword);
+}
+
 static int try_keystack(ElizaEngine *engine, const KeyStack *stack, const WordList *text, WordList *reply)
 {
     int entry_index;
@@ -892,6 +911,7 @@ static void join_reply(const WordList *reply, char *output, size_t output_size)
  * filter the run is restricted. Returns 1 when a reply was produced. */
 static int respond_with_filter(ElizaEngine *engine,
                                const char *input,
+                               const ElizaRestrictedOptions *options,
                                ElizaDecompositionFilter filter,
                                void *filter_data,
                                char *output,
@@ -904,12 +924,18 @@ static int respond_with_filter(ElizaEngine *engine,
     KeyStack stack;
     int keyword_replied;
     int restricted = filter != NULL;
+    int keep_whole_input = 0;
+    const char *forced_keyword_name = NULL;
     ElizaState *saved_state = NULL;
 
     if (engine == NULL || input == NULL || output == NULL || output_size == 0) {
         return 0;
     }
     output[0] = '\0';
+    if (options != NULL) {
+        keep_whole_input = options->keep_whole_input;
+        forced_keyword_name = options->forced_keyword;
+    }
     if (restricted) {
         saved_state = eliza_state_save(engine);
         if (saved_state == NULL) {
@@ -923,7 +949,10 @@ static int respond_with_filter(ElizaEngine *engine,
     trace_message(engine, "input: ", input);
 
     tokenize_input(input, &tokens);
-    scan_tokens(engine, &tokens, &text, &stack);
+    scan_tokens(engine, &tokens, &text, &stack, keep_whole_input);
+    if (forced_keyword_name != NULL) {
+        force_keystack(engine, forced_keyword_name, &stack);
+    }
     trace_labelled_words(engine, "text after substitutions: ", &text);
     trace_keystack(engine, &stack);
 
@@ -950,7 +979,7 @@ static int respond_with_filter(ElizaEngine *engine,
 
 int eliza_respond(ElizaEngine *engine, const char *input, char *output, size_t output_size)
 {
-    return respond_with_filter(engine, input, NULL, NULL, output, output_size, NULL);
+    return respond_with_filter(engine, input, NULL, NULL, NULL, output, output_size, NULL);
 }
 
 int eliza_respond_restricted(ElizaEngine *engine,
@@ -964,7 +993,22 @@ int eliza_respond_restricted(ElizaEngine *engine,
     if (filter == NULL) {
         return 0;
     }
-    return respond_with_filter(engine, input, filter, filter_data, output, output_size, match);
+    return respond_with_filter(engine, input, NULL, filter, filter_data, output, output_size, match);
+}
+
+int eliza_respond_restricted_with_options(ElizaEngine *engine,
+                                          const char *input,
+                                          const ElizaRestrictedOptions *options,
+                                          ElizaDecompositionFilter filter,
+                                          void *filter_data,
+                                          char *output,
+                                          size_t output_size,
+                                          ElizaForcedMatch *match)
+{
+    if (filter == NULL) {
+        return 0;
+    }
+    return respond_with_filter(engine, input, options, filter, filter_data, output, output_size, match);
 }
 
 /* ------------------------------------------------------------------ */

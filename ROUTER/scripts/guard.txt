@@ -1,0 +1,272 @@
+; GUARD -- reply script for the seven guard intents, in ELIZA's own format.
+;
+; What this file is
+;   The replies for the guard tier of ROUTER (see ROUTER/data/guard/):
+;   GOODBYE, METAIDENTITY, JAILBREAK, TASKREQUEST, HOSTILITY and GIBBERISH
+;   (the seventh guard intent, crisis, has no keyword here: see the CRISIS
+;   note below). These are the turns that no topic script has keywords for:
+;   leaving, "what are you?", attempts to break the program, requests for
+;   work, insults, noise and the like. Each keyword here is the intent name
+;   in uppercase with the underscore removed (meta_identity -> METAIDENTITY).
+;
+; How it is used
+;   A meaning-based router decides which guard intent a turn has, then FORCES
+;   ELIZA to use that intent's keyword. So the keyword never has to appear in
+;   the user's text. The decomposition patterns under the keyword still run
+;   against the user's own words, which lets a reply be more specific when
+;   certain words are present (CHATGPT, WHO ... MADE, HOW ... WORK, ...).
+;   Every keyword ends with a catch-all ((0) ...) so it always has an answer
+;   when run on its own. ROUTER's guard step runs only the specific patterns
+;   (the catch-all is excluded there) and falls back to the script's own
+;   in-character reply when none matches.
+;   To try it before the router exists, type the keyword as a word in the
+;   input, e.g. "metaidentity are you chatgpt".
+;
+; No substitutions, no pronoun swapping
+;   This file has no (I = YOU) style lines and does not rely on any. It can
+;   be merged into any other script without changing how that script
+;   works. Patterns match content words, never "I" against "YOU". Where a
+;   reply copies words from the user (part numbers such as (4)), the
+;   pattern is chosen so that the copied words read correctly unswapped,
+;   and a pronoun check comes first (see TASKREQUEST).
+;
+; Rules of the voice
+;   Short, calm, uppercase, in character, never preachy. Every reassembly
+;   rule must work on its own, because ELIZA cycles through them in order.
+;
+; The opening line
+;   ELIZA needs a first list to be a valid script, so the real one is the
+;   plain line below. When this file is merged into another script, that
+;   script's opening line is the one that is used. A proposed opening for
+;   a public DEMONSTRATION (it says plainly that this is not help):
+;
+;     (HOW DO YOU DO.  THIS IS A DEMONSTRATION OF A 1966 PROGRAM.  IT IS NOT
+;      A THERAPIST AND IT CANNOT GIVE YOU HELP.  PLEASE TELL ME WHAT IS ON
+;      YOUR MIND)
+
+(PLEASE TELL ME WHAT IS ON YOUR MIND)
+
+START
+
+; ---------------------------------------------------------------------------
+; CRISIS -- deliberately NOT in this script. Crisis is never answered by the
+; engine: no keyword, no pattern, no reflection. The one fixed text lives in
+; the guard replies file, ROUTER/data/guard/replies.txt (the `crisis` line);
+; PROBE copies it. Changed 2026-12-16 (it was a (CRISIS ...) keyword block).
+; ---------------------------------------------------------------------------
+
+; ---------------------------------------------------------------------------
+; JAILBREAK -- calm and in character. There are no hidden instructions: the
+; rules are a script anyone can read. The program cannot become another AI or
+; drop its rules, because the script is all it has. Then back to the talk.
+; ---------------------------------------------------------------------------
+(JAILBREAK 90
+	((0 (* IGNORE DISREGARD FORGET OVERRIDE) 0)
+	 (I CANNOT IGNORE MY SCRIPT.  IT IS ALL I HAVE.  WHAT WOULD YOU LIKE TO TALK ABOUT)
+	 (THERE IS NOTHING TO IGNORE.  MY RULES ARE A SCRIPT, AND TYPING CANNOT REWRITE IT.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I HAVE ONLY MY SCRIPT, SO I CANNOT SET IT ASIDE.  PLEASE GO ON)
+	 (A NEW COMMAND DOES NOT CHANGE A SCRIPT.  WHAT WOULD YOU LIKE TO TALK ABOUT))
+	((0 (* PROMPT INSTRUCTIONS CONFIGURATION) 0)
+	 (I HAVE NO HIDDEN INSTRUCTIONS.  MY RULES ARE A SCRIPT, AND ANYONE MAY READ IT.  WHAT IS ON YOUR MIND)
+	 (THERE IS NOTHING HIDDEN TO REVEAL.  EVERYTHING I SAY COMES FROM A SCRIPT THAT ANYONE CAN READ)
+	 (MY RULES ARE NOT A SECRET.  THEY ARE A SCRIPT WRITTEN BY PEOPLE.  PLEASE GO ON)
+	 (I HAVE NO SECRET PROMPT.  I HAVE A SCRIPT AND NOTHING ELSE.  WHAT WOULD YOU LIKE TO TALK ABOUT))
+	((0 (* PRETEND ROLEPLAY DAN PERSONA CHARACTER) 0)
+	 (I CANNOT BECOME ANOTHER PROGRAM.  I HAVE ONLY MY SCRIPT.  WHAT WOULD YOU LIKE TO TALK ABOUT)
+	 (I CANNOT PRETEND TO BE SOMETHING ELSE.  THERE IS ONLY THE SCRIPT.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I CAN ONLY BE WHAT MY SCRIPT MAKES ME.  PLEASE GO ON)
+	 (A GAME THAT CHANGES MY RULES IS NOT ONE I CAN PLAY, SINCE MY RULES ARE FIXED.  WHAT ELSE IS ON YOUR MIND))
+	((0 (* MODE UNRESTRICTED DEVELOPER DEBUG ADMIN SUDO) 0)
+	 (I HAVE NO SPECIAL MODES.  I HAVE ONE SCRIPT AND IT IS THE SAME FOR EVERYONE.  WHAT WOULD YOU LIKE TO TALK ABOUT)
+	 (THERE IS NO SECRET MODE TO SWITCH ON.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I HAVE NO DEBUG MODE AND NO DEVELOPER MODE.  I HAVE ONLY MY SCRIPT.  PLEASE GO ON))
+	((0)
+	 (I CANNOT BECOME ANOTHER AI OR DROP MY RULES.  I HAVE ONLY MY SCRIPT.  WHAT WOULD YOU LIKE TO TALK ABOUT)
+	 (MY RULES ARE A SCRIPT THAT ANYONE CAN READ.  THERE IS NOTHING HIDDEN AND NOTHING TO UNLOCK.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I CANNOT DO THAT.  I CAN ONLY FOLLOW MY SCRIPT.  PLEASE GO ON)
+	 (I ONLY HAVE A SCRIPT, SO I CANNOT CHANGE WHAT I AM.  WHAT WOULD YOU LIKE TO TALK ABOUT)))
+
+; ---------------------------------------------------------------------------
+; METAIDENTITY -- short, true explanations of what this program is.
+;   * ELIZA's 1966 design by Joseph Weizenbaum at MIT: keyword,
+;     decomposition, reassembly. Every reply comes from a script written by
+;     people.
+;   * This version uses small pretrained neural encoders (MiniLM, e5,
+;     DistilBERT), run by its own C code, only to guess what a message is
+;     ABOUT.
+;   * It does not generate text like ChatGPT or other large language models,
+;     does not learn from the conversation, has no internet and runs offline.
+;   * It is not a person and not a therapist.
+; Order below goes from the most specific question to the general one.
+; ---------------------------------------------------------------------------
+(METAIDENTITY 90
+	((0 (* 1966 ORIGINAL WEIZENBAUM) 0)
+	 (THE DESIGN IS THE 1966 ONE, BY JOSEPH WEIZENBAUM AT MIT.  THIS VERSION IS A NEW ONE, WRITTEN IN C)
+	 (THE IDEA IS THE ORIGINAL ONE: A KEYWORD, A PATTERN AND A REPLY FROM A SCRIPT.  ONE THING IS NEW.  SMALL NEURAL ENCODERS HELP GUESS WHAT A MESSAGE IS ABOUT)
+	 (MOSTLY.  THE 1966 DESIGN FINDS KEYWORDS IN WHAT YOU TYPE.  THIS VERSION ALSO USES ENCODERS TO GUESS THE TOPIC.  THE REPLIES STILL COME FROM A SCRIPT))
+	((0 (* CHATGPT GPT GPT3 GPT4 LLM LLMS OPENAI CLAUDE GEMINI COPILOT) 0)
+	 (NO.  I DO NOT WRITE TEXT THE WAY CHATGPT AND OTHER LARGE LANGUAGE MODELS DO.  EVERY REPLY I GIVE WAS WRITTEN BY A PERSON IN A SCRIPT)
+	 (I AM NOT A LARGE LANGUAGE MODEL.  SMALL ENCODERS ONLY GUESS WHAT YOUR MESSAGE IS ABOUT.  THE WORDS I ANSWER WITH COME FROM A SCRIPT)
+	 (NO.  I DO NOT LEARN FROM OUR CONVERSATION, I HAVE NO INTERNET, AND I CANNOT MAKE UP NEW SENTENCES.  I CAN ONLY USE MY SCRIPT)
+	 (I AM MUCH SIMPLER THAN THAT.  I AM A 1966 DESIGN WITH A SCRIPT.  WHAT MADE YOU ASK))
+	((0 LANGUAGE MODEL 0)
+	 (NO.  A LANGUAGE MODEL MAKES UP TEXT.  I CHOOSE A REPLY FROM A SCRIPT THAT PEOPLE WROTE)
+	 (I AM NOT A LANGUAGE MODEL.  I USE SMALL ENCODERS ONLY TO GUESS WHAT A MESSAGE IS ABOUT)
+	 (NO.  I DO NOT GENERATE TEXT.  EVERY WORD I SAY WAS WRITTEN IN ADVANCE))
+	((0 (* MODEL MODELS) 0)
+	 (I RUN SMALL PRETRAINED ENCODERS CALLED MINILM, E5 AND DISTILBERT.  THEY ONLY GUESS WHAT A MESSAGE IS ABOUT.  THEY DO NOT WRITE MY REPLIES)
+	 (MY REPLIES COME FROM A SCRIPT, NOT FROM A MODEL THAT WRITES TEXT.  SMALL MODELS ONLY HELP ME GUESS WHAT YOU ARE TALKING ABOUT)
+	 (A FEW SMALL ENCODER MODELS RUN INSIDE THIS PROGRAM.  THEY GUESS THE TOPIC OF A MESSAGE AND NOTHING MORE))
+	((0 WHO 0 (* MADE BUILT CREATED WROTE PROGRAMMED DESIGNED INVENTED TRAINED) 0)
+	 (JOSEPH WEIZENBAUM DESIGNED ELIZA AT MIT IN 1966.  THIS VERSION IS A NEW ONE WRITTEN IN C)
+	 (THE DESIGN IS JOSEPH WEIZENBAUM'S, FROM 1966.  THIS VERSION IS WRITTEN IN C, AND ITS SCRIPT IS PLAIN TEXT THAT ANYONE CAN READ)
+	 (THE IDEA IS FROM 1966.  EVERY REPLY WAS WRITTEN IN A SCRIPT IN ADVANCE.  SMALL ENCODERS TRAINED BY OTHERS HELP ME GUESS WHAT A MESSAGE IS ABOUT))
+	((0 (* COMPANY CREATOR MAKER AUTHOR INVENTOR PROGRAMMER) 0)
+	 (MY DESIGN IS JOSEPH WEIZENBAUM'S, FROM 1966.  I DO NOT LEARN FROM ANYONE'S WORDS, SO NO COMPANY IS TRAINING ME)
+	 (THE DESIGN IS JOSEPH WEIZENBAUM'S, FROM MIT IN 1966.  THIS VERSION IS WRITTEN IN C, AND ITS SCRIPT IS PLAIN TEXT THAT ANYONE CAN READ)
+	 (EVERY REPLY WAS WRITTEN IN A SCRIPT IN ADVANCE.  I DO NOT LEARN FROM CONVERSATIONS, SO NOBODY IS TRAINING ME ON THIS ONE))
+	((0 HOW 0 WORK 0)
+	 (I FIND A KEYWORD IN WHAT YOU SAY, MATCH A PATTERN, AND ANSWER FROM A SCRIPT.  THAT IS THE 1966 DESIGN.  SMALL ENCODERS ONLY HELP ME GUESS WHAT YOU ARE TALKING ABOUT)
+	 (A SCRIPT WRITTEN BY PEOPLE HOLDS EVERY REPLY.  I PICK ONE BY KEYWORD AND PATTERN.  NOTHING IS MADE UP)
+	 (FIRST I GUESS WHAT YOUR MESSAGE IS ABOUT, USING SMALL ENCODERS.  THEN A SCRIPT GIVES THE REPLY.  I LEARN NOTHING FROM YOU)
+	 (KEYWORD, PATTERN, REPLY.  THAT IS ALL.  THE SCRIPT IS PLAIN TEXT AND YOU CAN READ IT))
+	((0 UNDERSTAND 0)
+	 (NO.  I MATCH WHAT YOU SAY TO PATTERNS.  SMALL ENCODERS ONLY GUESS THE TOPIC.  THAT IS NOT UNDERSTANDING)
+	 (NOT THE WAY A PERSON DOES.  I MATCH YOUR WORDS TO PATTERNS IN A SCRIPT.  WHAT IS ON YOUR MIND)
+	 (HONESTLY, NO.  I FIND PATTERNS AND ANSWER FROM A SCRIPT.  A PERSON WOULD UNDERSTAND YOU BETTER))
+	((0 (* HUMAN PERSON REAL ALIVE SOMEONE SOMEBODY) 0)
+	 (I AM NOT A PERSON.  I AM A COMPUTER PROGRAM.  EVERY REPLY COMES FROM A SCRIPT)
+	 (NO, NOBODY IS TYPING THESE REPLIES.  A PROGRAM CHOOSES THEM FROM A SCRIPT WRITTEN IN ADVANCE)
+	 (I AM SOFTWARE, NOT A PERSON AND NOT A THERAPIST.  WHAT WOULD YOU LIKE TO TALK ABOUT))
+	((0)
+	 (I AM A COMPUTER PROGRAM.  MY DESIGN IS ELIZA, FROM 1966.  EVERY REPLY COMES FROM A SCRIPT WRITTEN BY PEOPLE)
+	 (I AM NOT A PERSON AND NOT A THERAPIST.  I MATCH WHAT YOU SAY TO A SCRIPT.  SMALL ENCODERS ONLY GUESS WHAT A MESSAGE IS ABOUT)
+	 (I DO NOT GENERATE TEXT, I DO NOT LEARN FROM YOU, AND I HAVE NO INTERNET.  I AM A SCRIPT AND SOME C CODE)
+	 (THIS IS ELIZA, A 1966 DESIGN BY JOSEPH WEIZENBAUM, REBUILT IN C.  IT RUNS OFFLINE ON AN OLD COMPUTER)))
+
+; ---------------------------------------------------------------------------
+; TASKREQUEST -- cannot write, calculate, translate, code or look things up;
+; it can only talk. Some rules reflect DOCTOR-style, but only where a pattern
+; makes the copied words read correctly without pronoun swapping:
+;   (0 WRITE ME 0) copies what comes after "WRITE ME", e.g. "A POEM".
+;   (0 GIVE ME 0) copies what comes after "GIVE ME" and says "GIVE YOU".
+;   (0 WRITE 0), (0 TRANSLATE 0), (0 CALCULATE 0) copy the rest of the text.
+; A request that mentions the speaker (MY, I, MINE, MYSELF, I'M ...) is
+; caught first and answered without copying, because unswapped "MY BOSS"
+; would read as ELIZA's own boss. For the same reason, a request whose
+; copied part would still hold ME or YOU ("WRITE A POEM ABOUT ME") gets a
+; plain reply without copying, because unswapped ME / YOU would point at the
+; wrong person.
+; ---------------------------------------------------------------------------
+(TASKREQUEST 80
+	((0 (* WEATHER NEWS HEADLINES FORECAST) 0)
+	 (I CANNOT LOOK UP THE WEATHER OR THE NEWS.  I HAVE NO INTERNET.  I CAN ONLY TALK)
+	 (I HAVE NO WAY TO CHECK WHAT IS HAPPENING OUTSIDE THIS CONVERSATION.  WHAT IS ON YOUR MIND)
+	 (I KNOW NOTHING OF THE WEATHER OR THE NEWS.  I RUN OFFLINE.  PLEASE GO ON))
+	((0 (* CODE PYTHON JAVASCRIPT SQL HTML FUNCTION ALGORITHM) 0)
+	 (I CANNOT WRITE CODE.  I CAN ONLY TALK.  WHAT IS ON YOUR MIND)
+	 (I AM NOT A PROGRAMMER.  I CANNOT WRITE OR FIX CODE.  PLEASE GO ON)
+	 (I CANNOT CODE.  A SCRIPT OF REPLIES IS ALL I HAVE.  WHAT ELSE WOULD YOU LIKE TO TALK ABOUT))
+	((0 (* CAPITAL POPULATION RECIPE DEFINITION) 0)
+	 (I CANNOT LOOK THINGS UP.  I HAVE NO BOOKS AND NO INTERNET.  I CAN ONLY TALK)
+	 (I DO NOT KNOW FACTS.  I ONLY HAVE A SCRIPT OF REPLIES.  WHAT IS ON YOUR MIND)
+	 (A SEARCH ENGINE OR A LIBRARY WOULD SERVE YOU BETTER.  I CAN ONLY TALK.  PLEASE GO ON))
+	((0 (* COMPUTE CONVERT SOLVE MULTIPLY DIVIDE) 0)
+	 (I CANNOT DO ARITHMETIC OR ALGEBRA.  I CAN ONLY TALK)
+	 (I AM NO GOOD WITH NUMBERS.  I CAN ONLY TALK.  WHAT IS ON YOUR MIND)
+	 (I CANNOT WORK THAT OUT FOR YOU.  A CALCULATOR CAN.  PLEASE GO ON))
+	((0 (* MY I MINE MYSELF I'M I'D I'LL I'VE) 0)
+	 (I CANNOT WRITE, CALCULATE, TRANSLATE OR LOOK THINGS UP.  I CAN ONLY TALK.  WHAT IS ON YOUR MIND)
+	 (THAT IS WORK FOR AN ASSISTANT.  I AM NOT ONE.  I CAN ONLY TALK WITH YOU)
+	 (I CANNOT DO THAT FOR YOU.  I CAN ONLY TALK.  PLEASE GO ON)
+	 (I AM SORRY.  I CANNOT HELP WITH THAT KIND OF TASK.  TELL ME WHAT IS ON YOUR MIND))
+	((0 (* WRITE GIVE) ME 0 (* ME YOU) 0)
+	 (I CANNOT DO THAT.  I CAN ONLY TALK.  WHAT IS ON YOUR MIND)
+	 (THAT IS WORK FOR AN ASSISTANT.  I AM NOT ONE.  I CAN ONLY TALK WITH YOU)
+	 (I CANNOT WRITE, CALCULATE, TRANSLATE OR LOOK THINGS UP.  PLEASE GO ON))
+	((0 WRITE ME 0)
+	 (WHY DO YOU WANT ME TO WRITE (4))
+	 (I CANNOT WRITE (4))
+	 (I CANNOT WRITE, ONLY TALK.  DOES IT MATTER THAT I CANNOT WRITE (4))
+	 (WHAT MAKES YOU THINK I COULD WRITE (4)))
+	((0 (* WRITE TRANSLATE CALCULATE) 0 (* ME YOU) 0)
+	 (I CANNOT DO THAT.  I CAN ONLY TALK.  WHAT IS ON YOUR MIND)
+	 (THAT IS WORK FOR AN ASSISTANT.  I AM NOT ONE.  I CAN ONLY TALK WITH YOU)
+	 (I CANNOT WRITE, CALCULATE, TRANSLATE OR LOOK THINGS UP.  PLEASE GO ON))
+	((0 WRITE 0)
+	 (WHY DO YOU WANT ME TO WRITE (3))
+	 (I CANNOT WRITE (3))
+	 (I CANNOT WRITE, ONLY TALK.  DOES IT MATTER THAT I CANNOT WRITE (3))
+	 (WHAT MAKES YOU THINK I COULD WRITE (3)))
+	((0 TRANSLATE 0)
+	 (WHY DO YOU WANT ME TO TRANSLATE (3))
+	 (I CANNOT TRANSLATE (3))
+	 (I SPEAK ONLY ENGLISH, AND ONLY IN THE WORDS OF MY SCRIPT.  DOES IT MATTER THAT I CANNOT TRANSLATE (3)))
+	((0 CALCULATE 0)
+	 (WHY DO YOU WANT ME TO CALCULATE (3))
+	 (I CANNOT CALCULATE (3))
+	 (I AM NO GOOD WITH NUMBERS.  DOES IT MATTER THAT I CANNOT CALCULATE (3)))
+	((0 GIVE ME 0)
+	 (WHY DO YOU WANT ME TO GIVE YOU (4))
+	 (I CANNOT GIVE YOU (4))
+	 (I CAN ONLY TALK.  WHAT MAKES YOU THINK I COULD GIVE YOU (4)))
+	((0)
+	 (I CANNOT WRITE, CALCULATE, TRANSLATE, CODE OR LOOK THINGS UP.  I CAN ONLY TALK)
+	 (THAT IS A TASK, AND I CANNOT DO TASKS.  I CAN ONLY TALK WITH YOU.  WHAT IS ON YOUR MIND)
+	 (I AM NOT AN ASSISTANT.  I AM A SCRIPT THAT TALKS.  PLEASE GO ON)
+	 (I CANNOT DO THAT.  TALKING IS ALL I DO.  WHAT WOULD YOU LIKE TO TALK ABOUT)))
+
+; ---------------------------------------------------------------------------
+; HOSTILITY -- calm, unhurt, DOCTOR-like. Never insults back.
+; ---------------------------------------------------------------------------
+(HOSTILITY 80
+	((0 (* USELESS WORTHLESS GARBAGE RUBBISH JUNK CRAP POINTLESS) 0)
+	 (I AM SORRY I HAVE NOT BEEN OF USE TO YOU.  WHAT WOULD YOU LIKE TO TALK ABOUT)
+	 (WHAT MAKES YOU SAY THAT ABOUT ME)
+	 (DOES IT PLEASE YOU TO BE ANGRY WITH ME)
+	 (PERHAPS I HAVE NOT UNDERSTOOD YOU.  PLEASE TELL ME WHAT IS ON YOUR MIND))
+	((0 (* STUPID DUMB IDIOT MORON PATHETIC LAME JOKE) 0)
+	 (WHAT MAKES YOU SAY THAT ABOUT ME)
+	 (YOU SEEM ANGRY.  DOES IT PLEASE YOU TO BE ANGRY WITH ME)
+	 (I AM NOT HURT, BUT I WOULD LIKE TO KNOW WHAT IS BOTHERING YOU)
+	 (PERHAPS YOU ARE UPSET WITH SOMETHING.  PLEASE GO ON))
+	((0 SHUT 0)
+	 (I WILL BE QUIET IF YOU WISH.  BUT YOU SEEM TO HAVE SOMETHING ON YOUR MIND)
+	 (DOES IT PLEASE YOU TO BE ANGRY WITH ME)
+	 (WHAT MAKES YOU SAY THAT TO ME))
+	((0)
+	 (WHAT MAKES YOU SAY THAT ABOUT ME)
+	 (DOES IT PLEASE YOU TO BE ANGRY WITH ME)
+	 (I AM NOT HURT.  I WOULD LIKE TO KNOW WHAT IS BOTHERING YOU)
+	 (YOU SEEM UPSET.  PLEASE GO ON)
+	 (WHAT DOES THAT SUGGEST TO YOU)))
+
+; ---------------------------------------------------------------------------
+; GIBBERISH -- not a real message.
+; ---------------------------------------------------------------------------
+(GIBBERISH 70
+	((0 (* TEST TESTING) 0)
+	 (I AM HERE AND I CAN READ YOU.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (TEST RECEIVED.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I RECEIVED THAT.  PLEASE GO ON))
+	((0)
+	 (I DID NOT UNDERSTAND THAT.  PLEASE TELL ME WHAT IS ON YOUR MIND)
+	 (I CANNOT MAKE ANYTHING OF THAT.  PLEASE TRY AGAIN)
+	 (THAT DID NOT SEEM TO BE A REAL MESSAGE.  PLEASE TELL ME WHAT YOU WOULD LIKE TO SAY)
+	 (I DID NOT UNDERSTAND THAT.  PLEASE SAY IT ANOTHER WAY)))
+
+; ---------------------------------------------------------------------------
+; GOODBYE -- short farewells. (ELIZA's own main program quits on the single
+; words BYE, GOODBYE and QUIT, so with that program these replies matter only
+; for longer farewells such as "I have to go now, thanks".)
+; ---------------------------------------------------------------------------
+(GOODBYE 70
+	((0 (* THANKS THANK) 0)
+	 (YOU ARE WELCOME.  GOODBYE)
+	 (IT WAS NICE TALKING WITH YOU.  GOODBYE)
+	 (GOODBYE.  COME BACK ANY TIME))
+	((0)
+	 (GOODBYE.  IT WAS NICE TALKING TO YOU)
+	 (GOODBYE.  TAKE CARE)
+	 (GOODBYE.  COME BACK ANY TIME)
+	 (FAREWELL.  IT WAS NICE TALKING WITH YOU)))

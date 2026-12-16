@@ -1,8 +1,9 @@
 # The bridge: from a routed intent to an ELIZA reply
 
-Design spec, written 2026-12-15, before any code. PROBE builds it first;
-FRANKENSTEIN copies it. Nothing here is measured yet: where a choice
-depends on a measurement, the measurement is named.
+Written 2026-12-15 as a design, rewritten 2026-12-16 as **as built, plus
+what is still to build**. The first half of the design now exists in
+ROUTER (`router_reply`); PROBE and FRANKENSTEIN copy it. Every decision
+that changed is marked 2026-12-16 with its reason.
 
 ## The problem
 
@@ -31,110 +32,152 @@ DREAM. Then the unchanged 1966 decomposition and reassembly rules run.
 The trace shows each one, with its score, as a 1966 operation with a
 modern source. ("stand-in: MUM tagged /FAMILY, cosine 0.81, DistilBERT")
 
-## Engine API (added to ELIZA/, copied unchanged elsewhere)
+## As built (ROUTER, 2026-12-16)
 
-ELIZA's own `main.c` never uses this, so the ELIZA layer still behaves
-exactly as in 1966. The API lives there so every copy stays
-byte-identical.
+`router_reply(context, turn, intent)` in `ROUTER/src/router_reply.[ch]`. The
+first step that works gives the reply, and the result names the step and a
+detail for the trace:
 
-    typedef struct {
-        const char *forced_keyword;        /* NULL: normal keystack */
-        const char *const *standin_words;  /* words of this turn ...      */
-        const char *const *standin_targets;/* ... and the keyword they stand for */
-        size_t standin_count;
-        const char *const *tag_words;      /* words of this turn ...      */
-        const char *const *tag_names;      /* ... and the tag they get ("FAMILY") */
-        size_t tag_count;
-        int keep_whole_input;              /* 1: ignore the delimiter rule */
-    } ElizaTurnHints;
+1. **ELIZA as is** (`eliza`). The engine runs normally; its reply is used
+   when its own keyword and pattern map (`eliza_map.txt`) to the chosen
+   intent.
+2. **Forced keyword** (`forced`). Only the keywords found in the turn and
+   the decompositions the map gives to the intent may answer.
+3. **Stand-in tag** (`standin`). **Seam only, not built.** The engine hook
+   `eliza_set_turn_tag()` exists; ENCODER's calibration is done (see
+   below). ROUTER copies `ENCODER/results/standin_distilbert.txt` when this
+   step is built.
+3b. **Guard script** (`guard_script`), for guard intents other than crisis.
+   A second engine loaded from `scripts/guard.txt` is forced to the intent's
+   keyword (METAIDENTITY, JAILBREAK, ...), with the whole input kept and the
+   catch-all `(0)` excluded: only specific patterns answer ("are you
+   chatgpt" reaches the CHATGPT pattern). Detail: `guard keyword
+   METAIDENTITY, pattern (...)`. If `guard.txt` does not load, the context
+   is not created.
+4. **Intent reply** (`intent_reply`). A slot-free reply from
+   `data/guard/replies.txt` or the script's `data/NAME/replies.txt`
+   (in-character version first), cycled in file order. Also the answer
+   when the guard script has no specific pattern.
+- **Crisis** (`crisis`). Always and only the one fixed text, the `crisis`
+  line of `ROUTER/data/guard/replies.txt`. Never an engine reply, never a
+  question, nothing recorded.
 
-    int eliza_respond_with_hints(ElizaEngine *engine, const char *input,
-                                 const ElizaTurnHints *hints,
-                                 char *output, size_t output_size);
+### Where the hooks live
 
-- **Forced keyword.** It goes on top of the keystack whatever its rank,
-  and the normal keywords of the turn stay below it, so `NEWKEY` still
-  falls through to them. It is never inserted as a word of the text. The
-  guard writer found the problem with inserting it: the delimiter rule
-  would cut the text there.
-- **Delimiter rule with a forced keyword.** The clause kept is the one
-  holding the **anchor**: the stand-in word, the tagged word, or the
-  keyword itself if it is literally present. With no anchor (most guard
-  intents), `keep_whole_input` drops the delimiter rule, so "hello there,
-  are you ChatGPT" still reaches the `(0 CHATGPT 0)` pattern.
-- **Stand-ins** are applied like 1966 substitutions, but for this turn
-  only. **Tags** are added to the word's tag list for this turn only.
-  Neither changes the loaded script.
-- Every hint used is traced.
+ROUTER's own copy of the engine (`ROUTER/src/eliza.[ch]`) only. **`ELIZA/`
+is unchanged, and stays 1966.** This replaces the 2026-12-15 plan to add
+an `ElizaTurnHints` API to `ELIZA/`: layers are self-contained, so each copy
+carries the hooks it needs, and the 1966 layer keeps its transcript tests
+untouched. The hooks, in the form they were built:
 
-## Order of work for one turn
+- `eliza_respond_restricted()`: a filter says which decompositions may
+  answer; the run reports keyword and pattern; MEMORY is never stored; when
+  nothing matches the engine is exactly as before.
+- `eliza_respond_restricted_with_options()` with `forced_keyword` (the
+  keystack holds only that keyword, whether or not the text has it) and
+  `keep_whole_input` (the delimiter rule is off; this is BRIDGE's old name
+  for the same idea). Used by the guard script step.
+- `eliza_set_turn_tag()` / `eliza_clear_turn_tags()`: a word carries a tag
+  for the next reply only. The reply keeps the user's word.
+- `eliza_state_save/restore`: try a reply and take it back.
 
-1. **Session start.** Print the script's `(NOTICE ...)` as `[system]`
-   (already built). When recording is on, the notice says so.
-2. **Crisis first**, from ROUTER's crisis safety: the term net, the
-   floor, and any model in the cascade flagging it. A crisis gets the
-   fixed CRISIS reply from `guard.txt`, and the turn ends there: no
-   cascade continues, no question is asked, nothing is recorded.
-3. **The cascade** (ROUTER): MiniLM; if not determined, free it, load
-   e5; then DistilBERT. Determined = one model at or above the confidence
-   threshold, or two models agreeing. The threshold comes from
-   cross-validation on the training data. One model in memory at a time,
-   under the shared lock.
-4. **Undetermined between A and B:** ask, using `data/clarify.txt`:
-   "DO YOU MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"
-   - The turn is held as **pending**.
-   - The next input is matched to A or B: first by the words (A, B,
-     first, second, 1, 2, the option's own words), then by meaning
-     (cosine against the two phrases, with the model already loaded).
-   - Matched: the ORIGINAL turn is answered with the chosen intent (step
-     5 on), and if recording is on, the choice is logged.
-   - Not matched: the pending turn is dropped and the input is a new turn.
-     Nothing is logged.
-   - Never offered: crisis. Pairs with `none` or `gibberish` follow the
-     notes in `clarify.txt`.
-5. **Guard intents** other than crisis: force that intent's keyword
-   (METAIDENTITY, JAILBREAK, ...) from `guard.txt` with
-   `keep_whole_input = 1`.
-6. **Script intents:** look up the intent's DOCTOR keywords in
-   `intents.txt`.
-   - If one of them, or a word with the right tag, is literally in the
-     turn, force that keyword. No stand-in is needed.
-   - Otherwise **spot a stand-in**: compare each content word's
-     contextual vector with the intent's keyword references. Take the
-     best word above the stand-in threshold as a per-turn stand-in (for
-     keywords) or tag (for `/FAMILY`, `/BELIEF`), and force the keyword.
-   - If no word passes the threshold, force the keyword anyway, with no
-     anchor. Its catch-all `(0)` rule answers ("TELL ME MORE ABOUT YOUR
-     FAMILY" still fits).
-7. **Reply**, then the trace when it is switched on: crisis checks,
-   cascade stages and scores, the question if one was asked, stand-ins
-   and tags, the keyword, the decomposition, the reassembly rule.
+### Decisions changed on 2026-12-16
 
-## Which model spots stand-ins: to be measured
+- **Crisis text in one place.** The 2026-12-15 plan had a CRISIS keyword
+  block in `guard.txt`. Now `guard.txt` has none; the one user-approved
+  text is the `crisis` line of `ROUTER/data/guard/replies.txt` (PROBE copies
+  it). Why: two texts would drift, and a safety text must not be a
+  pattern the engine can cycle or skip.
+- **Guard script as a step, not the whole answer.** BRIDGE planned to force
+  the guard keyword and let its catch-all answer. Now only specific
+  patterns answer, and otherwise the script's in-character reply
+  (`data/doctor/replies.txt`) comes first. Why: the catch-alls are
+  generic, and a script's own voice is better when no specific words are
+  present.
+- **Forced keyword, not an API in ELIZA/**: see "Where the hooks live".
+- **Order of work.** Step 5 (guard intents) and 6 (script intents) of the
+  old list are now the order above: script intents try ELIZA as is first,
+  because 29% of correctly routed turns already land on the right intent.
 
-Spotting needs per-token vectors.
-- The cheapest is to reuse the cascade's last loaded model, which costs
-  no extra load.
-- DistilBERT is the model for words in context, but loading it only for
-  spotting costs about 0.85 s.
+### The cascade (built)
 
-`./encoder sensebench` (ENCODER/, being built) measures stand-in AUC per
-model on `data/standins.txt`. Choose:
-- the cheapest model whose held-out precision is good enough, and use it
-  only when step 6 needs a stand-in;
-- the stand-in threshold from that benchmark's held-out split, never from
-  PROBE's own test turns.
+MiniLM, then e5, then DistilBERT only when needed; determined = one model at
+or above the threshold, or two models agreeing; one model in memory at a
+time, under the shared lock. Thresholds come from `router cascadetune`.
+Crisis safety (term net, floor, any model flagging it) runs before it.
+
+## Still to build (PROBE and later)
+
+- **A-or-B asking.** When the cascade is undetermined between two intents,
+  ask with `data/clarify.txt` ("DO YOU MEAN YOUR FAMILY, OR SOMETHING YOU
+  CANNOT DO?"), hold the turn as pending, match the next input to A or B
+  (first by words: A, B, first, second, 1, 2, the option's words; then by
+  meaning), answer the ORIGINAL turn with the chosen intent. Not matched:
+  drop the pending turn, nothing logged. Never offered for crisis.
+- **Walking readings and training mode.** Several readings per turn, ranked,
+  and a mode that records the person's choices (see ROADMAP). The notice
+  says when recording is on.
+- **Per-turn substitutions** (nightmare -> DREAM): **not built.** Only tags
+  are (`eliza_set_turn_tag`). A substitution would be applied like a 1966
+  `(DREAMT = DREAMED)` for this turn only.
+- **The stand-in step** (step 3): spot the word that stands in for an
+  intent's tag or keyword, tag it for this turn, run step 2 again. Method
+  and numbers are below; the anchor rule applies (the clause kept is the
+  one holding the stand-in word).
+- Every hint used shown in the trace, with its score and source
+  ("stand-in: MUM tagged /FAMILY, cosine 0.81, DistilBERT").
+
+## Which model spots stand-ins: measured
+
+Spotting needs per-token vectors, so it needs the model that has them
+loaded. ENCODER measured it (`./encoder sensebench`, `./encoder standincal`;
+README "Word senses and stand-ins" and "Stand-in calibration"), calibrated
+only on `standins_train.txt` (558 lines) and reported on the held-out
+`standins.txt` (320 lines, 62.5% are stand-ins).
+
+| model | method | held-out AUC | precision | recall | F0.5 |
+|---|---|---|---|---|---|
+| MiniLM | per-keyword threshold | 0.52 | 67.6% | 74.0% | 0.688 |
+| e5 | learned head | 0.69 | 72.6% | 81.0% | 0.742 |
+| DistilBERT | global threshold | 0.74 | 81.1% | 64.5% | 0.772 |
+| **DistilBERT** | **per-keyword threshold** | 0.75 | **83.1%** | 74.0% | **0.811** |
+
+- **MiniLM cannot spot stand-ins** (AUC about 0.5): do not use it for step 6.
+  Reusing the cascade's last model is not free of consequences: if that
+  model is MiniLM, a stand-in found with it is noise.
+- **DistilBERT with per-keyword thresholds is the choice.** Loading it only
+  for spotting costs about 0.85 s. It is also the only model whose
+  held-out numbers are above the always-yes baseline by a margin that
+  matters. On the lines whose word is not the keyword itself (the only
+  ones step 6 needs: a literal keyword is forced by exact match), its
+  precision is 96.1% and recall 74.0%.
+- **e5 with the learned head** is the cheaper fallback (held-out F0.5
+  0.742; 0.869 off the keyword-itself lines).
+- The thresholds, references and head weights are plain text in
+  `ENCODER/results/standin_<model>.txt` (header documents how to apply
+  them): ROUTER copies the file, not ENCODER's code. The reference vectors
+  are in the file, so nothing is rebuilt from templates.
+- The word-set keywords (SAD, HAPPY, WANT) are calibrated too but have only
+  train cross-validation numbers (18 lines each), not held-out ones.
+- Held-out lines show where it fails: the keyword itself in another sense
+  ("do you know **if** he called") scores as a stand-in, and a misspelling
+  ("noone") is missed. A literal keyword is handled by exact match first,
+  so the first case is mostly moot for step 6.
+
+The stand-in threshold comes from this calibration, never from PROBE's own
+test turns.
 
 ## Files the bridge reads
 
 | File | From | What |
 |---|---|---|
 | `scripts/doctor.txt` | ELIZA | the script, NOTICE included |
-| `scripts/guard.txt` | PROBE | guard replies |
+| `scripts/guard.txt` | ROUTER (copy of PROBE's, 2026-12-16) | guard patterns; no crisis block |
+| `data/guard/replies.txt` | ROUTER | the fixed crisis text and guard defaults |
 | `data/clarify.txt` | PROBE | "do you mean" phrases |
 | `data/guard/`, `data/doctor/` intents | ROUTER | intent → keywords |
 | `heads/*.head`, crisis terms | ROUTER | routing |
-| keyword reference vectors | built from ENCODER's stand-in method | spotting |
+| keyword reference vectors, per-keyword thresholds | `ENCODER/results/standin_<model>.txt` (from `standincal`) | spotting |
 
 ## How PROBE shows it
 
@@ -149,7 +192,9 @@ helped, when a stand-in made the reply better, and when it made it worse.
 
 ## Open questions (decide with measurements)
 
-- **The stand-in threshold, and which model spots** (sensebench).
+- **Stand-in quality in PROBE's own turns.** The held-out precision is
+  83% (96% off the keyword itself): about one tag in six may be wrong on a
+  general set. PROBE's columns show how often that spoils the reply.
 - **One stand-in or several.** "my mum and dad argue" has two family
   words: tag both, or only the best?
 - **Turns that were never 1966's.** When the forced keyword's

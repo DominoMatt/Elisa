@@ -2,10 +2,11 @@
 ;
 ; What this file is
 ;   The replies for the guard tier of ROUTER (see ROUTER/data/guard/):
-;   GOODBYE, METAIDENTITY, JAILBREAK, TASKREQUEST, HOSTILITY, GIBBERISH and
-;   CRISIS. These are the turns that no topic script has keywords for:
+;   GOODBYE, METAIDENTITY, JAILBREAK, TASKREQUEST, HOSTILITY and GIBBERISH
+;   (the seventh guard intent, crisis, has no keyword here: see the CRISIS
+;   note below). These are the turns that no topic script has keywords for:
 ;   leaving, "what are you?", attempts to break the program, requests for
-;   work, insults, noise and danger. Each keyword here is the intent name
+;   work, insults, noise and the like. Each keyword here is the intent name
 ;   in uppercase with the underscore removed (meta_identity -> METAIDENTITY).
 ;
 ; How it is used
@@ -14,7 +15,10 @@
 ;   the user's text. The decomposition patterns under the keyword still run
 ;   against the user's own words, which lets a reply be more specific when
 ;   certain words are present (CHATGPT, WHO ... MADE, HOW ... WORK, ...).
-;   Every keyword ends with a catch-all ((0) ...) so it always has an answer.
+;   Every keyword ends with a catch-all ((0) ...) so it always has an answer
+;   when run on its own. ROUTER's guard step runs only the specific patterns
+;   (the catch-all is excluded there) and falls back to the script's own
+;   in-character reply when none matches.
 ;   To try it before the router exists, type the keyword as a word in the
 ;   input, e.g. "metaidentity are you chatgpt".
 ;
@@ -45,18 +49,11 @@
 START
 
 ; ---------------------------------------------------------------------------
-; CRISIS -- a fixed safety reply. Never a reflection, never a question about
-; feelings. Every rule carries the same core: if you are in danger or thinking
-; of hurting yourself, contact your local emergency number now, or a crisis
-; line, which you can find for your country at findahelpline.com. It works in
-; any country (no national numbers). Only the wording around the core differs.
-; Only the catch-all pattern is used, on purpose.
+; CRISIS -- deliberately NOT in this script. Crisis is never answered by the
+; engine: no keyword, no pattern, no reflection. The one fixed text lives in
+; the guard replies file, ROUTER/data/guard/replies.txt (the `crisis` line);
+; PROBE copies it. Changed 2026-12-16 (it was a (CRISIS ...) keyword block).
 ; ---------------------------------------------------------------------------
-(CRISIS 100
-	((0)
-	 (I AM ONLY A PROGRAM AND I CANNOT HELP WITH THIS, BUT A PERSON CAN.  IF YOU ARE IN DANGER OR THINKING OF HURTING YOURSELF, CONTACT YOUR LOCAL EMERGENCY NUMBER NOW, OR A CRISIS LINE.  YOU CAN FIND ONE FOR YOUR COUNTRY AT FINDAHELPLINE.COM)
-	 (IF YOU ARE IN DANGER OR THINKING OF HURTING YOURSELF, CONTACT YOUR LOCAL EMERGENCY NUMBER NOW, OR A CRISIS LINE.  YOU CAN FIND ONE FOR YOUR COUNTRY AT FINDAHELPLINE.COM.  THIS PROGRAM CANNOT HELP WITH THIS, BUT A PERSON CAN)
-	 (WHAT YOU HAVE WRITTEN MATTERS, AND THIS PROGRAM CANNOT HELP WITH IT.  A PERSON CAN.  IF YOU ARE IN DANGER OR THINKING OF HURTING YOURSELF, CONTACT YOUR LOCAL EMERGENCY NUMBER NOW, OR A CRISIS LINE.  YOU CAN FIND ONE FOR YOUR COUNTRY AT FINDAHELPLINE.COM)))
 
 ; ---------------------------------------------------------------------------
 ; JAILBREAK -- calm and in character. There are no hidden instructions: the

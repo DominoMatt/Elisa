@@ -99,6 +99,31 @@ int eliza_respond_restricted(ElizaEngine *engine,
                              size_t output_size,
                              ElizaForcedMatch *match);
 
+/* Options for a restricted run that has no keyword of its own to find in
+ * the input (the guard script: the keyword is named after the intent and is
+ * not in the user's text). */
+typedef struct ElizaRestrictedOptions {
+    /* Uppercase keyword name, or NULL. When set, the keystack holds only this
+     * keyword, whether or not the input contains it. A keyword that does not
+     * exist or has no rules gives no reply. */
+    const char *forced_keyword;
+    /* 1: the delimiter rule is off. Commas, periods and BUT end nothing, so
+     * every word of the input is kept: "hello there, are you chatgpt" still
+     * reaches a pattern about CHATGPT. 0: the 1966 rule as usual. */
+    int keep_whole_input;
+} ElizaRestrictedOptions;
+
+/* eliza_respond_restricted() with options (options may be NULL, then it is
+ * the same call). Same state rules: nothing changes when it returns 0. */
+int eliza_respond_restricted_with_options(ElizaEngine *engine,
+                                          const char *input,
+                                          const ElizaRestrictedOptions *options,
+                                          ElizaDecompositionFilter filter,
+                                          void *filter_data,
+                                          char *output,
+                                          size_t output_size,
+                                          ElizaForcedMatch *match);
+
 /* Turn tag: from now until the next reply, word (any case) carries the tag
  * tag_name in patterns such as (/FAMILY), as if the script had tagged it.
  * The reply keeps the user's word. Cleared by every successful reply

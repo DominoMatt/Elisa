@@ -44,6 +44,7 @@
 #define GUARD_FOLDER "guard"
 #define ELIZA_SCRIPT_FOLDER "scripts"
 #define ELIZA_SCRIPT_EXTENSION ".txt"
+#define GUARD_SCRIPT_NAME "guard"
 #define INTENTS_FILE "intents.txt"
 #define MAP_FILE "eliza_map.txt"
 #define TRAIN_FILE "train.txt"
@@ -1754,21 +1755,31 @@ static int command_route(const Options *options)
 /* reply                                                                */
 /* ------------------------------------------------------------------ */
 
-/* Loads data/guard/replies.txt and data/SCRIPT/replies.txt. baseline may be
+/* Loads data/guard/replies.txt, data/SCRIPT/replies.txt and scripts/guard.txt. baseline may be
  * NULL (then the ELIZA steps are off). */
 static int load_reply_context(const Options *options, const IntentTable *table, const Baseline *baseline,
                               ReplyContext *context)
 {
     char guard_path[PATH_SIZE];
     char script_path[PATH_SIZE];
+    char guard_script_path[PATH_SIZE];
     char error_text[REPLY_ERROR_TEXT_SIZE];
+    size_t guard_script_path_length;
 
+    guard_script_path_length = strlen(ELIZA_SCRIPT_FOLDER) + strlen(GUARD_SCRIPT_NAME)
+                               + strlen(ELIZA_SCRIPT_EXTENSION) + 2;
+    if (guard_script_path_length > sizeof(guard_script_path)) {
+        fprintf(stderr, "the guard script path is too long\n");
+        return 0;
+    }
+    sprintf(guard_script_path, "%s/%s%s", ELIZA_SCRIPT_FOLDER, GUARD_SCRIPT_NAME, ELIZA_SCRIPT_EXTENSION);
     if (!tier_path(options, 1, REPLIES_FILE, guard_path, sizeof(guard_path))
         || !tier_path(options, 0, REPLIES_FILE, script_path, sizeof(script_path))) {
         fprintf(stderr, "the replies path is too long\n");
         return 0;
     }
-    if (!reply_context_load(context, table, baseline, guard_path, script_path, error_text, sizeof(error_text))) {
+    if (!reply_context_load(context, table, baseline, guard_path, script_path, guard_script_path, error_text,
+                           sizeof(error_text))) {
         fprintf(stderr, "%s\n", error_text);
         return 0;
     }
@@ -2096,6 +2107,7 @@ static int command_replyeval(const Options *options)
     printf("script %s: %lu test examples from %s\n", options->script_name, (unsigned long)test_set.count,
            source_path);
     printf("steps: eliza = ELIZA as is, forced = forced keyword, standin = stand-in tag (not built, always 0),\n");
+    printf("       guard_script = a specific pattern of scripts/guard.txt (guard intents),\n");
     printf("       intent_reply = reply from the data files, crisis = the fixed safety reply\n");
 
     if (baseline_status > 0) {
