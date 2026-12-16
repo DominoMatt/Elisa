@@ -12,6 +12,7 @@
 #include "memory_gate.h"
 #include "model_session.h"
 #include "sensebench.h"
+#include "standincal.h"
 #include "tensor_ops.h"
 
 #define DEFAULT_PROFILE_PATH "models.txt"
@@ -21,6 +22,10 @@
 #define DEFAULT_SENSES_PATH "data/senses.txt"
 #define DEFAULT_STANDINS_PATH "data/standins.txt"
 #define DEFAULT_TEMPLATES_PATH "data/templates.txt"
+#define DEFAULT_TEMPLATES_EXTRA_PATH "data/templates_extra.txt"
+#define DEFAULT_TRAIN_PATH "data/standins_train.txt"
+#define DEFAULT_RESULTS_DIR "results"
+#define DEFAULT_CACHE_DIR "build"
 #define ALL_MODELS_NAME "all"
 #define MS_PER_SECOND 1000.0
 
@@ -46,9 +51,13 @@ typedef struct {
     const char *senses_path;
     const char *standins_path;
     const char *templates_path;
+    const char *templates_extra_path;
+    const char *train_path;
+    const char *results_dir;
+    int refresh_cache;
     unsigned long min_free_mb;        /* 0: default threshold */
     int similar_mode;
-    const char *command;              /* NULL, "sense", "sensebench" or "bench" */
+    const char *command;              /* NULL, "sense", "sensebench", "standincal" or "bench" */
     const char *bench_child_name;     /* hidden flag, set by bench */
     const char **texts;
     size_t text_count;
@@ -61,6 +70,8 @@ static void print_usage(const char *program_name)
     printf("       %s --model NAME --similar \"text A\" \"text B\" ...\n", program_name);
     printf("       %s sense\n", program_name);
     printf("       %s sensebench [--model NAME|all] [--senses PATH] [--standins PATH] [--templates PATH]\n", program_name);
+    printf("       %s standincal [--model NAME|all] [--train PATH] [--standins PATH] [--templates PATH]\n", program_name);
+    printf("                    [--templates-extra PATH] [--results DIR] [--refresh]\n");
     printf("       %s bench\n", program_name);
     printf("\n");
     printf("A transformer encoder run straight from safetensors files.\n");
@@ -77,6 +88,7 @@ static void print_usage(const char *program_name)
     printf("\n");
     printf("Commands:\n");
     printf("  sense              Firth's \"company it keeps\": contextual vs static vectors for \"bank\" and \"bat\"\n");
+    printf("  standincal         calibrate stand-in thresholds and a small head on data/standins_train.txt, report on data/standins.txt\n");
     printf("  sensebench         word-sense and stand-in benchmark (data/senses.txt, data/standins.txt), all models or one\n");
     printf("  bench              load time, encode time and peak memory of each model\n");
 }
@@ -109,6 +121,9 @@ static int option_needs_value(const char *argument)
            || strcmp(argument, "--senses") == 0
            || strcmp(argument, "--standins") == 0
            || strcmp(argument, "--templates") == 0
+           || strcmp(argument, "--templates-extra") == 0
+           || strcmp(argument, "--train") == 0
+           || strcmp(argument, "--results") == 0
            || strcmp(argument, "--min-free-mb") == 0
            || strcmp(argument, BENCH_CHILD_FLAG) == 0;
 }
@@ -128,6 +143,12 @@ static int apply_option_value(Options *options, const char *argument, const char
         options->standins_path = value;
     } else if (strcmp(argument, "--templates") == 0) {
         options->templates_path = value;
+    } else if (strcmp(argument, "--templates-extra") == 0) {
+        options->templates_extra_path = value;
+    } else if (strcmp(argument, "--train") == 0) {
+        options->train_path = value;
+    } else if (strcmp(argument, "--results") == 0) {
+        options->results_dir = value;
     } else if (strcmp(argument, BENCH_CHILD_FLAG) == 0) {
         options->bench_child_name = value;
     } else if (!parse_whole_number(value, MAX_MIN_FREE_MB, &options->min_free_mb)) {
@@ -149,6 +170,9 @@ static int parse_arguments(int argument_count, char **arguments, Options *option
     options->senses_path = DEFAULT_SENSES_PATH;
     options->standins_path = DEFAULT_STANDINS_PATH;
     options->templates_path = DEFAULT_TEMPLATES_PATH;
+    options->templates_extra_path = DEFAULT_TEMPLATES_EXTRA_PATH;
+    options->train_path = DEFAULT_TRAIN_PATH;
+    options->results_dir = DEFAULT_RESULTS_DIR;
     options->program_name = arguments[0];
     options->texts = (const char **)calloc((size_t)argument_count + 1, sizeof(const char *));
     if (options->texts == NULL) {
@@ -165,6 +189,8 @@ static int parse_arguments(int argument_count, char **arguments, Options *option
         }
         if (strcmp(argument, "--similar") == 0) {
             options->similar_mode = 1;
+        } else if (strcmp(argument, "--refresh") == 0) {
+            options->refresh_cache = 1;
         } else if (option_needs_value(argument)) {
             if (index + 1 >= argument_count) {
                 fprintf(stderr, "%s needs a value\n", argument);
@@ -178,7 +204,7 @@ static int parse_arguments(int argument_count, char **arguments, Options *option
             fprintf(stderr, "unknown option: %s\n", argument);
             return -1;
         } else if (options->command == NULL && options->text_count == 0
-                   && (strcmp(argument, "sense") == 0 || strcmp(argument, "sensebench") == 0
+                   && (strcmp(argument, "sense") == 0 || strcmp(argument, "sensebench") == 0 || strcmp(argument, "standincal") == 0
                        || strcmp(argument, "bench") == 0)) {
             options->command = argument;
         } else {
@@ -720,6 +746,24 @@ static int run_sensebench_command(const Options *options, const ProfileTable *ta
     return sensebench_run(&config, table);
 }
 
+static int run_standincal_command(const Options *options, const ProfileTable *table)
+{
+    StandinCalConfig config;
+    int all_models = !options->model_given || strcmp(options->model_name, ALL_MODELS_NAME) == 0;
+
+    memset(&config, 0, sizeof(config));
+    config.model_name = all_models ? NULL : options->model_name;
+    config.train_path = options->train_path;
+    config.standins_path = options->standins_path;
+    config.templates_path = options->templates_path;
+    config.templates_extra_path = options->templates_extra_path;
+    config.results_dir = options->results_dir;
+    config.cache_dir = DEFAULT_CACHE_DIR;
+    config.min_free_mb = options->min_free_mb;
+    config.refresh_cache = options->refresh_cache;
+    return standincal_run(&config, table);
+}
+
 static int run_with_options(const Options *options)
 {
     ProfileTable table;
@@ -736,6 +780,9 @@ static int run_with_options(const Options *options)
     }
     if (options->command != NULL && strcmp(options->command, "sensebench") == 0) {
         return run_sensebench_command(options, &table);
+    }
+    if (options->command != NULL && strcmp(options->command, "standincal") == 0) {
+        return run_standincal_command(options, &table);
     }
     if (options->command != NULL && strcmp(options->command, "bench") == 0) {
         return run_bench(options, &table);

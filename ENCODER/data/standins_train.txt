@@ -1,0 +1,579 @@
+# standins_train.txt -- calibration data for the stand-in test (training side).
+#
+# Purpose: these lines are used to set the thresholds that decide when a word
+# "stands in" for one of ELIZA's DOCTOR keywords (for example "mum" playing
+# MOTHER's role in "my mum never listens to me"). They are written
+# independently of standins.txt, which is the held-out test set: this file
+# was made without looking at that one, so the two share no sentences by
+# design. Nothing here is scored; it is only used to choose thresholds.
+#
+# Format, one example per line, four TAB-separated fields:
+#   KEYWORD <TAB> role <TAB> word <TAB> sentence
+# KEYWORD is a DOCTOR keyword, a tag (/FAMILY, /BELIEF) or the first word of
+# a word set used by a DOCTOR pattern (SAD, HAPPY, WANT). role is `standin`
+# (the word plays the keyword's role in this sentence) or `not` (it does
+# not: the same word in another sense, a related word with a different role,
+# or another family member for the single family keywords). The word appears
+# exactly once in the sentence as a whole word, and it is never the keyword
+# itself, nor a member of the tag or word set.
+# Each keyword has 10 standin lines and 8 not lines.
+# Lines starting with # and blank lines are ignored.
+
+/FAMILY	standin	stepdad	My stepdad never really liked me when I was growing up
+/FAMILY	standin	grandma	my grandma calls me every sunday after church
+/FAMILY	standin	uncle	My uncle drank too much at the wedding again
+/FAMILY	standin	fiance	my fiance wants us to move back to his hometown
+/FAMILY	standin	kids	My kids stay up way too late on school nights
+/FAMILY	standin	sibling	my younger sibling keeps borrowing my stuff without asking
+/FAMILY	standin	cousin	My cousin and I used to fight about everything
+/FAMILY	standin	parents	my parents are getting divorced and I do not know what to say
+/FAMILY	standin	nephew	My nephew just started kindergarten and cries every morning
+/FAMILY	standin	bro	my bro texted me last night and we talked for hours
+/FAMILY	not	boss	My boss yells at me in every single meeting
+/FAMILY	not	neighbor	my neighbor keeps parking in front of my driveway
+/FAMILY	not	pop	I heard a loud pop coming from under the hood
+/FAMILY	not	pa	We drove through PA on the way to New York
+/FAMILY	not	nan	The function returns nan when you divide zero by zero
+/FAMILY	not	uncle	He pinned me down until I finally yelled uncle
+/FAMILY	not	kid	I kid you not, the line was two hours long
+/FAMILY	not	friend	my best friend moved to another city last year
+/BELIEF	standin	reckon	i reckon it will rain before we get home
+/BELIEF	standin	suppose	I suppose he was just trying to be nice to me
+/BELIEF	standin	guess	i guess she did not want to upset me
+/BELIEF	standin	figure	I figure they will call us back by tomorrow
+/BELIEF	standin	assume	i assume you already heard about the new schedule
+/BELIEF	standin	sense	I sense that something is wrong between my friends
+/BELIEF	standin	imagine	i imagine he was pretty angry when he found out
+/BELIEF	standin	suspect	I suspect my coworkers talk about me behind my back
+/BELIEF	standin	expect	i expect the answer will be no again this year
+/BELIEF	standin	gather	I gather the meeting got moved to friday afternoon
+/BELIEF	not	guess	guess who I ran into at the store today
+/BELIEF	not	figure	she has a great figure in that red dress
+/BELIEF	not	said	she said it would rain tomorrow
+/BELIEF	not	sense	that explanation makes no sense to me at all
+/BELIEF	not	suspect	the police arrested a suspect near the bank last night
+/BELIEF	not	gather	we gather at the park every sunday morning
+/BELIEF	not	bet	I placed a bet on the horse race
+/BELIEF	not	heard	I heard the neighbors arguing again last night
+SAD	standin	miserable	i am miserable at my new job and everyone can tell
+SAD	standin	gloomy	I have been feeling gloomy ever since the weather turned
+SAD	standin	down	I feel really down today and I am not sure why
+SAD	standin	low	i am feeling pretty low after the news from home
+SAD	standin	blue	I have been blue all week since my friend moved away
+SAD	standin	wretched	i feel wretched about how the party ended last night
+SAD	standin	crushed	I was crushed when they picked someone else for the team
+SAD	standin	glum	i am so glum today that I barely said a word at lunch
+SAD	standin	gutted	honestly I am gutted that the trip got cancelled
+SAD	standin	heartbroken	I am heartbroken that my best friend stopped speaking to me
+SAD	not	down	Please put the box down on the kitchen table
+SAD	not	blue	The sky was a deep blue this morning
+SAD	not	low	The ceiling in the basement is far too low
+SAD	not	crushed	The truck crushed the old car like it was a toy
+SAD	not	gutted	He gutted the fish before putting it in the pan
+SAD	not	angry	I am so angry at my landlord right now
+SAD	not	tired	i am really tired after that long drive
+SAD	not	nervous	I am nervous about my exam tomorrow
+HAPPY	standin	thrilled	I am thrilled that we finally got the keys to the house
+HAPPY	standin	cheerful	i feel cheerful today because the sun is out again
+HAPPY	standin	delighted	I am delighted to say that I passed my driving test
+HAPPY	standin	content	i am content with how things turned out this year
+HAPPY	standin	upbeat	I am feeling upbeat about the new job starting monday
+HAPPY	standin	overjoyed	i was overjoyed when my friend told me the news
+HAPPY	standin	pleased	I am really pleased with how the garden turned out
+HAPPY	standin	joyful	i feel joyful whenever the whole team gets together
+HAPPY	standin	stoked	I am so stoked for the concert this weekend
+HAPPY	standin	chuffed	i am dead chuffed that everyone came to my party
+HAPPY	not	content	The content of that email was mostly about pricing
+HAPPY	not	upbeat	The band played an upbeat song to finish the show
+HAPPY	not	great	The Great Wall of China is thousands of miles long
+HAPPY	not	stoked	He stoked the fire with a long iron poker
+HAPPY	not	angry	i am angry that nobody told me about the change
+HAPPY	not	bored	I am bored out of my mind at work today
+HAPPY	not	worried	i am worried about my exam results
+HAPPY	not	tired	I am too tired to cook anything tonight
+WANT	standin	crave	i crave something sweet after dinner every night
+WANT	standin	desire	I desire a quieter life away from the city
+WANT	standin	long	i long to see my old friends again
+WANT	standin	yearn	I yearn for a place that feels like home
+WANT	standin	require	i require a lot more sleep than my friends do
+WANT	standin	fancy	I fancy a long walk by the river tonight
+WANT	standin	hanker	i hanker after the simple life of my childhood
+WANT	standin	covet	I covet my neighbor's quiet life in the countryside
+WANT	standin	like	i would like a little more time to think about it
+WANT	standin	hunger	I hunger for some real change in my daily routine
+WANT	not	long	The line at the bank was very long this morning
+WANT	not	like	I like pizza on fridays after work
+WANT	not	require	The rules require a signature on every form
+WANT	not	fancy	We went to a fancy restaurant for our anniversary
+WANT	not	hope	i hope the train is on time today
+WANT	not	love	I love my garden in the spring
+WANT	not	enjoy	i enjoy a quiet walk in the evening
+WANT	not	hate	I hate waking up early on cold mornings
+MOTHER	standin	mum	my mum never listens to anything I say
+MOTHER	standin	mom	My mom called me three times before lunch today
+MOTHER	standin	mommy	i still call my mommy when I am scared
+MOTHER	standin	mama	My mama raised four kids on her own
+MOTHER	standin	mummy	my mummy makes the best soup when I am ill
+MOTHER	standin	stepmom	My stepmom and I get along better these days
+MOTHER	standin	ma	my ma is coming to visit for the whole month
+MOTHER	standin	mam	My mam still irons my shirts when I go home
+MOTHER	standin	momma	my momma always said money cannot buy happiness
+MOTHER	standin	parent	My parent was never around much when I was a kid
+MOTHER	not	mum	Keep mum about the surprise party until saturday
+MOTHER	not	ma	She has an MA in history from a good school
+MOTHER	not	mom	The mom and pop shop down the street finally closed
+MOTHER	not	mama	mama mia, that pizza smells amazing
+MOTHER	not	dad	My dad never listens to anything I say
+MOTHER	not	sister	my sister borrowed my car without asking again
+MOTHER	not	aunt	My aunt sends me a card every year
+MOTHER	not	boss	my boss never listens to anything I say
+FATHER	standin	dad	my dad fixed every bike I ever owned
+FATHER	standin	daddy	My daddy taught me how to drive when I was twelve
+FATHER	standin	pa	my pa worked in the mines for forty years
+FATHER	standin	papa	My papa never says I love you but he shows it
+FATHER	standin	stepdad	my stepdad took me fishing every summer when I was small
+FATHER	standin	pops	My pops is retiring next spring after thirty years
+FATHER	standin	pop	my pop taught me everything I know about cars
+FATHER	standin	pappy	My pappy used to sing to me before bed
+FATHER	standin	da	my da still waits up for me when I come home late
+FATHER	standin	parent	My parent worked nights so I hardly ever saw him
+FATHER	not	pa	I drove from Ohio to PA in one day
+FATHER	not	pop	I heard a loud pop under the hood of the car
+FATHER	not	da	The DA announced charges against the mayor today
+FATHER	not	daddy	There is a daddy longlegs in the corner of the bathroom
+FATHER	not	mom	My mom fixed every bike I ever owned
+FATHER	not	brother	my brother taught me how to drive when I was twelve
+FATHER	not	coach	My coach never says well done but he shows it
+FATHER	not	uncle	my uncle took me fishing every summer when I was small
+SISTER	standin	sis	my sis borrowed my jacket and never gave it back
+SISTER	standin	sis	I texted my sis about the wedding plans last night
+SISTER	standin	sibling	my sibling and I have not spoken since last summer
+SISTER	standin	sibling	My younger sibling always gets more attention than I do
+SISTER	standin	stepsister	my stepsister and I share a room at the lake house
+SISTER	standin	twin	My twin finishes my sentences and it drives me crazy
+SISTER	standin	twin	i am meeting my twin for lunch downtown today
+SISTER	standin	sib	my sib never calls unless she needs something
+SISTER	standin	sista	My sista and I used to braid each other's hair
+SISTER	standin	siblings	my older siblings never include me in anything
+SISTER	not	dorm	She moved into a dorm room at the university
+SISTER	not	nun	a nun taught my art class many years ago
+SISTER	not	brother	My brother borrowed my jacket and never gave it back
+SISTER	not	mother	my mother borrowed my jacket and never gave it back
+SISTER	not	cousin	My cousin lives two streets away from us
+SISTER	not	friend	my friend texted me about the wedding plans last night
+SISTER	not	roommate	My roommate never does the dishes
+SISTER	not	girl	that girl at the bus stop looks lost
+BROTHER	standin	bro	my bro never calls unless he needs money
+BROTHER	standin	bruv	I texted my bruv about the football last night
+BROTHER	standin	sibling	My sibling and I have not spoken since last summer
+BROTHER	standin	sibling	my little sibling always gets the bigger slice of cake
+BROTHER	standin	stepbrother	My stepbrother and I share a room at the lake house
+BROTHER	standin	twin	my twin finishes my sentences and it drives me crazy
+BROTHER	standin	twin	I am meeting my twin for lunch downtown today
+BROTHER	standin	sib	My sib borrowed my headphones and lost them
+BROTHER	standin	brotha	my brotha taught me how to throw a curveball
+BROTHER	standin	bubba	My bubba and I fought over the remote all weekend
+BROTHER	not	bro	hey bro, nice shirt, where did you get it
+BROTHER	not	bubba	Bubba Gump shrimp is my favorite restaurant
+BROTHER	not	monk	the monk at the temple taught me to meditate
+BROTHER	not	sister	My sister never calls unless she needs money
+BROTHER	not	father	my father taught me how to throw a curveball
+BROTHER	not	friend	My friend and I fought over the remote all weekend
+BROTHER	not	cousin	my cousin lent me his headphones and never got them back
+BROTHER	not	roommate	My roommate eats my food and never says thanks
+WIFE	standin	missus	my missus thinks I work too much these days
+WIFE	standin	missis	My missis is out with her friends tonight
+WIFE	standin	spouse	my spouse and I argue about money every single week
+WIFE	standin	spouse	I hardly see my spouse since the new shift started
+WIFE	standin	partner	My partner wants to move to the coast next year
+WIFE	standin	fiancee	my fiancee is still picking out the flowers for us
+WIFE	standin	bride	My bride to be wants a small wedding by the lake
+WIFE	standin	wifey	wifey says I snore like a tractor at night
+WIFE	standin	mrs	The mrs is out of town for the whole weekend
+WIFE	standin	lady	my lady got me a watch for our anniversary
+WIFE	not	bride	the bride wore a long white dress at the ceremony
+WIFE	not	partner	My business partner owes me a lot of money
+WIFE	not	lady	The lady at the bakery gave me a free cookie
+WIFE	not	mrs	Mrs Smith taught our class chemistry for years
+WIFE	not	husband	my husband thinks I work too much these days
+WIFE	not	sister	My sister and I argue about money every single week
+WIFE	not	colleague	my colleague wants to move to the coast next year
+WIFE	not	neighbor	My neighbor is out of town for the whole weekend
+HUSBAND	standin	hubby	my hubby thinks I spend too much on shoes
+HUSBAND	standin	hubs	My hubs snores like a freight train every night
+HUSBAND	standin	spouse	my spouse and I argue about the dishes every single week
+HUSBAND	standin	spouse	I hardly see my spouse since his new job started
+HUSBAND	standin	partner	My partner wants to move to the coast next year
+HUSBAND	standin	fiance	my fiance is still choosing the music for our wedding
+HUSBAND	standin	groom	My groom to be wants a small wedding by the lake
+HUSBAND	standin	mr	my mr is out of town for the whole weekend
+HUSBAND	standin	man	My man got me a watch for our anniversary
+HUSBAND	standin	bloke	my bloke cooks dinner every night after work
+HUSBAND	not	groom	the groom wore a grey suit at the ceremony
+HUSBAND	not	man	A man on the bus kept staring at me
+HUSBAND	not	mr	Mr Jones taught our class chemistry for years
+HUSBAND	not	partner	my business partner owes me a lot of money
+HUSBAND	not	wife	My wife thinks I spend too much on shoes
+HUSBAND	not	son	my son snores like a freight train every night
+HUSBAND	not	coworker	My coworker wants to move to the coast next year
+HUSBAND	not	landlord	my landlord is out of town for the whole weekend
+SON	standin	boy	my boy starts high school in september and I am nervous
+SON	standin	lad	My lad scored two goals in the match on saturday
+SON	standin	kid	my kid refuses to eat anything green these days
+SON	standin	junior	My junior just got his driving permit last week
+SON	standin	stepson	my stepson and I finally went fishing together
+SON	standin	child	My only child is leaving for college this fall
+SON	standin	firstborn	my firstborn took his first steps this morning
+SON	standin	toddler	My toddler threw his dinner on the floor again
+SON	standin	teenager	my teenager has not talked to me in days
+SON	standin	baby	My baby boy is already taller than me
+SON	not	boy	The boy next door plays loud music every night
+SON	not	kid	I kid you not, the whole room went silent
+SON	not	junior	My junior year of college was the hardest one
+SON	not	baby	the baby carrots are on sale this week
+SON	not	daughter	My daughter starts high school in september and I am nervous
+SON	not	nephew	my nephew scored two goals in the match on saturday
+SON	not	student	My student refuses to read anything on the list
+SON	not	father	my father is leaving for a trip this fall
+DAUGHTER	standin	girl	my girl starts high school in september and I am nervous
+DAUGHTER	standin	munchkin	My munchkin drew a picture of our whole family today
+DAUGHTER	standin	lass	my lass just won the spelling competition at school
+DAUGHTER	standin	kid	My kid refuses to wear anything but pink
+DAUGHTER	standin	princess	my princess lost her first tooth this morning
+DAUGHTER	standin	stepdaughter	My stepdaughter and I finally went shopping together
+DAUGHTER	standin	child	my only child is leaving for college this fall
+DAUGHTER	standin	baby	My baby girl is already learning to read
+DAUGHTER	standin	teenager	my teenager has not talked to me in days
+DAUGHTER	standin	toddler	My toddler splashed water all over the bathroom floor
+DAUGHTER	not	girl	The girl at the cafe handed me the wrong order
+DAUGHTER	not	princess	the princess in the movie lived in a castle
+DAUGHTER	not	kid	The kid goat at the petting zoo chewed my sleeve
+DAUGHTER	not	baby	We bought baby shampoo and diapers at the store
+DAUGHTER	not	son	my son starts high school in september and I am nervous
+DAUGHTER	not	niece	My niece just won the spelling competition at school
+DAUGHTER	not	student	my student refuses to wear anything but pink
+DAUGHTER	not	neighbor	My neighbor is leaving for college this fall
+CHILDREN	standin	kids	my kids never stop fighting over the television
+CHILDREN	standin	tots	I worry about my tots when they walk home alone
+CHILDREN	standin	kiddos	My kiddos start school again next week
+CHILDREN	standin	offspring	my offspring eat everything in the fridge by noon
+CHILDREN	standin	youngsters	My youngsters are always full of energy at dawn
+CHILDREN	standin	babies	my babies are growing up so fast
+CHILDREN	standin	toddlers	My toddlers wake me up at five every morning
+CHILDREN	standin	teens	my teens barely talk to me anymore
+CHILDREN	standin	grandkids	My grandkids visit every summer and stay for weeks
+CHILDREN	standin	brood	my brood is loud but I love every one of them
+CHILDREN	not	kids	The kids at the park were really loud today
+CHILDREN	not	brood	I tend to brood over small mistakes for days
+CHILDREN	not	teens	I moved out of my parents house in my late teens
+CHILDREN	not	students	My students never stop fighting over the television
+CHILDREN	not	pets	my pets wake me up at five every morning
+CHILDREN	not	nieces	My nieces visit every summer and stay for weeks
+CHILDREN	not	parents	my parents barely talk to me anymore
+CHILDREN	not	dogs	My dogs eat everything in the kitchen by noon
+ALWAYS	standin	constantly	he constantly interrupts me when I try to talk
+ALWAYS	standin	continually	My roommate continually leaves dishes in the sink
+ALWAYS	standin	perpetually	she perpetually complains about the same thing
+ALWAYS	standin	invariably	He invariably shows up late to every meeting
+ALWAYS	standin	nonstop	my phone buzzes nonstop all day long
+ALWAYS	standin	endlessly	They argue endlessly about money and chores
+ALWAYS	standin	repeatedly	my boss repeatedly changes the plan at the last minute
+ALWAYS	standin	consistently	My coworker is consistently late to every meeting
+ALWAYS	standin	incessantly	the neighbors party incessantly every weekend
+ALWAYS	standin	forever	He forever forgets where he put his keys
+ALWAYS	not	nonstop	We took a nonstop flight to Denver on friday
+ALWAYS	not	sometimes	Sometimes I walk to work when the weather is nice
+ALWAYS	not	never	i never eat breakfast before ten
+ALWAYS	not	often	My brother often calls me on sundays
+ALWAYS	not	usually	i usually take the bus to work
+ALWAYS	not	rarely	She rarely complains about anything
+ALWAYS	not	occasionally	I occasionally forget my keys at home
+ALWAYS	not	once	He forgot his keys once last year
+EVERYONE	standin	everybody	everybody at work seems to dislike me
+EVERYONE	standin	everybody	I feel like everybody is laughing at me
+EVERYONE	standin	all	They all think I am making a big mistake
+EVERYONE	standin	people	people always judge me before they know me
+EVERYONE	standin	world	the whole world seems to be against me lately
+EVERYONE	standin	folks	My folks at the office never let me finish a sentence
+EVERYONE	standin	humanity	Sometimes I think humanity just does not care about me
+EVERYONE	standin	society	society expects me to be perfect all the time
+EVERYONE	standin	each	each of them told me I was wrong
+EVERYONE	standin	crowd	the whole crowd laughed at me during my speech
+EVERYONE	not	all	I waited all morning at the bus stop
+EVERYONE	not	world	The World Cup final was on television last night
+EVERYONE	not	each	The tickets cost ten dollars each
+EVERYONE	not	someone	someone at work seems to dislike me
+EVERYONE	not	anyone	Does anyone here know a good dentist
+EVERYONE	not	everything	Everything in the fridge has expired
+EVERYONE	not	everywhere	i looked everywhere for my glasses
+EVERYONE	not	somebody	I think somebody is laughing at me
+NOBODY	standin	noone	noone ever listens to me at home anymore
+NOBODY	standin	noone	I think noone at work even notices when I am gone
+NOBODY	standin	none	None of my friends bothered to call on my birthday
+NOBODY	standin	none	none of them understand what I am going through
+NOBODY	standin	soul	Not a soul came to visit me while I was away
+NOBODY	standin	neither	neither of them bothered to say thank you
+NOBODY	standin	anyone	I cannot talk to anyone about this because they all judge me
+NOBODY	standin	anybody	i do not think anybody here really cares about me
+NOBODY	standin	nary	Nary a person helped me carry the boxes upstairs
+NOBODY	standin	one	not one person showed up to help me move
+NOBODY	not	nothing	Nothing ever seems to go my way lately
+NOBODY	not	everybody	Everybody at work seems to be on holiday this week
+NOBODY	not	somebody	somebody left a package on my doorstep
+NOBODY	not	nowhere	There is nowhere to park near the station
+NOBODY	not	soul	I love soul music on a sunday morning
+NOBODY	not	one	i bought one yesterday at the market
+NOBODY	not	anyone	Do you know anyone who fixes bikes
+NOBODY	not	someone	someone from the office called about the invoice
+ALIKE	standin	similar	my two bosses are really similar in how they treat people
+ALIKE	standin	identical	All the houses on this street look identical to me
+ALIKE	standin	comparable	the two job offers are pretty comparable in every way
+ALIKE	standin	akin	My fears are akin to what my friends go through
+ALIKE	standin	indistinguishable	to me the new songs are indistinguishable from each other
+ALIKE	standin	interchangeable	The men I dated were basically interchangeable in the end
+ALIKE	standin	matching	the twins wore matching coats and were hard to tell apart
+ALIKE	standin	uniform	The buildings here are uniform and boring to look at
+ALIKE	standin	equivalent	to me the two choices feel completely equivalent
+ALIKE	standin	like	They are all just like each other in the end
+ALIKE	not	like	I like pasta more than rice
+ALIKE	not	uniform	The soldiers wore a green uniform with a badge
+ALIKE	not	matching	I am matching the socks from the laundry basket
+ALIKE	not	different	Men and women are so different it hurts
+ALIKE	not	opposite	we have opposite tastes in music
+ALIKE	not	unique	Every snowflake in this photo is unique and beautiful
+ALIKE	not	special	My grandmother has a special recipe for soup
+ALIKE	not	strange	The two houses on this street look strange to me
+SAME	standin	identical	every day at this job feels identical to the last one
+SAME	standin	equal	The two of us got equal shares of the inheritance
+SAME	standin	unchanged	my life has been unchanged for years and I am bored
+SAME	standin	constant	My mood stays constant no matter what happens around me
+SAME	standin	equivalent	to me those two answers are totally equivalent
+SAME	standin	matching	We bought matching shirts for the trip by accident
+SAME	standin	alike	my cousin and I dress alike without even trying
+SAME	standin	routine	work is just routine now and nothing ever changes
+SAME	standin	likewise	I was nervous at first and my friend felt likewise
+SAME	standin	unvarying	my unvarying schedule leaves no room for surprises
+SAME	not	constant	The constant noise outside kept me awake
+SAME	not	matching	I am matching the paint colors for the kitchen wall
+SAME	not	routine	My gym routine has three simple exercises
+SAME	not	different	I tried a different route to work today
+SAME	not	new	i bought a new jacket last week
+SAME	not	other	The other bus was cancelled this morning
+SAME	not	another	i need another coffee before the meeting
+SAME	not	opposite	The shop is on the opposite side of the road
+BECAUSE	standin	since	I stayed home since I was feeling tired
+BECAUSE	standin	as	i left early as it was getting dark outside
+BECAUSE	standin	cause	I skipped class cause I did not feel like going
+BECAUSE	standin	cuz	i cannot go cuz my car broke down again
+BECAUSE	standin	coz	She is upset coz I forgot her birthday
+BECAUSE	standin	cos	i was late cos the bus never came
+BECAUSE	standin	given	I said no given that I had no time
+BECAUSE	standin	seeing	seeing that it was raining we stayed in all day
+BECAUSE	standin	due	I missed the flight due to a traffic jam
+BECAUSE	standin	considering	I am upset considering that he never apologized
+BECAUSE	not	since	I have lived in this town since 2015
+BECAUSE	not	as	she works as a nurse at the local hospital
+BECAUSE	not	cause	The cause of the fire is still unknown
+BECAUSE	not	given	She was given a prize at school
+BECAUSE	not	due	The rent is due on the first of the month
+BECAUSE	not	so	i was tired so I went to bed
+BECAUSE	not	although	Although it rained we still went out
+BECAUSE	not	but	I wanted to go but my car broke down
+DREAM	standin	nightmare	i had a nightmare last night about missing my own graduation
+DREAM	standin	daydream	I spent the whole lesson lost in a daydream about the beach
+DREAM	standin	daydream	My daydream during the meeting felt like a real place
+DREAM	standin	vision	last night I had a weird vision of my old school
+DREAM	standin	fantasy	I had a strange fantasy about flying over the city
+DREAM	standin	reverie	i woke up from a reverie about my childhood home
+DREAM	standin	hallucination	I woke up unsure if it was real or just a hallucination
+DREAM	standin	premonition	last night I had a premonition that I would lose my keys
+DREAM	standin	trance	i fell into a trance and saw my old house again
+DREAM	standin	illusion	It felt like an illusion I saw while half asleep
+DREAM	not	nightmare	The traffic downtown is a nightmare at five o'clock
+DREAM	not	vision	I need new glasses because my vision is blurry
+DREAM	not	fantasy	i am reading a fantasy novel about dragons
+DREAM	not	illusion	The magician performed a clever illusion on stage
+DREAM	not	trance	I like trance music when I go running
+DREAM	not	sleep	i could not sleep at all last night
+DREAM	not	bed	I went to bed early after the long trip
+DREAM	not	goal	my goal is to save money for a house
+REMEMBER	standin	recall	i recall my first day at school like it was yesterday
+REMEMBER	standin	recalled	I recalled the answer just as the test ended
+REMEMBER	standin	recollect	i recollect that we met at a party years ago
+REMEMBER	standin	reminisce	We like to reminisce about our summers at the lake
+REMEMBER	standin	memory	my memory of that night is a little foggy
+REMEMBER	standin	remembered	I remembered his name right after he walked away
+REMEMBER	standin	remembering	i keep remembering the way she laughed at that joke
+REMEMBER	standin	recalling	I spent the evening recalling old holidays with my friends
+REMEMBER	standin	recollection	i have a clear recollection of the house we grew up in
+REMEMBER	standin	retain	I cannot retain anything I read when I am tired
+REMEMBER	not	recall	The car company issued a recall for faulty brakes
+REMEMBER	not	memory	This laptop has sixteen gigabytes of memory
+REMEMBER	not	retain	The dam is built to retain water in the valley
+REMEMBER	not	forget	I always forget where I put my keys
+REMEMBER	not	mention	please do not mention the surprise to anyone
+REMEMBER	not	notice	I did not notice the sign on the door
+REMEMBER	not	learn	i want to learn how to play the guitar
+REMEMBER	not	remind	Please remind me to buy milk on the way home
+COMPUTER	standin	laptop	my laptop crashed again right before I could save my work
+COMPUTER	standin	laptop	I spend all night staring at my laptop screen
+COMPUTER	standin	pc	My pc takes ten minutes to start every morning
+COMPUTER	standin	desktop	i bought a new desktop for gaming last week
+COMPUTER	standin	macbook	My macbook battery dies after an hour
+COMPUTER	standin	notebook	my notebook overheats whenever I open too many tabs
+COMPUTER	standin	chromebook	I do all my homework on a cheap chromebook
+COMPUTER	standin	rig	my rig can run any game on the highest settings
+COMPUTER	standin	workstation	My workstation at the office is slow and noisy
+COMPUTER	standin	mac	i have used a mac for work since college
+COMPUTER	not	mac	I made mac and cheese for dinner last night
+COMPUTER	not	notebook	I wrote the list in my paper notebook
+COMPUTER	not	rig	The oil rig in the North Sea caught fire
+COMPUTER	not	pc	Some people say that joke is not pc anymore
+COMPUTER	not	phone	my phone battery died on the way home
+COMPUTER	not	printer	The printer in the hallway jams every single morning
+COMPUTER	not	television	my television stopped working right before the match
+COMPUTER	not	calculator	I left my calculator at home today
+MACHINE	standin	computer	I do not trust any computer that listens to me
+MACHINE	standin	robot	do you think a robot can really understand people
+MACHINE	standin	device	My device keeps telling me what to do all day
+MACHINE	standin	gadget	that gadget in my kitchen never works properly
+MACHINE	standin	contraption	He built a strange contraption out of old bicycle parts
+MACHINE	standin	apparatus	The apparatus in the lab hums all night long
+MACHINE	standin	engine	my old engine makes a terrible noise when it starts
+MACHINE	standin	appliance	My appliance broke down again right after the warranty ended
+MACHINE	standin	bot	I think I am talking to a bot right now
+MACHINE	standin	computer	are you just a computer pretending to care about me
+MACHINE	not	engine	The search engine gave me nothing useful
+MACHINE	not	device	a literary device like metaphor makes the poem richer
+MACHINE	not	apparatus	The apparatus of government is slow and expensive
+MACHINE	not	human	a human wrote this letter by hand
+MACHINE	not	person	I spoke to a real person on the phone today
+MACHINE	not	tool	He borrowed a tool from the shed
+MACHINE	not	factory	My uncle works at the factory by the river
+MACHINE	not	hammer	She hit the nail with a hammer
+NAME	standin	surname	people always mispronounce my surname at school
+NAME	standin	nickname	My nickname at work is something I would rather forget
+NAME	standin	moniker	i never liked the moniker they gave me in college
+NAME	standin	alias	He signed up under an alias so nobody would know
+NAME	standin	handle	my handle online is something silly from when I was twelve
+NAME	standin	username	I forgot my username and cannot log in again
+NAME	standin	pseudonym	She writes under a pseudonym because she is shy
+NAME	standin	title	My title at the company sounds more important than it is
+NAME	standin	firstname	my firstname is hard for people to spell
+NAME	standin	label	They gave me a label I never asked for
+NAME	not	handle	Hold the handle of the door and pull gently
+NAME	not	title	He won the world title at twenty
+NAME	not	label	She works for a record label in London
+NAME	not	tag	the price tag was still on the jacket
+NAME	not	number	I lost my phone number list
+NAME	not	address	I moved to a new address last month
+NAME	not	age	My age is something I do not share
+NAME	not	birthday	my birthday is next week and I feel old
+SORRY	standin	apologies	my apologies, I did not mean to snap at you
+SORRY	standin	apologize	I apologize for being late to our call
+SORRY	standin	apologise	i apologise for the mess I left in the kitchen
+SORRY	standin	pardon	pardon me, I did not see you standing there
+SORRY	standin	forgive	please forgive me for forgetting your birthday
+SORRY	standin	excuse	Excuse me, I did not mean to bump into you
+SORRY	standin	apology	i owe you an apology for what I said yesterday
+SORRY	standin	regret	I regret shouting at you this morning
+SORRY	standin	oops	oops, I deleted your file by mistake
+SORRY	standin	bad	my bad, I did not mean to ignore your message
+SORRY	not	pardon	The governor decided to pardon the prisoner
+SORRY	not	excuse	That is a poor excuse for being late
+SORRY	not	bad	The weather is bad today
+SORRY	not	thanks	thanks for helping me move last weekend
+SORRY	not	please	Please close the door when you leave
+SORRY	not	congratulations	congratulations on your new job
+SORRY	not	welcome	You are welcome to stay as long as you like
+SORRY	not	grateful	I am grateful for your help with the move
+HELLO	standin	hi	hi there, I wanted to ask you something
+HELLO	standin	hey	hey, how are you doing today
+HELLO	standin	howdy	howdy, it is nice to finally chat with you
+HELLO	standin	greetings	Greetings, I have a question for you
+HELLO	standin	hiya	hiya, do you have a minute to talk
+HELLO	standin	yo	yo, what is up with you tonight
+HELLO	standin	heya	heya, I am new here and a bit lost
+HELLO	standin	sup	sup, I need some advice about something
+HELLO	standin	morning	morning, I hope you slept well
+HELLO	standin	salutations	Salutations, I hope you are well today
+HELLO	not	morning	I woke up early this morning and went for a run
+HELLO	not	welcome	You are welcome to join us for dinner
+HELLO	not	goodbye	goodbye, I have to leave now
+HELLO	not	bye	bye for now, talk to you tomorrow
+HELLO	not	thanks	Thanks for the advice earlier
+HELLO	not	evening	We ate dinner in the evening
+HELLO	not	farewell	We said a long farewell at the station
+HELLO	not	please	please give me some advice about something
+YES	standin	yeah	yeah that sounds good to me
+YES	standin	yep	Yep, that is exactly what happened
+YES	standin	yup	yup, I told him yesterday
+YES	standin	sure	Sure, I can help you with that
+YES	standin	absolutely	Absolutely, I agree with every word you said
+YES	standin	definitely	definitely, that was the best day of my year
+YES	standin	indeed	Indeed, I felt the same way when it happened
+YES	standin	okay	okay, I will do it tonight
+YES	standin	aye	Aye, that is right, I was there
+YES	standin	affirmative	affirmative, I did finish all my homework
+YES	not	sure	Make sure the door is locked
+YES	not	okay	Are you feeling okay after the fall
+YES	not	maybe	maybe I will go, I have not decided yet
+YES	not	nope	Nope, I have never been there
+YES	not	never	I would never do that to a friend
+YES	not	dunno	dunno what to say about that
+YES	not	whatever	Whatever you decide is fine with me
+YES	not	perhaps	Perhaps we should wait until monday
+NO	standin	nope	nope, I did not tell anyone about it
+NO	standin	nah	nah, I do not think so
+NO	standin	nah	Nah, that is not what I meant
+NO	standin	never	Never, I would not do that to a friend
+NO	standin	negative	Negative, I have not finished the report
+NO	standin	nay	nay, I do not agree with you at all
+NO	standin	naw	Naw, I am not going tonight
+NO	standin	not	not at all, I never said that
+NO	standin	decline	I have to decline your invitation this time
+NO	standin	nuh	nuh, I am not interested in that
+NO	not	never	I never eat breakfast before ten
+NO	not	not	I do not know the answer to that
+NO	not	negative	The test result was negative for the flu
+NO	not	decline	Sales will probably decline next year
+NO	not	yeah	yeah I will be there on time
+NO	not	maybe	Maybe I will take the train tomorrow
+NO	not	sure	Sure, I can help you move on saturday
+NO	not	yes	Yes, I finished the report this morning
+PERHAPS	standin	maybe	maybe I should have called him sooner
+PERHAPS	standin	maybe	Maybe she was just tired and not angry at me
+PERHAPS	standin	possibly	possibly he forgot what he said last week
+PERHAPS	standin	perchance	Perchance the answer was in front of me all along
+PERHAPS	standin	conceivably	i could conceivably finish the work by friday
+PERHAPS	standin	probably	Probably she did not mean it that way
+PERHAPS	standin	likely	it is likely that he just wanted some attention
+PERHAPS	standin	potentially	I could potentially move out next spring
+PERHAPS	standin	presumably	presumably they left early because of the rain
+PERHAPS	standin	might	It might be that I am just overtired
+PERHAPS	not	possibly	how could you possibly say that to me
+PERHAPS	not	might	The might of the army was feared across the land
+PERHAPS	not	definitely	I definitely locked the door before leaving
+PERHAPS	not	certainly	She certainly knows how to cook
+PERHAPS	not	surely	Surely you can see that I tried my best
+PERHAPS	not	obviously	He obviously did not read the instructions
+PERHAPS	not	clearly	I clearly remember turning off the stove
+PERHAPS	not	never	My dad never calls on weekends
+IF	standin	when	when I get nervous my hands start to shake
+IF	standin	whenever	Whenever I call him he does not pick up
+IF	standin	unless	i will not go unless you come with me
+IF	standin	provided	I will help provided you do the dishes first
+IF	standin	supposing	supposing she says no, what will I do then
+IF	standin	assuming	Assuming I pass the exam I will apply next year
+IF	standin	whether	I wonder whether she even noticed me
+IF	standin	should	Should he find out I will be in big trouble
+IF	standin	once	once the boss leaves everyone starts goofing off
+IF	standin	suppose	Suppose I quit tomorrow, would anyone even care
+IF	not	when	When is your flight tomorrow
+IF	not	once	I went there once as a child
+IF	not	should	You should drink more water every day
+IF	not	so	I was tired so I left early
+IF	not	then	We ate dinner and then watched a film
+IF	not	but	i like tea but I prefer coffee
+IF	not	because	He stayed home because he was ill
+IF	not	although	Although it was late we kept talking

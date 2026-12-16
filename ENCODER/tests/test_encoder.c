@@ -23,6 +23,8 @@
 #include "model_session.h"
 #include "safetensors.h"
 #include "sensebench.h"
+#include "standin_calibration.h"
+#include "standin_stats.h"
 #include "tensor_ops.h"
 #include "utf8.h"
 
@@ -1317,6 +1319,247 @@ static void test_reference_checks(void)
     free_reference_sentences();
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Unit tests: stand-in calibration                                     */
+/* ------------------------------------------------------------------ */
+
+#define CALIBRATION_TEST_FILE "build/scratch_standin.txt"
+#define CALIBRATION_TEST_DIMENSION 32
+#define CALIBRATION_TEST_FEATURES FEATURE_COUNT_WITH_EXEMPLARS
+
+static void test_standin_fbeta_and_threshold(void)
+{
+    /* Positives score 0.9, 0.8, 0.4; negatives 0.7, 0.3, 0.2. */
+    double scores[6] = {0.9, 0.8, 0.4, 0.7, 0.3, 0.2};
+    int labels[6] = {1, 1, 1, 0, 0, 0};
+    double best_value = 0.0;
+    double threshold;
+    Confusion confusion;
+
+    confusion_reset(&confusion);
+    confusion.true_positive = 3;
+    confusion.false_positive = 1;
+    confusion.false_negative = 2;
+    /* F0.5 = 1.25 * 3 / (1.25 * 3 + 0.25 * 2 + 1) = 3.75 / 5.25 */
+    check_close("F-beta of 3 TP, 1 FP, 2 FN at beta 0.5", 3.75 / 5.25, confusion_fbeta(&confusion, 0.5), 1e-12);
+    check_close("precision", 0.75, confusion_precision(&confusion), 1e-12);
+    check_close("recall", 0.6, confusion_recall(&confusion), 1e-12);
+
+    /* Accepting only 0.9 and 0.8 gives P 1, R 2/3, F0.5 = 1.25*2/(2.5+0.25) = 0.909; accepting 0.4 too adds the
+     * negative 0.7 as a false positive, so the careful cut between 0.7 and 0.8 wins for beta 0.5. */
+    threshold = standin_choose_threshold(scores, labels, 6, 0.5, &best_value);
+    check_close("best threshold sits between 0.7 and 0.8", 0.75, threshold, 1e-12);
+    check_close("best F0.5 value", 2.5 / 2.75, best_value, 1e-12);
+    /* Recall-heavy beta 2 prefers to keep everything above 0.35. */
+    threshold = standin_choose_threshold(scores, labels, 6, 2.0, NULL);
+    check_close("beta 2 threshold sits between 0.3 and 0.4", 0.35, threshold, 1e-12);
+}
+
+static void test_standin_threshold_edge_cases(void)
+{
+    double no_positive_scores[3] = {0.1, 0.5, 0.9};
+    int no_positive_labels[3] = {0, 0, 0};
+    double all_positive_scores[3] = {0.1, 0.5, 0.9};
+    int all_positive_labels[3] = {1, 1, 1};
+    double threshold;
+
+    threshold = standin_choose_threshold(no_positive_scores, no_positive_labels, 3, 0.5, NULL);
+    check_true("no positive line: the threshold accepts nothing", threshold > 0.9);
+    threshold = standin_choose_threshold(all_positive_scores, all_positive_labels, 3, 0.5, NULL);
+    check_true("only positive lines: the threshold accepts everything", threshold < 0.1);
+    check_close("no lines: threshold 0", 0.0, standin_choose_threshold(NULL, NULL, 0, 0.5, NULL), 0.0);
+}
+
+static void test_standin_shrink_and_fallback(void)
+{
+    const char *keywords[8] = {"MOTHER", "MOTHER", "MOTHER", "MOTHER", "SAD", "SAD", "SAD", "SAD"};
+    double scores[8] = {0.9, 0.8, 0.3, 0.2, 0.9, 0.8, 0.3, 0.2};
+    int labels[8] = {1, 1, 0, 0, 1, 1, 0, 0};
+    KeywordThreshold entries[STANDIN_MAX_KEYWORDS];
+    size_t entry_count;
+
+    check_close("shrink with prior 0 keeps the own threshold", 0.7, standin_shrink_threshold(0.7, 10, 0.5, 0.0), 1e-12);
+    check_close("shrink with no lines gives the global threshold", 0.5, standin_shrink_threshold(0.7, 0, 0.5, 9.0), 1e-12);
+    /* (10 * 0.7 + 10 * 0.5) / 20 */
+    check_close("shrink halfway", 0.6, standin_shrink_threshold(0.7, 10, 0.5, 10.0), 1e-12);
+
+    entry_count = standin_build_keyword_thresholds(keywords, scores, labels, 8, 0.5, 0.0, 0.5, entries,
+                                                   STANDIN_MAX_KEYWORDS);
+    check_whole("two keywords get entries", 2, (unsigned long)entry_count);
+    check_text("first entry is the first keyword seen", "MOTHER", entries[0].keyword);
+    check_whole("MOTHER has four lines", 4, (unsigned long)entries[0].line_count);
+    check_close("MOTHER's own threshold is between 0.3 and 0.8", 0.55, entries[0].threshold, 1e-12);
+
+    entry_count = standin_build_keyword_thresholds(keywords, scores, labels, 8, 0.5, 4.0, 0.5, entries,
+                                                   STANDIN_MAX_KEYWORDS);
+    /* (4 * 0.55 + 4 * 0.5) / 8 */
+    check_close("prior 4 pulls MOTHER halfway to the global threshold", 0.525, entries[0].threshold, 1e-12);
+    check_close("a keyword with an entry uses it", 0.525, standin_threshold_for(entries, entry_count, "MOTHER", 0.5), 1e-12);
+    check_close("a keyword without an entry falls back to the global threshold", 0.42,
+                standin_threshold_for(entries, entry_count, "WANT", 0.42), 1e-12);
+}
+
+static void fill_test_vector(float *vector, size_t dimension, unsigned long seed)
+{
+    size_t index;
+    unsigned long state = seed;
+
+    for (index = 0; index < dimension; index++) {
+        state = (state * 1103515245UL + 12345UL) & 0x7fffffffUL;
+        vector[index] = (float)((double)(state >> 8) / 8388608.0 - 1.0);
+    }
+}
+
+static void test_standin_features(void)
+{
+    float word[CALIBRATION_TEST_DIMENSION];
+    float reference[CALIBRATION_TEST_DIMENSION];
+    float centroid[CALIBRATION_TEST_DIMENSION];
+    double features[CALIBRATION_TEST_FEATURES];
+    double block_sum = 0.0;
+    size_t index;
+
+    fill_test_vector(word, CALIBRATION_TEST_DIMENSION, 11);
+    fill_test_vector(reference, CALIBRATION_TEST_DIMENSION, 22);
+    fill_test_vector(centroid, CALIBRATION_TEST_DIMENSION, 33);
+    standin_compute_features(word, reference, centroid, CALIBRATION_TEST_DIMENSION, 1, 0.8, 0.3, features);
+    for (index = 0; index < FEATURE_BLOCK_COUNT; index++) {
+        block_sum = block_sum + features[1 + index];
+    }
+    check_close("the 16 block products add up to the cosine", features[0], block_sum, 1e-12);
+    check_close("exemplar difference feature", 0.5, features[FEATURE_COUNT_PLAIN + 2], 1e-12);
+    check_whole("plain feature count", 35, (unsigned long)standin_feature_count(0));
+    check_whole("feature count with exemplars", 38, (unsigned long)standin_feature_count(1));
+}
+
+static void build_test_calibration(StandinCalibration *calibration, size_t hidden_count)
+{
+    size_t feature_count = standin_feature_count(0);
+    size_t index;
+
+    calibration_init(calibration);
+    strcpy(calibration->model_name, "testmodel");
+    strcpy(calibration->recommended, "B");
+    calibration->dimension = CALIBRATION_TEST_DIMENSION;
+    calibration->global_threshold = 0.123456789012345;
+    calibration->prior_lines = 9.0;
+    calibration->keyword_count = 2;
+    strcpy(calibration->keywords[0].keyword, "MOTHER");
+    calibration->keywords[0].threshold = 0.61803398874989;
+    strcpy(calibration->keywords[1].keyword, "/FAMILY");
+    calibration->keywords[1].threshold = -0.25;
+    calibration->reference_count = 2;
+    strcpy(calibration->references[0].name, "MOTHER");
+    strcpy(calibration->references[0].source, "templates:MOTHER:3-sentences");
+    strcpy(calibration->references[1].name, "/FAMILY");
+    strcpy(calibration->references[1].source, "templates:MOTHER+FATHER:6-sentences");
+    for (index = 0; index < 2; index++) {
+        calibration->references[index].vector = (float *)malloc(CALIBRATION_TEST_DIMENSION * sizeof(float));
+        fill_test_vector(calibration->references[index].vector, CALIBRATION_TEST_DIMENSION, 100 + (unsigned long)index);
+    }
+    calibration->has_head = 1;
+    head_allocate(&calibration->head, feature_count, hidden_count, CALIBRATION_TEST_DIMENSION);
+    calibration->head.probability_threshold = 0.4375;
+    calibration->head.output_bias = -0.3;
+    for (index = 0; index < feature_count; index++) {
+        calibration->head.feature_mean[index] = 0.01 * (double)index;
+        calibration->head.feature_std[index] = 1.0 + 0.1 * (double)index;
+    }
+    for (index = 0; index < hidden_count * feature_count; index++) {
+        calibration->head.hidden_weights[index] = 0.001 * (double)index - 0.2;
+    }
+    for (index = 0; index < hidden_count; index++) {
+        calibration->head.hidden_biases[index] = 0.05 * (double)index;
+    }
+    index = hidden_count > 0 ? hidden_count : feature_count;
+    while (index > 0) {
+        index = index - 1;
+        calibration->head.output_weights[index] = 0.02 * (double)index - 0.1;
+    }
+    fill_test_vector(calibration->head.centroid, CALIBRATION_TEST_DIMENSION, 77);
+}
+
+static void check_calibration_round_trip(size_t hidden_count, const char *label)
+{
+    StandinCalibration written;
+    StandinCalibration read_back;
+    char error_text[CALIBRATION_ERROR_TEXT_SIZE];
+    char test_name[DETAIL_SIZE];
+    double features[CALIBRATION_TEST_FEATURES];
+    size_t index;
+    int read_ok;
+    int vectors_equal;
+    double probability_written;
+    double probability_read;
+
+    build_test_calibration(&written, hidden_count);
+    check_true("calibration file is written", calibration_write(&written, CALIBRATION_TEST_FILE, "2000-01-01",
+                                                                  error_text, sizeof(error_text)));
+    read_ok = calibration_read(CALIBRATION_TEST_FILE, &read_back, error_text, sizeof(error_text));
+    sprintf(test_name, "calibration file is read back (%s)", label);
+    report_check(test_name, read_ok, read_ok ? NULL : error_text);
+    if (!read_ok) {
+        calibration_free(&written);
+        return;
+    }
+    check_text("model name survives", "testmodel", read_back.model_name);
+    check_text("recommended method survives", "B", read_back.recommended);
+    check_whole("dimension survives", CALIBRATION_TEST_DIMENSION, (unsigned long)read_back.dimension);
+    check_close("global threshold survives exactly", written.global_threshold, read_back.global_threshold, 0.0);
+    check_whole("keyword count survives", 2, (unsigned long)read_back.keyword_count);
+    check_text("keyword name survives", "/FAMILY", read_back.keywords[1].keyword);
+    check_close("keyword threshold survives exactly", written.keywords[0].threshold, read_back.keywords[0].threshold, 0.0);
+    check_whole("reference count survives", 2, (unsigned long)read_back.reference_count);
+    check_text("reference source survives", "templates:MOTHER+FATHER:6-sentences", read_back.references[1].source);
+    vectors_equal = 1;
+    for (index = 0; index < CALIBRATION_TEST_DIMENSION; index++) {
+        if (written.references[1].vector[index] != read_back.references[1].vector[index]) {
+            vectors_equal = 0;
+        }
+    }
+    check_true("reference vector survives exactly", vectors_equal);
+    check_true("the head section is read", read_back.has_head);
+    check_close("probability threshold survives", 0.4375, read_back.head.probability_threshold, 0.0);
+    for (index = 0; index < standin_feature_count(0); index++) {
+        features[index] = 0.3 * (double)index - 2.0;
+    }
+    probability_written = head_probability(&written.head, features);
+    probability_read = head_probability(&read_back.head, features);
+    check_close("the head gives the same probability after a round trip", probability_written, probability_read, 0.0);
+    calibration_free(&written);
+    calibration_free(&read_back);
+}
+
+static void test_standin_calibration_file(void)
+{
+    StandinCalibration unused;
+    char error_text[CALIBRATION_ERROR_TEXT_SIZE];
+
+    check_calibration_round_trip(0, "logistic head");
+    check_calibration_round_trip(3, "head with 3 hidden units");
+    check_true("a missing file is refused", !calibration_read("build/no_such_standin_file.txt", &unused,
+                                                              error_text, sizeof(error_text)));
+}
+
+static void test_standin_calibration_rejects_bad_files(void)
+{
+    FILE *file = fopen(CALIBRATION_TEST_FILE, "w");
+    StandinCalibration calibration;
+    char error_text[CALIBRATION_ERROR_TEXT_SIZE];
+    int accepted;
+
+    if (file == NULL) {
+        report_check("scratch file can be written", 0, CALIBRATION_TEST_FILE);
+        return;
+    }
+    fprintf(file, "standin-calibration 1\nmodel m\ndimension 4\n[thresholds]\nMOTHER\t0.5\n");
+    fclose(file);
+    accepted = calibration_read(CALIBRATION_TEST_FILE, &calibration, error_text, sizeof(error_text));
+    check_true("a threshold line with two fields is refused", !accepted);
+    check_contains("the message names file and line", error_text, "scratch_standin.txt:5");
+}
+
 /* ------------------------------------------------------------------ */
 /* Main                                                                 */
 /* ------------------------------------------------------------------ */
@@ -1345,6 +1588,12 @@ int main(int argument_count, char **arguments)
     test_profiles();
     test_model_config();
     test_sensebench();
+    test_standin_fbeta_and_threshold();
+    test_standin_threshold_edge_cases();
+    test_standin_shrink_and_fallback();
+    test_standin_features();
+    test_standin_calibration_file();
+    test_standin_calibration_rejects_bad_files();
 
     printf("== Reference checks against PyTorch (one model at a time)\n");
     test_reference_checks();

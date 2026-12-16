@@ -1,0 +1,16 @@
+# templates_extra.txt -- extra reference sentences for the stand-in test.
+#
+# Same format as templates.txt (KEYWORD <TAB> sentence, the keyword in
+# lowercase exactly once as a whole word). templates.txt has no lines for
+# SAD, HAPPY and WANT, the word sets used by DOCTOR's patterns, so three
+# plain sentences for each are kept here. Lines starting with # are comments.
+
+SAD	I am sad today.
+SAD	She looked sad when she heard the news.
+SAD	It makes me sad to see the old house empty.
+HAPPY	I am happy today.
+HAPPY	He looked happy when he opened the gift.
+HAPPY	The news made us all very happy.
+WANT	I want a cup of tea.
+WANT	They want to travel next year.
+WANT	Do you want to come with us?

@@ -10,9 +10,11 @@ TOKENIZER_SOURCES = src/wordpiece.c src/unicode_tables.c src/unicode_data.c src/
 TOKENIZER_HEADERS = src/wordpiece.h src/unicode_tables.h src/unicode_data.h src/utf8.h
 
 LIBRARY_SOURCES = $(TOKENIZER_SOURCES) src/json.c src/safetensors.c src/tensor_ops.c \
-                  src/memory_gate.c src/model_config.c src/model_profile.c src/encoder.c src/model_session.c src/sensebench.c
+                  src/memory_gate.c src/model_config.c src/model_profile.c src/encoder.c src/model_session.c src/sensebench.c \
+                  src/rng.c src/file_util.c src/network.c src/standin_stats.c src/standin_calibration.c src/standincal.c
 LIBRARY_HEADERS = $(TOKENIZER_HEADERS) src/json.h src/safetensors.h src/tensor_ops.h \
-                  src/memory_gate.h src/model_config.h src/model_profile.h src/encoder.h src/model_session.h src/sensebench.h
+                  src/memory_gate.h src/model_config.h src/model_profile.h src/encoder.h src/model_session.h src/sensebench.h \
+                  src/rng.h src/file_util.h src/network.h src/standin_stats.h src/standin_calibration.h src/standincal.h
 
 BUILD_DIR = build
 TEST_BINARY = $(BUILD_DIR)/test_encoder

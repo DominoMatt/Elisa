@@ -673,6 +673,20 @@ static int embed_word(const ModelSession *session, const char *file_name, unsign
     return 1;
 }
 
+/* Exported for the stand-in calibration (standincal.c): the same word vector as the benchmark uses. */
+int sensebench_embed_word(const ModelSession *session, const char *file_name, unsigned long line_number,
+                          const char *word, const char *sentence, float *contextual_out,
+                          char *error_text, size_t error_text_size)
+{
+    return embed_word(session, file_name, line_number, word, sentence, contextual_out, NULL,
+                      error_text, error_text_size);
+}
+
+size_t sensebench_keyword_members(const char *keyword, const char **members)
+{
+    return keyword_members(keyword, members);
+}
+
 static int collect_vectors(const ModelSession *session, const DataTable *senses, const DataTable *standins,
                            const DataTable *templates, ModelVectors *vectors,
                            char *error_text, size_t error_text_size)

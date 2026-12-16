@@ -287,15 +287,206 @@ In e5, "My pop taught me how to fish" (FATHER, a real stand-in) scores only
   references as well as the models. The sentences were written for this
   test, are in a similar register and were not checked by anyone else. One
   split and one seed: the held-out figures have a sampling error of several
-  points on 160 lines. Per-keyword thresholds, better references (more
-  sentences, or the keyword's stand-in sentences themselves) and a trained
-  classifier on the vectors were not tried; they may do much better, and
-  this benchmark would measure them.
+  points on 160 lines. Per-keyword thresholds and a trained head were
+  tried afterwards; see "Stand-in calibration" below. Better references (more
+  sentences) were not.
 - **Verdict.** Soft keyword spotting with a single cosine threshold against a
   small reference is not reliable enough to replace ELIZA's exact match, but
-  DistilBERT is the only model with a usable signal and is worth
-  carrying forward to the next step (per-keyword thresholds or a small
-  trained head, as in ROUTER/).
+  DistilBERT is the only model with a usable signal and was carried forward
+  to the calibration step below.
+
+## Stand-in calibration
+
+`./encoder standincal` turns the sensebench finding ("a word's context vector
+is informative, but one global cosine threshold is weak") into a calibration
+ROUTER can copy: when does a word in a sentence **stand in** for a DOCTOR
+keyword or tag ("stepdad" for /FAMILY, "gloomy" for the SAD word set,
+"reckon" for /BELIEF), so that ROUTER's reply step can give the word the tag
+for one turn.
+
+    ./encoder standincal [--model NAME|all] [--train PATH] [--standins PATH] [--templates PATH]
+                         [--templates-extra PATH] [--results DIR] [--refresh]
+
+Run it under the shared lock: `flock ../.model.lock ./encoder standincal`.
+
+**Data.**
+
+- `data/standins_train.txt`: 558 calibration lines (31 keywords x 10 `standin`
+  + 8 `not`), written independently of the answer key. This is the only file
+  anything is calibrated on. Keywords are DOCTOR keywords, the tags /FAMILY
+  and /BELIEF, and the word sets SAD, HAPPY and WANT. By design the word is
+  never the keyword itself, so the `not` lines are other senses of a word
+  ("put the box down"), related words with a different role, or another
+  family member, not the keyword in an odd use.
+- `data/standins.txt`: the 320 held-out lines of sensebench. Never tuned on.
+  It has no SAD, HAPPY or WANT lines.
+- `data/templates.txt` + `data/templates_extra.txt` (SAD, HAPPY, WANT, three
+  plain sentences each): the reference sentences. Both are loaded.
+
+**Vectors.** Exactly sensebench's: the word's vector is the mean of its
+pieces' last-layer vectors in the sentence; the reference of a keyword is the
+mean of the same vectors for the keyword in its template sentences (a tag:
+over its member keywords' templates). Unlike sensebench, only templates are
+used (sensebench also pools the answer key's own stand-in lines when the word
+is a member of a tag), so what is measured is exactly what ROUTER can rebuild
+from the files. Loading the model is the slow part (distilbert about 5 minutes
+here), so the word vectors of each model are cached in
+`build/standincal_vectors_<model>.bin` (a fingerprint of all inputs is stored;
+a changed data file or profile makes the cache be ignored; `--refresh`
+recomputes). Re-analysis then takes seconds and needs no model.
+
+**Methods.** A line is predicted `standin` when its margin is above 0. Every
+threshold and setting is chosen for the best **F0.5** (precision weighted
+twice as much as recall: a wrong tag gives a wrong reply, a missed one only
+the ordinary reply).
+
+- **A, global threshold.** One threshold on cosine(word, reference) for every
+  keyword (the sensebench baseline, now chosen on train by F0.5).
+- **B, per-keyword threshold.** Each keyword's own F0.5 threshold on its 18
+  train lines, then shrunk toward the global one:
+  `(n * own + prior * global) / (n + prior)`, n = the keyword's line count.
+  A keyword with no train line gets the global threshold. The prior is chosen
+  from {0, 4, 9, 18, 36} lines by 5-fold cross-validation.
+- **C, learned head.** Logistic regression (or one tanh hidden layer of 8
+  units) trained with the backpropagation code copied from `../BACKPROP`
+  (`src/network.[ch]`, `rng.[ch]`, `file_util.[ch]`; a softmax over
+  [not, stand-in]). Features that mean the same for every keyword (35):
+  the cosine; that cosine split into 16 block products; 16 block mean
+  absolute differences |word - reference| (unit vectors); the cosine to the
+  centroid of all reference vectors; the word vector's length. Features are
+  standardized with the training mean and standard deviation. The word
+  vector's 768 raw numbers are not used: with 558 lines that would learn the
+  keywords, not the role.
+- **Cx, head + exemplars.** C plus three features from the keyword's own
+  train lines: the highest cosine to a stand-in line's word vector, to a
+  `not` line's word vector, and their difference (the scored line is left out
+  of its own exemplars). This is the "cosine to the keyword's best `not`
+  sense", and it makes the head need the 558 train word vectors at run time.
+
+Epochs {20, 60, 150, 400} and hidden units {0, 8} are chosen by 5-fold CV on
+train (fixed shuffle, seed 1966) for the best out-of-fold AUC; a hidden layer
+is accepted only if it beats the best logistic head by at least 0.01 AUC
+(it never did on e5 or MiniLM; DistilBERT's C picked it). The training has no
+explicit weight decay: few epochs with a small step is the regularization.
+The head's probability threshold is chosen by F0.5 on the pooled out-of-fold
+probabilities.
+
+### Results
+
+Calibrated on `standins_train.txt` only, reported on the held-out
+`standins.txt` (320 lines, 200 stand-ins: always saying "stand-in" is 62.5%
+accurate). Precision / recall / F0.5 / accuracy at the chosen operating point.
+
+| model | method | AUC | precision | recall | F0.5 | accuracy |
+|---|---|---|---|---|---|---|
+| minilm | A global | 0.511 | 67.3% | 71.0% | 0.680 | 60.3% |
+| minilm | B per keyword | 0.515 | 67.6% | 74.0% | 0.688 | 61.6% |
+| minilm | C head | 0.548 | 65.8% | 62.5% | 0.651 | 56.2% |
+| minilm | Cx head+exemplars | 0.545 | 66.4% | 75.0% | 0.679 | 60.6% |
+| e5 | A global | 0.603 | 69.6% | 71.0% | 0.699 | 62.5% |
+| e5 | B per keyword | 0.604 | 69.8% | 71.5% | 0.701 | 62.8% |
+| e5 | C head | 0.692 | 72.6% | 81.0% | 0.742 | 69.1% |
+| e5 | Cx head+exemplars | 0.685 | 73.6% | 79.5% | 0.747 | 69.4% |
+| distilbert | A global | 0.741 | 81.1% | 64.5% | 0.772 | 68.4% |
+| distilbert | **B per keyword** | 0.751 | 83.1% | 74.0% | **0.811** | 74.4% |
+| distilbert | C head | 0.744 | 80.0% | 66.0% | 0.767 | 68.4% |
+| distilbert | Cx head+exemplars | 0.773 | 75.4% | 67.5% | 0.737 | 65.9% |
+
+(For B, "AUC" is on the margin cosine - threshold of the line's keyword.)
+
+The same thresholds on the 270 held-out lines whose word is **not the keyword
+itself** (ROUTER forces a keyword that is literally in the turn through its
+exact match, so a stand-in is only needed for other words; this is a subset of
+the same held-out lines, nothing re-tuned):
+
+| model | method | AUC | precision | recall | F0.5 | accuracy |
+|---|---|---|---|---|---|---|
+| minilm | A / B / C / Cx | 0.707 / 0.721 / 0.726 / 0.712 | 85.5 / 86.0 / 85.6 / 82.9% | 71.0 / 74.0 / 62.5 / 75.0% | 0.822 / 0.833 / 0.797 / 0.812 | 69.6 / 71.9 / 64.4 / 70.0% |
+| e5 | A / B / C / Cx | 0.782 / 0.788 / 0.850 / 0.788 | 88.2 / 88.3 / 88.5 / 85.9% | 71.0 / 71.5 / 81.0 / 79.5% | 0.841 / 0.843 / 0.869 / 0.846 | 71.5 / 71.9 / 78.1 / 75.2% |
+| distilbert | A / B / C / Cx | 0.856 / 0.884 / 0.835 / 0.695 | 95.6 / 96.1 / 91.7 / 78.9% | 64.5 / 74.0 / 66.0 / 67.5% | 0.872 / **0.907** / 0.851 / 0.764 | 71.5 / 78.5 / 70.4 / 62.6% |
+
+5-fold cross-validation on train (out-of-fold, so honest for the chosen
+thresholds; the head's probability threshold is picked on the same pooled
+out-of-fold values, a little optimistic for C and Cx):
+
+| model | A F0.5 | B F0.5 | C F0.5 | Cx F0.5 | CV pick |
+|---|---|---|---|---|---|
+| minilm | 0.719 | 0.733 | 0.743 | 0.744 | Cx |
+| e5 | 0.801 | 0.794 | 0.825 | 0.830 | Cx |
+| distilbert | 0.684 | 0.691 | 0.775 | 0.793 | Cx |
+
+**SAD, HAPPY and WANT have no held-out lines. These are train
+cross-validation accuracies (18 lines each), NOT held-out:**
+
+| model | SAD A / B / C / Cx | HAPPY A / B / C / Cx | WANT A / B / C / Cx |
+|---|---|---|---|
+| minilm | 61 / 78 / 72 / 67% | 83 / 78 / 78 / 78% | 56 / 61 / 61 / 72% |
+| e5 | 83 / 83 / 83 / 83% | 89 / 78 / 83 / 89% | 56 / 61 / 78 / 67% |
+| distilbert | 61 / 72 / 72 / 78% | 89 / 89 / 89 / 89% | 56 / 50 / 67 / 72% |
+
+Eighteen lines per keyword is a small sample (one line is 5.6 points).
+
+The ten worst held-out errors of the best held-out model and method
+(DistilBERT, B): the keyword itself in another sense or used as a plain word
+(`same`, `if` x3, `perhaps`, `always`: margin +0.19 to +0.27 above the
+threshold), and the misspelling "noone" for NOBODY (two lines, missed). The
+full list is printed by the command.
+
+### What to use, and the caveats
+
+- **CV and held-out disagree on the method, and that matters.** Cross-validation
+  on train favours the heads (Cx for all three models), but on the held-out
+  lines Cx is the worst or near worst for DistilBERT (AUC 0.695 off the
+  keyword-itself lines; 0.77 on all lines yet with lower precision) and no
+  better than B for MiniLM. The cause is the data, not the optimizer: the
+  train lines never use the keyword itself, and the held-out `not` lines often
+  do ("Do you know **if** he called"). A head with exemplar features learns
+  the train's kind of `not`; the cosine threshold does not depend on that, so
+  it transfers. For DistilBERT the per-keyword threshold (B) is best on both
+  held-out views.
+- **Recommendation for ROUTER's reply step 3: DistilBERT with method B.**
+  Held-out precision 83.1% (96.1% on words that are not the keyword itself),
+  recall 74.0%, F0.5 0.811. The cost is that DistilBERT is loaded for this
+  step (it is the largest model; its stand-in AUC is far above MiniLM's,
+  which is near chance, 0.51, and e5's, 0.60).
+  The heads are not worth their complexity for DistilBERT. e5 with the plain
+  head C is the best cheaper choice (held-out F0.5 0.742, 0.869 off the
+  keyword-itself lines; 384 dimensions, 130 MB peak) if loading DistilBERT is
+  unwanted. MiniLM is not usable here.
+- B's gain over A is real but modest on DistilBERT (+0.039 F0.5, one split
+  of 320 lines: several points of sampling error) and nil for the other two
+  models. The 18 train lines per keyword make per-keyword thresholds noisy,
+  which is why the cross-validated prior is 18 (half own, half global) for
+  DistilBERT and 36 for e5.
+- Cross-validated numbers are lower for DistilBERT than the held-out ones
+  (0.69 vs 0.81 F0.5): the train `not` lines include harder near-synonyms
+  (angry for SAD) than the held-out ones. Treat both as a range, not a
+  promise.
+- The word sets SAD, HAPPY and WANT are calibrated, but their quality is only
+  known from 18 train lines each (table above, not held-out).
+- Not done: held-out lines for SAD, HAPPY and WANT (only train CV exists), and
+  an L2 penalty for the head (BACKPROP's network has none; early stopping by
+  epoch count is the only regularization).
+
+### The calibration files (for ROUTER)
+
+`results/standin_<model>.txt` (one per model; `standincal` writes them all) is
+plain text and needs no ENCODER code to use. A `#` header documents how to
+compute the word vector and the reference and how to apply each method. It
+holds, in order: model name, dimension, `recommended` (the method with the best
+out-of-fold F0.5 on train: it names Cx for all three models, see the caveats
+above; for DistilBERT use B), `global_threshold` and `prior_lines`; a
+`[thresholds]` section with `KEYWORD<TAB>threshold<TAB>reference-source`
+lines (method B; method A is the `global_threshold`); a `[references]`
+section with `KEYWORD<TAB>reference-source<TAB>numbers`, the reference vectors
+of every keyword and tag, so ROUTER need not rebuild them from templates; and
+a `[head]` section with the standardization, weights and the probability
+threshold of the better of C and Cx. When the head uses exemplars,
+`results/standin_<model>_exemplars.txt` holds the 558 train word vectors it
+needs (2.7 MB for MiniLM and e5, 5.4 MB for DistilBERT). The format and the
+feature definitions are documented in `src/standin_calibration.h`, with a
+reader/writer (`calibration_read`, `calibration_write`) that ROUTER may copy.
+The word vector must be computed exactly as above, with the same model.
 
 ## The serial memory gate
 
@@ -349,6 +540,7 @@ Run from the `ENCODER/` folder so `models.txt` and its relative model paths reso
     ./encoder --model e5 --prefix "passage: " "A document to be searched."
     ./encoder sense
     ./encoder sensebench
+    ./encoder standincal
     ./encoder bench
 
 Options: `--model NAME` (default `minilm`), `--similar`, `--prefix TEXT`,
@@ -371,7 +563,9 @@ Options: `--model NAME` (default `minilm`), `--similar`, `--prefix TEXT`,
 `tests/test_encoder.c` has unit tests (erf and GELU against Python's
 `math.erf`, softmax, LayerNorm, linear layer, JSON parser, safetensors reader
 on tiny hand-made files, valid and malformed, the memory-gate decision logic
-with an injected reading, profile and config parsing), and reference checks
+with an injected reading, profile and config parsing; the stand-in threshold
+choosing, shrinking and fallback, the head's features and the calibration
+file's write and read round trip), and reference checks
 against `../models/reference/`, with each model loaded and freed in turn:
 
 - the hidden states after the embeddings and after every layer, for s01, all
@@ -425,6 +619,12 @@ Long inputs cost more: attention grows with the square of the length.
     src/tensor_ops.[ch]     erf, GELU, softmax, LayerNorm, linear, pooling
     src/encoder.[ch]        the transformer
     src/model_session.[ch]  tokenizer + encoder + profile
+    src/sensebench.[ch]     word-sense and stand-in benchmark
+    src/standincal.[ch]     stand-in calibration (the pipeline)
+    src/standin_stats.[ch]  F-beta, threshold choosing, shrinking
+    src/standin_calibration.[ch]  features, the head, the calibration file
+    src/network.* rng.* file_util.*   backpropagation, copied unchanged from ../BACKPROP
     src/main.c              the command line
+    results/                calibration files written by standincal
     src/wordpiece.* utf8.* unicode_*   the tokenizer, copied unchanged from ../TOKENIZER
     tests/test_encoder.c    unit and reference tests

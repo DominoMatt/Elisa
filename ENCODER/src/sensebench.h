@@ -14,6 +14,7 @@
 #include <stddef.h>
 
 #include "model_profile.h"
+#include "model_session.h"
 #include "wordpiece.h"
 
 #define SENSEBENCH_ERROR_TEXT_SIZE 480
@@ -94,6 +95,19 @@ double sensebench_best_threshold(const double *scores, const int *labels, size_t
 /* Shuffles the indices 0 .. count-1 with a fixed-seed generator, so the same
  * split comes out every run. */
 void sensebench_shuffled_indices(size_t count, unsigned long seed, size_t *indices);
+
+/* The word vector used by the benchmark: the mean of the last-layer vectors of the word's pieces
+ * in the sentence. contextual_out has the model's hidden size in floats. Returns 1, or 0 with a
+ * "file:line: ..." message. */
+int sensebench_embed_word(const ModelSession *session, const char *file_name, unsigned long line_number,
+                          const char *word, const char *sentence, float *contextual_out,
+                          char *error_text, size_t error_text_size);
+
+/* The DOCTOR keywords a data-file keyword stands for: itself, or the members of a tag such as
+ * /FAMILY. members must hold SENSEBENCH_MAX_GROUP_MEMBERS pointers. Returns the count, 0 for an
+ * unknown tag. */
+#define SENSEBENCH_MAX_GROUP_MEMBERS 16
+size_t sensebench_keyword_members(const char *keyword, const char **members);
 
 typedef struct {
     const char *model_name;        /* NULL: every profile */

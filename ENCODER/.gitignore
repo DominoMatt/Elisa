@@ -4,3 +4,6 @@
 *.d
 /encoder
 /build/
+
+# Stand-in exemplar dumps (about 11 MB; regenerate with ./encoder standincal)
+/results/*_exemplars.txt
