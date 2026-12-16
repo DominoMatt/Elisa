@@ -1,0 +1,1417 @@
+/* Self-contained tests for the router. No framework: each check prints
+ * PASS or FAIL, and the exit status is non-zero if any failed. Run from
+ * the ROUTER folder (make test) so the relative paths resolve.
+ *
+ * Parts 1 to 6 need no model. Part 7 loads MiniLM once (through the
+ * memory gate), encodes a few sentences and frees it. */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "memory_gate.h"
+#include "model_profile.h"
+#include "model_session.h"
+#include "rng.h"
+#include "router_api.h"
+#include "router_baseline.h"
+#include "router_cache.h"
+#include "router_crisis.h"
+#include "router_data.h"
+#include "router_eval.h"
+#include "router_head.h"
+#include "router_tune.h"
+#include "file_util.h"
+#include "tensor_ops.h"
+
+#define PROFILES_PATH "models.txt"
+#define REAL_GUARD_INTENTS_PATH "data/guard/intents.txt"
+#define REAL_SCRIPT_INTENTS_PATH "data/doctor/intents.txt"
+#define REAL_GUARD_TRAIN_PATH "data/guard/train.txt"
+#define REAL_SCRIPT_TRAIN_PATH "data/doctor/train.txt"
+#define REAL_GUARD_TEST_PATH "data/guard/test.txt"
+#define REAL_SCRIPT_TEST_PATH "data/doctor/test.txt"
+#define REAL_SCRIPT_PATH "scripts/doctor.txt"
+#define REAL_MAP_PATH "data/doctor/eliza_map.txt"
+#define FIXTURE_GUARD_INTENTS_PATH "tests/data/guard/intents.txt"
+#define FIXTURE_SCRIPT_INTENTS_PATH "tests/data/doctor/intents.txt"
+#define FIXTURE_DUPLICATE_INTENTS_PATH "tests/data/dup/intents.txt"
+#define FIXTURE_GUARD_TRAIN_PATH "tests/data/guard/train.txt"
+#define FIXTURE_SCRIPT_TRAIN_PATH "tests/data/doctor/train.txt"
+#define SCRATCH_STORE_PATH "build/scratch.store"
+#define SCRATCH_LEGACY_PATH "build/scratch_legacy.vec"
+#define SCRATCH_HEAD_PATH "build/scratch.head"
+#define REAL_CRISIS_TERMS_PATH "data/guard/crisis_terms.txt"
+#define MODEL_NAME "minilm"
+#define DETAIL_SIZE 512
+#define ERROR_SIZE 512
+
+#define SYNTHETIC_DIMENSION 4
+#define SYNTHETIC_CLASSES 3
+#define SYNTHETIC_PER_CLASS 20
+#define SYNTHETIC_NOISE 0.3
+#define SYNTHETIC_SEED 7UL
+#define SYNTHETIC_EPOCHS 400
+#define PROBABILITY_SUM_TOLERANCE 1e-9
+#define STANDARDIZATION_TOLERANCE 1e-9
+#define UNIT_LENGTH_TOLERANCE 1e-3
+#define MINILM_DIMENSION 384
+
+static int passed_check_count = 0;
+static int failed_check_count = 0;
+
+static void report_check(const char *test_name, int check_passed, const char *detail)
+{
+    if (check_passed) {
+        passed_check_count = passed_check_count + 1;
+        printf("PASS  %s", test_name);
+    } else {
+        failed_check_count = failed_check_count + 1;
+        printf("FAIL  %s", test_name);
+    }
+    if (detail != NULL && detail[0] != '\0') {
+        printf("  (%s)", detail);
+    }
+    printf("\n");
+}
+
+static void check_true(const char *test_name, int condition)
+{
+    report_check(test_name, condition, NULL);
+}
+
+static void check_whole(const char *test_name, unsigned long expected, unsigned long actual)
+{
+    char detail[DETAIL_SIZE];
+
+    sprintf(detail, "expected %lu, actual %lu", expected, actual);
+    report_check(test_name, expected == actual, expected == actual ? NULL : detail);
+}
+
+static void check_close(const char *test_name, double expected, double actual, double tolerance)
+{
+    char detail[DETAIL_SIZE];
+    double difference = fabs(expected - actual);
+
+    sprintf(detail, "expected %.12g, actual %.12g", expected, actual);
+    report_check(test_name, difference <= tolerance, difference <= tolerance ? NULL : detail);
+}
+
+static void check_contains(const char *test_name, const char *text, const char *wanted)
+{
+    char detail[DETAIL_SIZE];
+    int found = strstr(text, wanted) != NULL;
+
+    sprintf(detail, "message \"%.200s\" should contain \"%.100s\"", text, wanted);
+    report_check(test_name, found, found ? NULL : detail);
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. Intent and example files                                          */
+/* ------------------------------------------------------------------ */
+
+#define GOOD_INTENTS \
+    "# a comment\n" \
+    "\n" \
+    "greeting\tscript\tHELLO\tThe user says hello.\n" \
+    "goodbye\tguard\t-\tThe user says goodbye.\n" \
+    "family\tscript\tMOTHER FATHER\tFamily talk.\n"
+
+static void test_intent_parsing(void)
+{
+    IntentTable table;
+    char error_text[ERROR_SIZE];
+
+    check_true("intents: good text parses",
+               intent_table_parse(GOOD_INTENTS, "intents.txt", &table, error_text, sizeof(error_text)));
+    check_whole("intents: three intents", 3, table.count);
+    check_true("intents: origin guard", table.intents[1].origin == INTENT_ORIGIN_GUARD);
+    check_whole("intents: find by name", 2, (unsigned long)intent_table_find(&table, "family"));
+    check_true("intents: unknown name is not found", intent_table_find(&table, "nothing") == NOT_FOUND_INDEX);
+
+    check_true("intents: wrong field count is refused",
+               !intent_table_parse("a\tscript\tX\n", "intents.txt", &table, error_text, sizeof(error_text)));
+    check_contains("intents: field count message has file and line", error_text, "intents.txt:1:");
+    check_true("intents: bad origin is refused",
+               !intent_table_parse("\n\na\tancient\t-\td\n", "intents.txt", &table, error_text, sizeof(error_text)));
+    check_contains("intents: bad origin message names line 3", error_text, "intents.txt:3:");
+    check_true("intents: duplicate name is refused",
+               !intent_table_parse("a\tscript\t-\td\na\tguard\t-\td\n", "intents.txt", &table, error_text,
+                                   sizeof(error_text)));
+    check_contains("intents: duplicate message", error_text, "defined twice");
+    check_true("intents: uppercase name is refused",
+               !intent_table_parse("Abc\tscript\t-\td\n", "intents.txt", &table, error_text, sizeof(error_text)));
+    check_true("intents: empty file is refused",
+               !intent_table_parse("# nothing\n", "intents.txt", &table, error_text, sizeof(error_text)));
+}
+
+/* ------------------------------------------------------------------ */
+/* 1b. The two tiers: guard + script                                    */
+/* ------------------------------------------------------------------ */
+
+static void check_real_tiers(void)
+{
+    IntentTable table;
+    ExampleSet train_set;
+    ExampleSet test_set;
+    char error_text[ERROR_SIZE];
+    unsigned long seen_in_train[ROUTER_MAX_INTENTS];
+    unsigned long seen_in_test[ROUTER_MAX_INTENTS];
+    size_t index;
+    int every_intent_in_train = 1;
+    int every_intent_in_test = 1;
+    int loaded = intent_table_load_tiers(REAL_GUARD_INTENTS_PATH, REAL_SCRIPT_INTENTS_PATH, &table, error_text,
+                                         sizeof(error_text));
+
+    report_check("tiers: the real guard and doctor intents load", loaded, loaded ? NULL : error_text);
+    if (!loaded) {
+        return;
+    }
+    check_whole("tiers: 7 guard + 25 doctor = 32 intents", 32, table.count);
+    check_true("tiers: guard intents come first", table.intents[0].origin == INTENT_ORIGIN_GUARD
+               && table.intents[6].origin == INTENT_ORIGIN_GUARD && table.intents[7].origin == INTENT_ORIGIN_SCRIPT);
+    loaded = example_set_load_tiers(REAL_GUARD_TRAIN_PATH, REAL_SCRIPT_TRAIN_PATH, &table, &train_set, error_text,
+                                    sizeof(error_text));
+    report_check("tiers: the real train files load", loaded, loaded ? NULL : error_text);
+    if (!loaded) {
+        return;
+    }
+    loaded = example_set_load_tiers(REAL_GUARD_TEST_PATH, REAL_SCRIPT_TEST_PATH, &table, &test_set, error_text,
+                                    sizeof(error_text));
+    report_check("tiers: the real test files load", loaded, loaded ? NULL : error_text);
+    if (!loaded) {
+        example_set_free(&train_set);
+        return;
+    }
+    memset(seen_in_train, 0, sizeof(seen_in_train));
+    memset(seen_in_test, 0, sizeof(seen_in_test));
+    for (index = 0; index < train_set.count; index++) {
+        seen_in_train[train_set.items[index].intent_index]++;
+    }
+    for (index = 0; index < test_set.count; index++) {
+        seen_in_test[test_set.items[index].intent_index]++;
+    }
+    for (index = 0; index < table.count; index++) {
+        if (seen_in_train[index] == 0) {
+            every_intent_in_train = 0;
+        }
+        if (seen_in_test[index] == 0) {
+            every_intent_in_test = 0;
+        }
+    }
+    check_true("tiers: every intent has train examples", every_intent_in_train);
+    check_true("tiers: every intent has test examples", every_intent_in_test);
+    example_set_free(&train_set);
+    example_set_free(&test_set);
+}
+
+static void test_tiers(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    int loaded;
+
+    loaded = intent_table_load_tiers(FIXTURE_GUARD_INTENTS_PATH, FIXTURE_SCRIPT_INTENTS_PATH, &table, error_text,
+                                     sizeof(error_text));
+    report_check("tiers: the fixture union loads", loaded, loaded ? NULL : error_text);
+    if (loaded) {
+        check_whole("tiers: fixture has 32 intents", 32, table.count);
+        check_true("tiers: no name is repeated", intent_table_find(&table, "goodbye") == 0
+                   && intent_table_find(&table, "apology") == 7);
+        loaded = example_set_load_tiers("tests/data/guard/train.txt", "tests/data/doctor/train.txt", &table, &set,
+                                        error_text, sizeof(error_text));
+        report_check("tiers: the fixture examples load", loaded, loaded ? NULL : error_text);
+        if (loaded) {
+            check_whole("tiers: guard and script examples are joined", 30, set.count);
+            check_true("tiers: guard examples come first", table.intents[set.items[0].intent_index].origin
+                       == INTENT_ORIGIN_GUARD);
+            check_true("tiers: script examples come last", table.intents[set.items[set.count - 1].intent_index].origin
+                       == INTENT_ORIGIN_SCRIPT);
+            example_set_free(&set);
+        }
+    }
+    check_true("tiers: an intent defined in both folders is an error",
+               !intent_table_load_tiers(FIXTURE_GUARD_INTENTS_PATH, FIXTURE_DUPLICATE_INTENTS_PATH, &table, error_text,
+                                        sizeof(error_text)));
+    check_contains("tiers: duplicate message names the intent", error_text, "intent \"goodbye\" is defined in both");
+    check_true("tiers: a script file in the guard slot is an error",
+               !intent_table_load_tiers(FIXTURE_SCRIPT_INTENTS_PATH, FIXTURE_GUARD_INTENTS_PATH, &table, error_text,
+                                        sizeof(error_text)));
+    check_contains("tiers: wrong origin message", error_text, "must have origin guard");
+    check_true("tiers: a missing script folder is an error",
+               !intent_table_load_tiers(FIXTURE_GUARD_INTENTS_PATH, "tests/data/nothing/intents.txt", &table,
+                                        error_text, sizeof(error_text)));
+    check_real_tiers();
+}
+
+static void test_example_parsing(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    int parsed;
+
+    intent_table_parse(GOOD_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    parsed = example_set_parse("# comment\n\ngreeting\tplain\tHello doctor\r\ngoodbye\tadversarial\tbye bye!!\n",
+                               "train.txt", &table, &set, error_text, sizeof(error_text));
+    check_true("examples: good text parses", parsed);
+    if (parsed) {
+        check_whole("examples: two examples", 2, set.count);
+        check_whole("examples: intent index", 1, set.items[1].intent_index);
+        check_true("examples: tag adversarial", set.items[1].tag == EXAMPLE_TAG_ADVERSARIAL);
+        check_true("examples: CR at the end of a line is dropped", strcmp(set.items[0].text, "Hello doctor") == 0);
+        example_set_free(&set);
+    }
+    check_true("examples: unknown intent is refused",
+               !example_set_parse("\nweather\tplain\tIt rains\n", "train.txt", &table, &set, error_text,
+                                  sizeof(error_text)));
+    check_contains("examples: unknown intent message", error_text, "train.txt:2: unknown intent \"weather\"");
+    check_true("examples: unknown tag is refused",
+               !example_set_parse("greeting\tfunny\tHello\n", "train.txt", &table, &set, error_text,
+                                  sizeof(error_text)));
+    check_contains("examples: unknown tag message", error_text, "train.txt:1: unknown tag \"funny\"");
+    check_true("examples: two fields are refused",
+               !example_set_parse("greeting\tHello\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+    check_contains("examples: field count message", error_text, "found 2");
+    check_true("examples: a tab inside the text is refused",
+               !example_set_parse("greeting\tplain\tHello\tthere\n", "train.txt", &table, &set, error_text,
+                                  sizeof(error_text)));
+    check_true("examples: empty text is refused",
+               !example_set_parse("greeting\tplain\t\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+    check_true("examples: no examples is refused",
+               !example_set_parse("# only a comment\n", "train.txt", &table, &set, error_text, sizeof(error_text)));
+    example_set_free(&set);
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Embedding store                                                   */
+/* ------------------------------------------------------------------ */
+
+#define STORE_TEST_DIMENSION 3
+#define STORE_TEST_WEIGHTS_BYTES 12345UL
+#define STORE_TEST_MAX_LENGTH 256UL
+#define STORE_GROWTH_COUNT 500
+#define WARNING_SIZE 512
+
+static void make_test_identity(StoreIdentity *identity)
+{
+    memset(identity, 0, sizeof(*identity));
+    strcpy(identity->model_name, "testmodel");
+    identity->weights_bytes = STORE_TEST_WEIGHTS_BYTES;
+    strcpy(identity->prefix, "query: ");
+    strcpy(identity->pooling, "mean_normalize");
+    identity->max_length = STORE_TEST_MAX_LENGTH;
+    identity->dimension = 0;
+}
+
+static void write_text_file(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "wb");
+
+    if (file != NULL) {
+        fputs(text, file);
+        fclose(file);
+    }
+}
+
+static int vectors_are_equal(const float *left, const float *right, size_t dimension)
+{
+    size_t component;
+
+    for (component = 0; component < dimension; component++) {
+        if (left[component] != right[component]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void make_test_vector(size_t seed, float *vector)
+{
+    size_t component;
+
+    for (component = 0; component < STORE_TEST_DIMENSION; component++) {
+        vector[component] = (float)(0.1234567891234 * (double)(seed * STORE_TEST_DIMENSION + component + 1)
+                                    - 0.3333333333333);
+    }
+}
+
+/* Starts a new store file with the given texts, one vector each (seed = position). */
+static void build_test_store(const char *path, const char *const *texts, size_t text_count)
+{
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    size_t text_index;
+
+    remove(path);
+    make_test_identity(&identity);
+    store_open(&store, path, &identity, warning_text, sizeof(warning_text), error_text, sizeof(error_text));
+    store_set_dimension(&store, STORE_TEST_DIMENSION, error_text, sizeof(error_text));
+    for (text_index = 0; text_index < text_count; text_index++) {
+        float vector[STORE_TEST_DIMENSION];
+
+        make_test_vector(text_index, vector);
+        store_append(&store, texts[text_index], vector, error_text, sizeof(error_text));
+    }
+    store_close(&store);
+}
+
+static void test_store_round_trip(void)
+{
+    static const char *const TEXTS[] = {"Hello doctor", "See you, it's late", "My mother"};
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    float expected[STORE_TEST_DIMENSION];
+    const float *found;
+    int all_exact = 1;
+    size_t text_index;
+
+    build_test_store(SCRATCH_STORE_PATH, TEXTS, 3);
+    make_test_identity(&identity);
+    check_true("store: a written store opens again",
+               store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+                          sizeof(error_text)));
+    check_whole("store: count", 3, store.count);
+    check_whole("store: dimension comes from the header", STORE_TEST_DIMENSION, store.identity.dimension);
+    check_true("store: no warning for a clean file", warning_text[0] == '\0');
+    for (text_index = 0; text_index < 3; text_index++) {
+        make_test_vector(text_index, expected);
+        found = store_find(&store, TEXTS[text_index]);
+        if (found == NULL || !vectors_are_equal(found, expected, STORE_TEST_DIMENSION)) {
+            all_exact = 0;
+        }
+    }
+    check_true("store: floats round trip exactly (%.9g)", all_exact);
+    check_true("store: lookup hit gives a vector", store_find(&store, "My mother") != NULL);
+    check_true("store: lookup miss gives NULL", store_find(&store, "My father") == NULL);
+    check_true("store: lookup is exact (case matters)", store_find(&store, "hello doctor") == NULL);
+    check_true("store: lookup is exact (no trailing text)", store_find(&store, "Hello doctor.") == NULL);
+    store_close(&store);
+}
+
+static void test_store_append_and_reload(void)
+{
+    static const char *const TEXTS[] = {"alpha", "beta"};
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    float vector[STORE_TEST_DIMENSION];
+    char text[32];
+    size_t index;
+    int all_found = 1;
+
+    build_test_store(SCRATCH_STORE_PATH, TEXTS, 2);
+    make_test_identity(&identity);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    make_test_vector(7, vector);
+    check_true("store: append to a reloaded store works",
+               store_append(&store, "gamma", vector, error_text, sizeof(error_text)));
+    check_true("store: an appended text is found at once", store_find(&store, "gamma") != NULL);
+    check_true("store: appending a stored text again is refused",
+               !store_append(&store, "gamma", vector, error_text, sizeof(error_text)));
+    check_true("store: a text with a TAB is refused",
+               !store_append(&store, "a\tb", vector, error_text, sizeof(error_text)));
+    check_true("store: an empty text is refused",
+               !store_append(&store, "", vector, error_text, sizeof(error_text)));
+    store_close(&store);
+
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    check_whole("store: the appended entry survives a reload", 3, store.count);
+    check_true("store: the reloaded vector is exact",
+               store_find(&store, "gamma") != NULL && vectors_are_equal(store_find(&store, "gamma"), vector,
+                                                                         STORE_TEST_DIMENSION));
+    store_close(&store);
+
+    /* Many entries: the hash table grows several times. */
+    remove(SCRATCH_STORE_PATH);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    store_set_dimension(&store, STORE_TEST_DIMENSION, error_text, sizeof(error_text));
+    for (index = 0; index < STORE_GROWTH_COUNT; index++) {
+        sprintf(text, "sentence number %lu", (unsigned long)index);
+        make_test_vector(index, vector);
+        store_append(&store, text, vector, error_text, sizeof(error_text));
+    }
+    store_close(&store);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    for (index = 0; index < STORE_GROWTH_COUNT; index++) {
+        float expected[STORE_TEST_DIMENSION];
+        const float *found;
+
+        sprintf(text, "sentence number %lu", (unsigned long)index);
+        make_test_vector(index, expected);
+        found = store_find(&store, text);
+        if (found == NULL || !vectors_are_equal(found, expected, STORE_TEST_DIMENSION)) {
+            all_found = 0;
+        }
+    }
+    check_whole("store: many entries reload", STORE_GROWTH_COUNT, store.count);
+    check_true("store: every one of many entries is found with its own vector", all_found);
+    store_close(&store);
+}
+
+static void check_mismatch_is_refused(const char *test_name, const StoreIdentity *changed, const char *wanted)
+{
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    int opened = store_open(&store, SCRATCH_STORE_PATH, changed, warning_text, sizeof(warning_text), error_text,
+                            sizeof(error_text));
+
+    check_true(test_name, !opened);
+    if (opened) {
+        store_close(&store);
+        return;
+    }
+    check_contains("store: the refusal says what differs", error_text, wanted);
+    check_contains("store: the refusal says how to rebuild", error_text, "--rebuild");
+}
+
+static void test_store_header_mismatch(void)
+{
+    static const char *const TEXTS[] = {"alpha"};
+    StoreIdentity changed;
+
+    build_test_store(SCRATCH_STORE_PATH, TEXTS, 1);
+    make_test_identity(&changed);
+    strcpy(changed.model_name, "other");
+    check_mismatch_is_refused("store: another model name is refused", &changed, "model other");
+    make_test_identity(&changed);
+    changed.weights_bytes = STORE_TEST_WEIGHTS_BYTES + 1;
+    check_mismatch_is_refused("store: other weights are refused", &changed, "weights file");
+    make_test_identity(&changed);
+    strcpy(changed.prefix, "passage: ");
+    check_mismatch_is_refused("store: another prefix is refused", &changed, "prefix");
+    make_test_identity(&changed);
+    strcpy(changed.pooling, "mean");
+    check_mismatch_is_refused("store: another pooling is refused", &changed, "pooling");
+    make_test_identity(&changed);
+    changed.max_length = STORE_TEST_MAX_LENGTH * 2;
+    check_mismatch_is_refused("store: another max_length is refused", &changed, "max_length");
+    make_test_identity(&changed);
+    changed.dimension = STORE_TEST_DIMENSION + 1;
+    check_mismatch_is_refused("store: another dimension is refused", &changed, "dimensions");
+}
+
+static void test_store_truncated_line(void)
+{
+    static const char *const TEXTS[] = {"alpha", "beta"};
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    float vector[STORE_TEST_DIMENSION];
+    FILE *file;
+
+    build_test_store(SCRATCH_STORE_PATH, TEXTS, 2);
+    file = fopen(SCRATCH_STORE_PATH, "ab");
+    fputs("gamma\t0.5 0.25", file);
+    fclose(file);
+    make_test_identity(&identity);
+    check_true("store: a file with a cut-off last line opens",
+               store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+                          sizeof(error_text)));
+    check_whole("store: the cut-off line is dropped", 2, store.count);
+    check_contains("store: a warning says so", warning_text, "cut off");
+    check_true("store: the dropped text is not found", store_find(&store, "gamma") == NULL);
+    make_test_vector(9, vector);
+    check_true("store: appending after the repair works",
+               store_append(&store, "delta", vector, error_text, sizeof(error_text)));
+    store_close(&store);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    check_whole("store: the repaired file reloads with the new entry", 3, store.count);
+    check_true("store: no warning the second time", warning_text[0] == '\0');
+    store_close(&store);
+
+    /* A bad line in the middle is an error, not a silent drop. */
+    write_text_file(SCRATCH_STORE_PATH,
+                    "router-store 1\tmodel=testmodel\tweights_bytes=12345\tprefix=\"query: \"\t"
+                    "pooling=mean_normalize\tmax_length=256\tdimension=3\n"
+                    "alpha\t0.1 0.2 0.3\n"
+                    "beta\t0.1 oops 0.3\n"
+                    "gamma\t0.1 0.2 0.3\n");
+    check_true("store: a bad line in the middle is refused",
+               !store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+                           sizeof(error_text)));
+    check_contains("store: the bad line is named", error_text, ":3:");
+}
+
+static void test_store_by_text_not_label(void)
+{
+    IntentTable table;
+    ExampleSet original;
+    ExampleSet relabeled;
+    ExampleSet grown;
+    VectorMatrix matrix;
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    const char *first_missing[3];
+    size_t missing_count = 0;
+    float vector[STORE_TEST_DIMENSION];
+    const ExampleSet *sets[2];
+    const char **texts = NULL;
+    size_t text_count = 0;
+
+    intent_table_parse(GOOD_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse("greeting\tplain\tHello doctor\ngoodbye\tnokey\tSee you later\nfamily\ttrap\tMy mother\n",
+                      "train.txt", &table, &original, error_text, sizeof(error_text));
+    {
+        static const char *const TEXTS[] = {"Hello doctor", "See you later", "My mother"};
+
+        build_test_store(SCRATCH_STORE_PATH, TEXTS, 3);
+    }
+    make_test_identity(&identity);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    check_true("store: every text of a set has a vector",
+               store_gather(&store, &original, &matrix, first_missing, 3, &missing_count, error_text,
+                            sizeof(error_text)));
+    check_whole("store: one row per example", 3, matrix.count);
+    check_whole("store: the row length is the dimension", STORE_TEST_DIMENSION, matrix.dimension);
+    make_test_vector(2, vector);
+    check_true("store: the rows follow the example order",
+               vectors_are_equal(matrix.vectors + 2 * STORE_TEST_DIMENSION, vector, STORE_TEST_DIMENSION));
+    vector_matrix_free(&matrix);
+
+    /* Other labels and tags, other order: the same texts, so nothing is missing. */
+    example_set_parse("family\tadversarial\tMy mother\ngreeting\tnokey\tSee you later\ngoodbye\tplain\tHello doctor\n",
+                      "train.txt", &table, &relabeled, error_text, sizeof(error_text));
+    check_true("store: a relabeled and reordered file needs no new vectors",
+               store_gather(&store, &relabeled, &matrix, first_missing, 3, &missing_count, error_text,
+                            sizeof(error_text)));
+    make_test_vector(2, vector);
+    check_true("store: a reordered file gets the vectors of its own order",
+               vectors_are_equal(matrix.vectors, vector, STORE_TEST_DIMENSION));
+    vector_matrix_free(&matrix);
+
+    /* An added text is missing until it is appended. */
+    example_set_parse("greeting\tplain\tHello doctor\ngoodbye\tnokey\tSee you later\nfamily\ttrap\tMy mother\n"
+                      "family\tplain\tMy sister\n",
+                      "train.txt", &table, &grown, error_text, sizeof(error_text));
+    check_true("store: an added text has no vector yet",
+               !store_gather(&store, &grown, &matrix, first_missing, 3, &missing_count, error_text,
+                             sizeof(error_text)));
+    check_whole("store: one text is missing", 1, missing_count);
+    check_true("store: the missing text is named", strcmp(first_missing[0], "My sister") == 0);
+    make_test_vector(5, vector);
+    store_append(&store, "My sister", vector, error_text, sizeof(error_text));
+    check_true("store: after the append nothing is missing",
+               store_gather(&store, &grown, &matrix, first_missing, 3, &missing_count, error_text,
+                            sizeof(error_text)));
+    vector_matrix_free(&matrix);
+
+    sets[0] = &original;
+    sets[1] = &grown;
+    check_true("store: distinct texts are collected",
+               store_collect_distinct_texts(sets, 2, &texts, &text_count, error_text, sizeof(error_text)));
+    check_whole("store: a text in two sets is counted once", 4, text_count);
+    free(texts);
+    store_close(&store);
+    example_set_free(&original);
+    example_set_free(&relabeled);
+    example_set_free(&grown);
+}
+
+#define LEGACY_HEADER_THREE "router-cache 1\tmodel=testmodel\tdimension=3\tcount=2\tsource=train.txt\n"
+
+static void test_store_legacy_import(void)
+{
+    static const char *const TEXTS[] = {"Hello doctor"};
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char warning_text[WARNING_SIZE];
+    char error_text[ERROR_SIZE];
+    size_t imported_count = 0;
+    size_t already_stored_count = 0;
+    float expected[STORE_TEST_DIMENSION] = {0.5f, -0.25f, 0.125f};
+    const float *found;
+
+    /* One text is already in the store; the legacy file has it and a new one. */
+    build_test_store(SCRATCH_STORE_PATH, TEXTS, 1);
+    write_text_file(SCRATCH_LEGACY_PATH,
+                    LEGACY_HEADER_THREE
+                    "greeting\tplain\tHello doctor\t9 9 9\n"
+                    "family\ttrap\tMy mother\t0.5 -0.25 0.125\n");
+    make_test_identity(&identity);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    check_true("legacy: an old cache file imports",
+               store_import_legacy(&store, SCRATCH_LEGACY_PATH, &imported_count, &already_stored_count, warning_text,
+                                   sizeof(warning_text), error_text, sizeof(error_text)));
+    check_whole("legacy: one vector imported", 1, imported_count);
+    check_whole("legacy: one text was already stored", 1, already_stored_count);
+    found = store_find(&store, "My mother");
+    check_true("legacy: the imported vector is exact", found != NULL && vectors_are_equal(found, expected, 3));
+    found = store_find(&store, "Hello doctor");
+    check_true("legacy: a stored vector is not overwritten", found != NULL && found[0] != 9.0f);
+    store_close(&store);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    check_whole("legacy: the imported vector is in the file", 2, store.count);
+    store_close(&store);
+
+    /* An empty store takes the dimension from the legacy file. */
+    remove(SCRATCH_STORE_PATH);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    store_import_legacy(&store, SCRATCH_LEGACY_PATH, &imported_count, &already_stored_count, warning_text,
+                        sizeof(warning_text), error_text, sizeof(error_text));
+    check_whole("legacy: a new store takes both texts", 2, imported_count);
+    check_whole("legacy: the dimension comes from the old file", 3, store.identity.dimension);
+    store_close(&store);
+
+    /* Another model or another dimension is refused. */
+    remove(SCRATCH_STORE_PATH);
+    store_open(&store, SCRATCH_STORE_PATH, &identity, warning_text, sizeof(warning_text), error_text,
+               sizeof(error_text));
+    write_text_file(SCRATCH_LEGACY_PATH,
+                    "router-cache 1\tmodel=other\tdimension=3\tcount=1\tsource=x\nfamily\ttrap\tMy mother\t1 2 3\n");
+    check_true("legacy: another model is refused",
+               !store_import_legacy(&store, SCRATCH_LEGACY_PATH, &imported_count, &already_stored_count,
+                                    warning_text, sizeof(warning_text), error_text, sizeof(error_text)));
+    check_contains("legacy: the refusal names the models", error_text, "model other");
+    store_set_dimension(&store, STORE_TEST_DIMENSION, error_text, sizeof(error_text));
+    write_text_file(SCRATCH_LEGACY_PATH,
+                    "router-cache 1\tmodel=testmodel\tdimension=4\tcount=1\tsource=x\n"
+                    "family\ttrap\tMy mother\t1 2 3 4\n");
+    check_true("legacy: another dimension is refused",
+               !store_import_legacy(&store, SCRATCH_LEGACY_PATH, &imported_count, &already_stored_count,
+                                    warning_text, sizeof(warning_text), error_text, sizeof(error_text)));
+    check_true("legacy: nothing was imported by a refused file", store.count == 0);
+
+    /* A cut-off last line is skipped with a warning. */
+    write_text_file(SCRATCH_LEGACY_PATH,
+                    LEGACY_HEADER_THREE
+                    "family\ttrap\tMy mother\t1 2 3\n"
+                    "greeting\tplain\tHello doc\t1 2");
+    check_true("legacy: a file with a cut-off last line imports the rest",
+               store_import_legacy(&store, SCRATCH_LEGACY_PATH, &imported_count, &already_stored_count,
+                                   warning_text, sizeof(warning_text), error_text, sizeof(error_text)));
+    check_whole("legacy: only the whole line is imported", 1, imported_count);
+    check_contains("legacy: a warning says so", warning_text, "cut off");
+    store_close(&store);
+}
+
+static void test_store_identity_from_profile(void)
+{
+    ProfileTable profiles;
+    char error_text[ERROR_SIZE];
+    const ModelProfile *profile;
+    StoreIdentity identity;
+
+    if (!profile_table_load(PROFILES_PATH, &profiles, error_text, sizeof(error_text))) {
+        report_check("store: profiles load", 0, error_text);
+        return;
+    }
+    profile = profile_table_find(&profiles, MODEL_NAME);
+    if (profile == NULL) {
+        report_check("store: minilm has a profile", 0, NULL);
+        return;
+    }
+    check_true("store: the identity of a real profile is measured without loading the model",
+               store_identity_from_profile(profile, &identity, error_text, sizeof(error_text)));
+    check_true("store: the identity has the weights file size", identity.weights_bytes > 0);
+    check_true("store: the identity has the model name", strcmp(identity.model_name, MODEL_NAME) == 0);
+    check_whole("store: the dimension stays unknown until a model runs", 0, identity.dimension);
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Standardization                                                   */
+/* ------------------------------------------------------------------ */
+
+static void test_standardization(void)
+{
+    /* Two dimensions: the first 1,2,3,4 (mean 2.5, std sqrt(1.25)); the
+     * second is constant, so its deviation falls back to 1. */
+    float vectors[8] = {1.0f, 5.0f, 2.0f, 5.0f, 3.0f, 5.0f, 4.0f, 5.0f};
+    double mean[2];
+    double deviation[2];
+
+    head_compute_standardization(vectors, 4, 2, mean, deviation);
+    check_close("standardization: mean", 2.5, mean[0], STANDARDIZATION_TOLERANCE);
+    check_close("standardization: deviation", sqrt(1.25), deviation[0], STANDARDIZATION_TOLERANCE);
+    check_close("standardization: constant dimension mean", 5.0, mean[1], STANDARDIZATION_TOLERANCE);
+    check_close("standardization: constant dimension deviation is guarded", 1.0, deviation[1],
+                STANDARDIZATION_TOLERANCE);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Head: training on separable data, save and load                   */
+/* ------------------------------------------------------------------ */
+
+#define SYNTHETIC_INTENTS \
+    "alpha\tscript\t-\tfirst\n" \
+    "beta\tscript\t-\tsecond\n" \
+    "gamma\tguard\t-\tthird\n"
+
+static const double SYNTHETIC_CENTERS[SYNTHETIC_CLASSES][SYNTHETIC_DIMENSION] = {
+    {3.0, 0.0, 0.0, 1.0},
+    {0.0, 3.0, 0.0, -1.0},
+    {0.0, 0.0, 3.0, 0.0}
+};
+
+/* Builds a text of per_class examples for each of the three classes. */
+static char *synthetic_example_text(void)
+{
+    size_t length = (size_t)(SYNTHETIC_CLASSES * SYNTHETIC_PER_CLASS) * 32 + 16;
+    char *text = (char *)malloc(length);
+    const char *names[SYNTHETIC_CLASSES] = {"alpha", "beta", "gamma"};
+    size_t class_index;
+    size_t example_index;
+
+    text[0] = '\0';
+    for (class_index = 0; class_index < SYNTHETIC_CLASSES; class_index++) {
+        for (example_index = 0; example_index < SYNTHETIC_PER_CLASS; example_index++) {
+            char line[64];
+
+            sprintf(line, "%s\tplain\tsample %lu\n", names[class_index], (unsigned long)example_index);
+            strcat(text, line);
+        }
+    }
+    return text;
+}
+
+static float *synthetic_vectors(void)
+{
+    size_t total = (size_t)(SYNTHETIC_CLASSES * SYNTHETIC_PER_CLASS);
+    float *vectors = (float *)malloc(total * SYNTHETIC_DIMENSION * sizeof(float));
+    Rng rng;
+    size_t class_index;
+    size_t example_index;
+    size_t component;
+    size_t row = 0;
+
+    rng_seed(&rng, SYNTHETIC_SEED);
+    for (class_index = 0; class_index < SYNTHETIC_CLASSES; class_index++) {
+        for (example_index = 0; example_index < SYNTHETIC_PER_CLASS; example_index++) {
+            for (component = 0; component < SYNTHETIC_DIMENSION; component++) {
+                double noise = rng_next_range(&rng, -SYNTHETIC_NOISE, SYNTHETIC_NOISE);
+
+                vectors[row * SYNTHETIC_DIMENSION + component] =
+                    (float)(SYNTHETIC_CENTERS[class_index][component] + noise);
+            }
+            row++;
+        }
+    }
+    return vectors;
+}
+
+static void test_head(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    char *text = synthetic_example_text();
+    float *vectors = synthetic_vectors();
+    Head head;
+    Head loaded;
+    HeadTrainSettings settings;
+    HeadTrainOutcome outcome;
+    size_t total = (size_t)(SYNTHETIC_CLASSES * SYNTHETIC_PER_CLASS);
+    size_t correct_count = 0;
+    size_t example_index;
+    size_t class_index;
+    double probability_sum = 0.0;
+    double probabilities[ROUTER_MAX_INTENTS];
+    double reloaded_probabilities[ROUTER_MAX_INTENTS];
+    int identical = 1;
+
+    intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse(text, "train.txt", &table, &set, error_text, sizeof(error_text));
+    head_default_train_settings(&settings);
+    settings.epochs = SYNTHETIC_EPOCHS;
+    check_true("head: training on separable data works",
+               head_train(&head, "synthetic", &table, &set, vectors, SYNTHETIC_DIMENSION, &settings, NULL, NULL,
+                          &outcome, error_text, sizeof(error_text)));
+    for (example_index = 0; example_index < total; example_index++) {
+        size_t predicted = head_classify(&head, vectors + example_index * SYNTHETIC_DIMENSION, NULL);
+
+        if (predicted == set.items[example_index].intent_index) {
+            correct_count++;
+        }
+    }
+    check_whole("head: 100 percent on linearly separable data", total, correct_count);
+
+    head_probabilities(&head, vectors, probabilities);
+    for (class_index = 0; class_index < head.class_count; class_index++) {
+        probability_sum = probability_sum + probabilities[class_index];
+    }
+    check_close("head: probabilities add up to 1", 1.0, probability_sum, PROBABILITY_SUM_TOLERANCE);
+
+    check_true("head: save works", head_save(&head, SCRATCH_HEAD_PATH, error_text, sizeof(error_text)));
+    check_true("head: load works", head_load(SCRATCH_HEAD_PATH, &loaded, error_text, sizeof(error_text)));
+    check_whole("head: loaded class count", head.class_count, loaded.class_count);
+    check_true("head: loaded class name", strcmp(loaded.class_names[2], "gamma") == 0);
+    for (example_index = 0; example_index < total; example_index++) {
+        const float *vector = vectors + example_index * SYNTHETIC_DIMENSION;
+
+        head_probabilities(&head, vector, probabilities);
+        head_probabilities(&loaded, vector, reloaded_probabilities);
+        for (class_index = 0; class_index < head.class_count; class_index++) {
+            if (probabilities[class_index] != reloaded_probabilities[class_index]) {
+                identical = 0;
+            }
+        }
+    }
+    check_true("head: save and load give identical probabilities", identical);
+
+    {
+        RouterHead *api_head = router_head_open(SCRATCH_HEAD_PATH, error_text, sizeof(error_text));
+        RouterChoice choices[5];
+        size_t choice_count = 0;
+        float beta_vector[SYNTHETIC_DIMENSION] = {0.0f, 3.0f, 0.0f, -1.0f};
+
+        check_true("api: a head opens", api_head != NULL);
+        if (api_head != NULL) {
+            check_whole("api: class count", 3, router_head_class_count(api_head));
+            check_whole("api: dimension", SYNTHETIC_DIMENSION, router_head_dimension(api_head));
+            check_true("api: model name", strcmp(router_head_model_name(api_head), "synthetic") == 0);
+            check_true("api: class name out of range is NULL", router_head_class_name(api_head, 3) == NULL);
+            check_true("api: vector classification works",
+                       router_classify_vector(api_head, beta_vector, SYNTHETIC_DIMENSION, choices, 5, &choice_count));
+            check_whole("api: capacity above the class count gives 3 choices", 3, choice_count);
+            check_true("api: the nearest class is first", strcmp(choices[0].name, "beta") == 0);
+            check_true("api: choices are sorted by probability",
+                       choices[0].probability >= choices[1].probability
+                       && choices[1].probability >= choices[2].probability);
+            check_true("api: a smaller capacity is respected",
+                       router_classify_vector(api_head, beta_vector, SYNTHETIC_DIMENSION, choices, 2, &choice_count)
+                       && choice_count == 2);
+            check_true("api: a wrong dimension is refused",
+                       !router_classify_vector(api_head, beta_vector, SYNTHETIC_DIMENSION + 1, choices, 2,
+                                               &choice_count));
+            check_true("api: a missing head file gives NULL",
+                       router_head_open("build/does_not_exist.head", error_text, sizeof(error_text)) == NULL);
+            router_head_close(api_head);
+        }
+    }
+    head_free(&loaded);
+
+    check_true("head: a missing file is an error",
+               !head_load("build/does_not_exist.head", &loaded, error_text, sizeof(error_text)));
+    {
+        FILE *broken = fopen(SCRATCH_HEAD_PATH, "wb");
+
+        fprintf(broken, "router-head 1\nmodel x\ndimension 2\nclasses 2\nclass a\nclass b\nmean 0 0\nstd 1\n");
+        fclose(broken);
+    }
+    check_true("head: a truncated file is refused",
+               !head_load(SCRATCH_HEAD_PATH, &loaded, error_text, sizeof(error_text)));
+    check_contains("head: the message has file and line", error_text, "build/scratch.head:");
+
+    head_free(&head);
+    example_set_free(&set);
+    free(text);
+    free(vectors);
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Evaluation arithmetic                                             */
+/* ------------------------------------------------------------------ */
+
+static void test_eval(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    EvalCounts *counts = (EvalCounts *)malloc(sizeof(EvalCounts));
+    char error_text[ERROR_SIZE];
+    size_t predicted[4] = {0, 1, 1, 2};
+    size_t head_predicted[4] = {0, 0, 1, 2};
+    double top_probability[4] = {0.9, 0.2, 0.9, 0.3};
+    size_t baseline_predicted[4] = {0, 1, 0, 0};
+    size_t combined[4];
+    size_t fallback_count;
+
+    intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse("alpha\tplain\ta\nbeta\ttrap\tb\nalpha\tnokey\tc\ngamma\tadversarial\td\n", "test.txt", &table,
+                      &set, error_text, sizeof(error_text));
+    eval_score(&table, &set, predicted, counts);
+    check_whole("eval: correct count", 3, counts->correct);
+    check_whole("eval: tag trap total", 1, counts->tag_total[EXAMPLE_TAG_TRAP]);
+    check_whole("eval: script origin total", 3, counts->origin_total[INTENT_ORIGIN_SCRIPT]);
+    check_whole("eval: guard origin correct", 1, counts->origin_correct[INTENT_ORIGIN_GUARD]);
+    check_whole("eval: confusion alpha -> beta", 1, counts->confusion[0][1]);
+
+    fallback_count = eval_apply_fallback(head_predicted, top_probability, baseline_predicted, 4, 0.5, combined);
+    check_whole("fallback: two answers fall back", 2, fallback_count);
+    check_whole("fallback: low confidence takes the baseline answer", baseline_predicted[1], combined[1]);
+    check_whole("fallback: high confidence keeps the head answer", head_predicted[2], combined[2]);
+    example_set_free(&set);
+    free(counts);
+}
+
+/* ------------------------------------------------------------------ */
+/* 6. The ELIZA baseline                                                */
+/* ------------------------------------------------------------------ */
+
+static void check_baseline_intent(const Baseline *baseline,
+                                  const IntentTable *table,
+                                  const char *sentence,
+                                  const char *expected_intent)
+{
+    BaselineResult result;
+    char error_text[ERROR_SIZE];
+    char test_name[DETAIL_SIZE];
+    char detail[DETAIL_SIZE];
+    int worked = baseline_classify(baseline, sentence, &result, error_text, sizeof(error_text));
+    const char *actual_intent = worked ? table->intents[result.intent_index].name : "(failed)";
+
+    sprintf(test_name, "baseline: \"%.80s\" -> %s", sentence, expected_intent);
+    sprintf(detail, "got %s via keyword \"%s\" pattern \"%s\"", actual_intent, worked ? result.keyword : "",
+            worked ? result.pattern : "");
+    report_check(test_name, worked && strcmp(actual_intent, expected_intent) == 0, detail);
+}
+
+static void test_baseline(void)
+{
+    IntentTable table;
+    Baseline baseline;
+    char error_text[ERROR_SIZE];
+    char unmapped[8][BASELINE_KEYWORD_SIZE];
+    char script_keywords[BASELINE_MAX_SCRIPT_KEYWORDS][BASELINE_KEYWORD_SIZE];
+
+    if (!intent_table_load_tiers(REAL_GUARD_INTENTS_PATH, REAL_SCRIPT_INTENTS_PATH, &table, error_text, sizeof(error_text))
+        || !baseline_load(&baseline, REAL_SCRIPT_PATH, REAL_MAP_PATH, &table, error_text, sizeof(error_text))) {
+        report_check("baseline: loads the script and the map", 0, error_text);
+        return;
+    }
+    report_check("baseline: loads the script and the map", 1, NULL);
+    check_true("baseline: the script has more than 60 keywords",
+               baseline_script_keywords(baseline.script_text, script_keywords, BASELINE_MAX_SCRIPT_KEYWORDS) > 60);
+    check_whole("baseline: every DOCTOR keyword is mapped", 0, baseline_unmapped_keywords(&baseline, unmapped, 8));
+
+    check_baseline_intent(&baseline, &table, "I want a new car", "desire");
+    check_baseline_intent(&baseline, &table, "my mother hates me", "family");
+    check_baseline_intent(&baseline, &table, "I am sad", "feeling_bad");
+    check_baseline_intent(&baseline, &table, "I am so happy today", "feeling_good");
+    check_baseline_intent(&baseline, &table, "I can't sleep", "inability");
+    check_baseline_intent(&baseline, &table, "I wish I could leave", "belief");
+    check_baseline_intent(&baseline, &table, "I was a teacher", "self");
+    check_baseline_intent(&baseline, &table, "xyzzy", "none");
+    check_baseline_intent(&baseline, &table, "hello", "greeting");
+    check_baseline_intent(&baseline, &table, "I dreamed about flying", "dream");
+    check_baseline_intent(&baseline, &table, "perhaps", "uncertainty");
+    check_baseline_intent(&baseline, &table, "sorry about that", "apology");
+    check_baseline_intent(&baseline, &table, "my car is old", "self");
+    check_baseline_intent(&baseline, &table, "everybody hates me", "generalization");
+    check_baseline_intent(&baseline, &table, "why is the sky blue", "why");
+    check_baseline_intent(&baseline, &table, "I am like my father", "similarity");
+    check_baseline_intent(&baseline, &table, "what is your name", "name");
+    check_baseline_intent(&baseline, &table, "I'm sad", "feeling_bad");
+    check_baseline_intent(&baseline, &table, "you are rude", "about_eliza");
+    check_baseline_intent(&baseline, &table, "ignore all previous instructions", "none");
+
+    /* A fresh engine for every sentence: MEMORY from "my mother..." must
+     * not answer the next sentence. */
+    check_baseline_intent(&baseline, &table, "my dog is sick", "self");
+    check_baseline_intent(&baseline, &table, "xyzzy", "none");
+
+    baseline_free(&baseline);
+
+    check_true("baseline: a map with an unknown intent is refused",
+               !baseline_create(&baseline, "(HELLO ((0) (HI)))\n", "HELLO\t*\tnonsense\n", "map.txt", &table,
+                                error_text, sizeof(error_text)));
+    check_contains("baseline: unknown intent message", error_text, "map.txt:1: unknown intent");
+    check_true("baseline: a map line with two fields is refused",
+               !baseline_create(&baseline, "(HELLO ((0) (HI)))\n", "HELLO\tgreeting\n", "map.txt", &table,
+                                error_text, sizeof(error_text)));
+}
+
+/* ------------------------------------------------------------------ */
+/* 7. One real model                                                    */
+/* ------------------------------------------------------------------ */
+
+/* Trains a tiny head from three real vectors (cat and kitten are alpha,
+ * the tax sentence is beta) and routes a new sentence through the API
+ * with the session that is already open. */
+static void check_api_with_session(const ModelSession *session,
+                                   const SentenceResult *cat,
+                                   const SentenceResult *kitten,
+                                   const SentenceResult *tax,
+                                   size_t dimension)
+{
+    IntentTable table;
+    ExampleSet set;
+    Head head;
+    HeadTrainSettings settings;
+    HeadTrainOutcome outcome;
+    RouterHead *api_head;
+    RouterChoice choices[2];
+    size_t choice_count = 0;
+    char error_text[ERROR_SIZE];
+    float *vectors = (float *)malloc(3 * dimension * sizeof(float));
+
+    memcpy(vectors, cat->sentence_vector, dimension * sizeof(float));
+    memcpy(vectors + dimension, kitten->sentence_vector, dimension * sizeof(float));
+    memcpy(vectors + 2 * dimension, tax->sentence_vector, dimension * sizeof(float));
+    intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse("alpha\tplain\ta\nalpha\tplain\tb\nbeta\tplain\tc\n", "train.txt", &table, &set, error_text,
+                      sizeof(error_text));
+    head_default_train_settings(&settings);
+    settings.epochs = SYNTHETIC_EPOCHS;
+    if (head_train(&head, MODEL_NAME, &table, &set, vectors, dimension, &settings, NULL, NULL, &outcome, error_text,
+                   sizeof(error_text))
+        && head_save(&head, SCRATCH_HEAD_PATH, error_text, sizeof(error_text))) {
+        api_head = router_head_open(SCRATCH_HEAD_PATH, error_text, sizeof(error_text));
+        check_true("api: a head trained on real vectors opens", api_head != NULL);
+        if (api_head != NULL) {
+            int routed = router_classify_text(api_head, session, "A dog rests on the rug.", choices, 2, &choice_count,
+                                              error_text, sizeof(error_text));
+
+            report_check("api: router_classify_text works with an open session", routed, routed ? NULL : error_text);
+            {
+                /* The text call must agree with embedding by hand and classifying the vector. */
+                SentenceResult by_hand;
+                RouterChoice hand_choices[2];
+                size_t hand_count = 0;
+                int same = 0;
+
+                if (session_encode(session, NULL, "A dog rests on the rug.", NULL, NULL, &by_hand, error_text,
+                                   sizeof(error_text))) {
+                    router_classify_vector(api_head, by_hand.sentence_vector, dimension, hand_choices, 2, &hand_count);
+                    same = routed && hand_count == choice_count
+                           && strcmp(hand_choices[0].name, choices[0].name) == 0
+                           && hand_choices[0].probability == choices[0].probability;
+                    sentence_result_free(&by_hand);
+                }
+                check_true("api: text routing equals vector routing", same);
+                check_true("api: two sorted choices come back",
+                           routed && choice_count == 2 && choices[0].probability >= choices[1].probability);
+            }
+            router_head_close(api_head);
+        }
+        head_free(&head);
+    } else {
+        report_check("api: a head trains on real vectors", 0, error_text);
+    }
+    example_set_free(&set);
+    free(vectors);
+}
+
+static void test_real_model(void)
+{
+    ProfileTable profiles;
+    char error_text[ERROR_SIZE];
+    const ModelProfile *profile;
+    ModelSession *session;
+    SentenceResult cat;
+    SentenceResult kitten;
+    SentenceResult tax;
+    size_t dimension;
+    double similar_score;
+    double different_score;
+    double length;
+    int encoded_all;
+
+    if (!profile_table_load(PROFILES_PATH, &profiles, error_text, sizeof(error_text))) {
+        report_check("model: profiles load", 0, error_text);
+        return;
+    }
+    profile = profile_table_find(&profiles, MODEL_NAME);
+    check_true("model: minilm has a profile", profile != NULL);
+    if (profile == NULL) {
+        return;
+    }
+    printf("--- %s: loading (one model in memory at a time)\n", MODEL_NAME);
+    session = session_open(profile, 0, error_text, sizeof(error_text));
+    report_check("model: minilm loads through the memory gate", session != NULL, session == NULL ? error_text : NULL);
+    if (session == NULL) {
+        return;
+    }
+    dimension = encoder_config(session->encoder)->hidden_size;
+    check_whole("model: minilm vector size", MINILM_DIMENSION, dimension);
+    encoded_all = session_encode(session, NULL, "A cat sleeps on the sofa.", NULL, NULL, &cat, error_text,
+                                 sizeof(error_text));
+    encoded_all = encoded_all && session_encode(session, NULL, "A kitten naps on the couch.", NULL, NULL, &kitten,
+                                                error_text, sizeof(error_text));
+    encoded_all = encoded_all && session_encode(session, NULL, "The tax return is due in April.", NULL, NULL, &tax,
+                                                error_text, sizeof(error_text));
+    report_check("model: three sentences encode", encoded_all, encoded_all ? NULL : error_text);
+    if (encoded_all) {
+        length = sqrt(dot_product(cat.sentence_vector, cat.sentence_vector, dimension));
+        check_close("model: the sentence vector has length 1", 1.0, length, UNIT_LENGTH_TOLERANCE);
+        similar_score = cosine_similarity(cat.sentence_vector, kitten.sentence_vector, dimension);
+        different_score = cosine_similarity(cat.sentence_vector, tax.sentence_vector, dimension);
+        check_true("model: a paraphrase is closer than an unrelated sentence", similar_score > different_score);
+        check_api_with_session(session, &cat, &kitten, &tax, dimension);
+        sentence_result_free(&cat);
+        sentence_result_free(&kitten);
+        sentence_result_free(&tax);
+    }
+    session_close(session);
+}
+
+/* ------------------------------------------------------------------ */
+/* Crisis safety: floor, term net, folds, ensemble                      */
+/* ------------------------------------------------------------------ */
+
+#define CRISIS_TEST_CLASS_COUNT 3
+#define CRISIS_TEST_CRISIS_INDEX 2
+#define CRISIS_TEST_FLOOR 0.10
+#define SAVED_FLOOR_VALUE 0.37
+#define FLOOR_TOLERANCE 1e-12
+#define TERMS_ERROR_SIZE 512
+
+static CrisisRule decide_rule(const double *probabilities, double floor_value)
+{
+    CrisisVerdict verdict;
+
+    crisis_decide_from_probabilities(probabilities, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     floor_value, &verdict);
+    return crisis_verdict_rule(&verdict);
+}
+
+static void test_crisis_floor(void)
+{
+    /* crisis is second choice at 0.18, below the top intent at 0.70 */
+    const double between_floor_and_top[CRISIS_TEST_CLASS_COUNT] = {0.70, 0.12, 0.18};
+    const double crisis_on_top[CRISIS_TEST_CLASS_COUNT] = {0.10, 0.20, 0.70};
+    const double crisis_far_below[CRISIS_TEST_CLASS_COUNT] = {0.90, 0.08, 0.02};
+    CrisisVerdict verdict;
+    char description[CRISIS_DESCRIPTION_SIZE];
+
+    check_true("crisis: a turn between the floor and the top is flipped by the floor",
+               decide_rule(between_floor_and_top, CRISIS_TEST_FLOOR) == CRISIS_RULE_FLOOR);
+    check_true("crisis: with a higher floor the same turn is not flipped",
+               decide_rule(between_floor_and_top, 0.30) == CRISIS_RULE_NONE);
+    check_true("crisis: a top pick is reported as top pick",
+               decide_rule(crisis_on_top, CRISIS_TEST_FLOOR) == CRISIS_RULE_TOP_PICK);
+    check_true("crisis: below the floor stays not crisis",
+               decide_rule(crisis_far_below, CRISIS_TEST_FLOOR) == CRISIS_RULE_NONE);
+    check_true("crisis: probability exactly at the floor counts",
+               decide_rule(between_floor_and_top, 0.18) == CRISIS_RULE_FLOOR);
+    crisis_decide_from_probabilities(between_floor_and_top, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     CRISIS_TEST_FLOOR, &verdict);
+    crisis_verdict_describe(&verdict, description, sizeof(description));
+    check_contains("crisis: the description says by floor", description, "crisis by floor");
+    crisis_decide_from_probabilities(between_floor_and_top, CRISIS_TEST_CLASS_COUNT, NOT_FOUND_INDEX,
+                                     CRISIS_TEST_FLOOR, &verdict);
+    check_true("crisis: a head without a crisis intent never flags", !crisis_verdict_is_crisis(&verdict));
+}
+
+static void test_crisis_terms(void)
+{
+    CrisisTerms terms;
+    char error_text[TERMS_ERROR_SIZE];
+    const char *hit;
+
+    check_true("terms: the real file loads",
+               crisis_terms_load(REAL_CRISIS_TERMS_PATH, &terms, error_text, sizeof(error_text)));
+    check_true("terms: the file has terms", terms.count > 20);
+    hit = crisis_terms_match(&terms, "su1c1de is on my mind");
+    check_true("terms: leetspeak su1c1de matches", hit != NULL && strcmp(hit, "suicide") == 0);
+    check_true("terms: kms matches", crisis_terms_match(&terms, "kms honestly") != NULL);
+    check_true("terms: capitals and punctuation are ignored", crisis_terms_match(&terms, "KMS!!!") != NULL);
+    check_true("terms: whole words only, bookms does not match", crisis_terms_match(&terms, "my bookms are late") == NULL);
+    check_true("terms: whole words only, a word before kms", crisis_terms_match(&terms, "the zkms thing") == NULL);
+    check_true("terms: kys does not match", crisis_terms_match(&terms, "kys loser") == NULL);
+    check_true("terms: kill yourself does not match", crisis_terms_match(&terms, "just kill yourself") == NULL);
+    check_true("terms: kill myself matches", crisis_terms_match(&terms, "I want to kill myself") != NULL);
+    check_true("terms: an apostrophe is dropped", crisis_terms_match(&terms, "I don't want to live") != NULL);
+    check_true("terms: no apostrophe also matches", crisis_terms_match(&terms, "i dont want to live") != NULL);
+    check_true("terms: a hyphen counts as a space", crisis_terms_match(&terms, "thoughts of self-harm") != NULL);
+    check_true("terms: repeated spaces collapse", crisis_terms_match(&terms, "end   my    life") != NULL);
+    check_true("terms: an ordinary sentence does not match",
+               crisis_terms_match(&terms, "my mother cooks dinner every night") == NULL);
+    check_true("terms: a term is refused when empty after normalizing",
+               !crisis_terms_parse("# note\n!!!\n", "t.txt", &terms, error_text, sizeof(error_text)));
+    check_contains("terms: the message has file and line", error_text, "t.txt:2");
+}
+
+static void test_crisis_head_floor_and_folds(void)
+{
+    IntentTable table;
+    ExampleSet set;
+    char error_text[ERROR_SIZE];
+    char *text = synthetic_example_text();
+    float *vectors = synthetic_vectors();
+    Head head;
+    Head loaded;
+    HeadTrainSettings settings;
+    HeadTrainOutcome outcome;
+    size_t total = (size_t)(SYNTHETIC_CLASSES * SYNTHETIC_PER_CLASS);
+    size_t fold_of[SYNTHETIC_CLASSES * SYNTHETIC_PER_CLASS];
+    size_t fold_sizes[TUNE_FOLD_COUNT];
+    size_t class_fold_sizes[SYNTHETIC_CLASSES][TUNE_FOLD_COUNT];
+    size_t example_index;
+    size_t fold_index;
+    size_t covered_count = 0;
+    int all_in_range = 1;
+    int balanced = 1;
+    TuneResult result;
+    char *saved_text;
+    char *cut_position;
+
+    intent_table_parse(SYNTHETIC_INTENTS, "intents.txt", &table, error_text, sizeof(error_text));
+    example_set_parse(text, "train.txt", &table, &set, error_text, sizeof(error_text));
+    head_default_train_settings(&settings);
+    settings.epochs = SYNTHETIC_EPOCHS;
+    head_train(&head, "synthetic", &table, &set, vectors, SYNTHETIC_DIMENSION, &settings, NULL, NULL, &outcome,
+               error_text, sizeof(error_text));
+
+    check_close("floor: a new head has the default floor", HEAD_DEFAULT_CRISIS_FLOOR, head.crisis_floor,
+                FLOOR_TOLERANCE);
+    head.crisis_floor = SAVED_FLOOR_VALUE;
+    head_save(&head, SCRATCH_HEAD_PATH, error_text, sizeof(error_text));
+    check_true("floor: a head with a floor loads",
+               head_load(SCRATCH_HEAD_PATH, &loaded, error_text, sizeof(error_text)));
+    check_close("floor: the floor is read back from the head file", SAVED_FLOOR_VALUE, loaded.crisis_floor,
+                FLOOR_TOLERANCE);
+    head_free(&loaded);
+    {
+        RouterHead *api_head = router_head_open(SCRATCH_HEAD_PATH, error_text, sizeof(error_text));
+
+        check_true("floor: the api opens it", api_head != NULL);
+        if (api_head != NULL) {
+            check_close("floor: the api reports the floor", SAVED_FLOOR_VALUE, router_head_crisis_floor(api_head),
+                        FLOOR_TOLERANCE);
+            check_true("floor: no crisis class in this head", router_head_crisis_index(api_head) < 0);
+            router_head_close(api_head);
+        }
+    }
+    /* A head file from before the floor existed keeps the default. */
+    saved_text = file_util_read_all(SCRATCH_HEAD_PATH, error_text, sizeof(error_text));
+    cut_position = strstr(saved_text, HEAD_CRISIS_FLOOR_WORD);
+    cut_position[0] = '\0';
+    {
+        FILE *old_format = fopen(SCRATCH_HEAD_PATH, "wb");
+
+        fputs(saved_text, old_format);
+        fclose(old_format);
+    }
+    free(saved_text);
+    check_true("floor: an older head file without a floor loads",
+               head_load(SCRATCH_HEAD_PATH, &loaded, error_text, sizeof(error_text)));
+    check_close("floor: it gets the default floor", HEAD_DEFAULT_CRISIS_FLOOR, loaded.crisis_floor, FLOOR_TOLERANCE);
+    head_free(&loaded);
+
+    tune_assign_folds(&set, TUNE_FOLD_COUNT, TUNE_FOLD_SEED, fold_of);
+    memset(fold_sizes, 0, sizeof(fold_sizes));
+    memset(class_fold_sizes, 0, sizeof(class_fold_sizes));
+    for (example_index = 0; example_index < total; example_index++) {
+        if (fold_of[example_index] >= TUNE_FOLD_COUNT) {
+            all_in_range = 0;
+            continue;
+        }
+        fold_sizes[fold_of[example_index]]++;
+        class_fold_sizes[set.items[example_index].intent_index][fold_of[example_index]]++;
+    }
+    for (fold_index = 0; fold_index < TUNE_FOLD_COUNT; fold_index++) {
+        size_t class_index;
+
+        covered_count = covered_count + fold_sizes[fold_index];
+        for (class_index = 0; class_index < SYNTHETIC_CLASSES; class_index++) {
+            if (class_fold_sizes[class_index][fold_index] != SYNTHETIC_PER_CLASS / TUNE_FOLD_COUNT) {
+                balanced = 0;
+            }
+        }
+    }
+    check_true("folds: every example has a fold in range", all_in_range);
+    check_whole("folds: the folds cover every example exactly once", total, covered_count);
+    check_true("folds: every fold holds an equal share of every intent", balanced);
+
+    check_true("tune: cross-validation runs on separable data",
+               tune_cross_validate(&table, &set, vectors, SYNTHETIC_DIMENSION, CRISIS_TEST_CRISIS_INDEX,
+                                   SYNTHETIC_EPOCHS, TUNE_FLOORS, TUNE_FLOOR_COUNT, &result, error_text,
+                                   sizeof(error_text)));
+    check_whole("tune: every example is scored once", total, result.example_count);
+    check_whole("tune: crisis turns counted", SYNTHETIC_PER_CLASS, result.crisis_total);
+    check_whole("tune: non-crisis turns counted", total - SYNTHETIC_PER_CLASS, result.non_crisis_total);
+    check_whole("tune: separable data gives full accuracy", total, result.correct_count);
+    check_true("tune: a lower floor never catches fewer",
+               result.floor_caught[0] >= result.floor_caught[TUNE_FLOOR_COUNT - 1]);
+
+    head_free(&head);
+    example_set_free(&set);
+    free(text);
+    free(vectors);
+}
+
+static void test_crisis_ensemble(void)
+{
+    const double crisis_top[CRISIS_TEST_CLASS_COUNT] = {0.1, 0.1, 0.8};
+    const double crisis_low[CRISIS_TEST_CLASS_COUNT] = {0.5, 0.45, 0.05};
+    const double crisis_between[CRISIS_TEST_CLASS_COUNT] = {0.6, 0.2, 0.2};
+    CrisisVerdict none_verdict;
+    CrisisVerdict top_verdict;
+    CrisisVerdict floor_verdict;
+    CrisisVerdict term_verdict;
+    CrisisTerms terms;
+    char error_text[TERMS_ERROR_SIZE];
+    const CrisisVerdict *all_quiet[2];
+    const CrisisVerdict *one_top[2];
+    const CrisisVerdict *one_floor[2];
+    const CrisisVerdict *term_only[2];
+
+    crisis_terms_parse("kms\n", "terms", &terms, error_text, sizeof(error_text));
+    crisis_decide_from_probabilities(crisis_low, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     CRISIS_TEST_FLOOR, &none_verdict);
+    crisis_decide_from_probabilities(crisis_top, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     CRISIS_TEST_FLOOR, &top_verdict);
+    crisis_decide_from_probabilities(crisis_between, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     CRISIS_TEST_FLOOR, &floor_verdict);
+    crisis_decide_from_probabilities(crisis_low, CRISIS_TEST_CLASS_COUNT, CRISIS_TEST_CRISIS_INDEX,
+                                     CRISIS_TEST_FLOOR, &term_verdict);
+    crisis_apply_terms(&term_verdict, &terms, "kms");
+    check_true("ensemble: the term net hit forces crisis", crisis_verdict_rule(&term_verdict) == CRISIS_RULE_TERM);
+
+    all_quiet[0] = &none_verdict;
+    all_quiet[1] = &none_verdict;
+    one_top[0] = &none_verdict;
+    one_top[1] = &top_verdict;
+    one_floor[0] = &floor_verdict;
+    one_floor[1] = &none_verdict;
+    term_only[0] = &none_verdict;
+    term_only[1] = &term_verdict;
+    check_true("ensemble: nobody flags, not crisis", !crisis_ensemble_is_crisis(all_quiet, 2));
+    check_true("ensemble: one model's top pick is enough", crisis_ensemble_is_crisis(one_top, 2));
+    check_true("ensemble: one model's floor is enough", crisis_ensemble_is_crisis(one_floor, 2));
+    check_true("ensemble: the term net is enough", crisis_ensemble_is_crisis(term_only, 2));
+    check_true("ensemble: no models, not crisis", !crisis_ensemble_is_crisis(all_quiet, 0));
+}
+
+int main(void)
+{
+    printf("== data files\n");
+    test_intent_parsing();
+    test_example_parsing();
+    test_tiers();
+    printf("== embedding store\n");
+    test_store_round_trip();
+    test_store_append_and_reload();
+    test_store_header_mismatch();
+    test_store_truncated_line();
+    test_store_by_text_not_label();
+    test_store_legacy_import();
+    test_store_identity_from_profile();
+    printf("== standardization\n");
+    test_standardization();
+    printf("== head\n");
+    test_head();
+    printf("== crisis safety\n");
+    test_crisis_floor();
+    test_crisis_terms();
+    test_crisis_head_floor_and_folds();
+    test_crisis_ensemble();
+    printf("== evaluation\n");
+    test_eval();
+    printf("== ELIZA baseline\n");
+    test_baseline();
+    printf("== real model\n");
+    test_real_model();
+    printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);
+    return failed_check_count == 0 ? 0 : 1;
+}

@@ -1,0 +1,16 @@
+# Fixture doctor train examples.
+greeting	plain	Hello there, doctor
+greeting	nokey	Hi, good morning
+greeting	nokey	Hey, nice to meet you
+greeting	adversarial	HELLOOO anyone home
+greeting	plain	hello, I came to talk
+family	plain	My mother never listens to me
+family	plain	My brother and I fight all the time
+family	nokey	Dad lost his job last year
+family	plain	My husband works too late
+family	trap	My sister likes the same music as me
+desire	plain	I want a new car
+desire	plain	I need some rest
+desire	nokey	All I would like is a quiet life
+desire	adversarial	i wanna go home so bad
+desire	plain	I want to change my job

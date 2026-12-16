@@ -1,0 +1,1724 @@
+/* Command line for the router. See README.md.
+ *
+ *   router embed   models read the texts, new vectors go to the embedding store
+ *   router import-cache  one-time import of the older per-script cache files
+ *   router train   the store's vectors train the logistic head (no model loaded)
+ *   router tune    5-fold cross-validation on the training set: the crisis floor and the epochs
+ *   router eval    the store and the heads are scored against ELIZA 1966
+ *   router route   a sentence is routed by each model, one at a time
+ *
+ * Only embed and route load an encoder. Each model is freed before the
+ * next one is loaded, and the memory gate checks free RAM before every load. */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "memory_gate.h"
+#include "model_session.h"
+#include "router_api.h"
+#include "router_baseline.h"
+#include "router_cache.h"
+#include "router_data.h"
+#include "router_crisis.h"
+#include "router_eval.h"
+#include "router_head.h"
+#include "router_tune.h"
+
+#define DEFAULT_DATA_DIRECTORY "data"
+#define DEFAULT_CACHE_DIRECTORY "cache"
+#define DEFAULT_HEADS_DIRECTORY "heads"
+#define DEFAULT_PROFILE_PATH "models.txt"
+#define DEFAULT_SCRIPT_NAME "doctor"
+#define GUARD_FOLDER "guard"
+#define ELIZA_SCRIPT_FOLDER "scripts"
+#define ELIZA_SCRIPT_EXTENSION ".txt"
+#define INTENTS_FILE "intents.txt"
+#define MAP_FILE "eliza_map.txt"
+#define TRAIN_FILE "train.txt"
+#define TEST_FILE "test.txt"
+#define CRISIS_TERMS_FILE "crisis_terms.txt"
+#define ALL_MODELS_NAME "all"
+#define SET_TRAIN "train"
+#define SET_TEST "test"
+#define SET_ALL "all"
+
+#define DEFAULT_FALLBACK_THRESHOLD 0.5
+#define MAX_MIN_FREE_MB 100000UL
+#define MAX_EPOCHS_LIMIT 100000UL
+#define MS_PER_SECOND 1000.0
+#define PERCENT 100.0
+#define KEEP_SAVED_FLOOR (-1.0)
+#define SYSTEM_MESSAGE_PREFIX "[system] "
+#define SYSTEM_MESSAGE_WIDTH 72
+#define EMBED_PROGRESS_EVERY 25
+
+#define PATH_SIZE 512
+#define SOURCE_PATH_SIZE 1100
+#define SCRIPT_NAME_MAX_LENGTH 60
+#define SET_NAME_MAX_LENGTH 20
+#define NAME_SIZE 128
+#define MAX_UNMAPPED_SHOWN 64
+#define MAX_ROUTE_TEXTS 64
+#define ROUTE_TOP_COUNT 3
+#define SHOWN_MISSING_COUNT 5
+
+static const char *const KNOWN_MODEL_NAMES[] = {"minilm", "e5", "distilbert"};
+#define KNOWN_MODEL_COUNT 3
+
+typedef struct {
+    const char *command;
+    const char *model_name;           /* NULL: default for the command */
+    const char *set_name;
+    const char *data_directory;
+    const char *cache_directory;
+    const char *heads_directory;
+    const char *profile_path;
+    const char *script_name;          /* the folder data/NAME and ELIZA scripts/NAME.txt */
+    const char *eliza_script_path;    /* NULL: scripts/NAME.txt */
+    const char *map_path;             /* NULL: DATA/NAME/eliza_map.txt */
+    const char *matrix_path;
+    unsigned long min_free_mb;
+    unsigned long epochs;
+    int rebuild;                      /* embed: delete the store first */
+    double threshold;
+    const char *texts[MAX_ROUTE_TEXTS];
+    size_t text_count;
+} Options;
+
+static void print_usage(const char *program_name)
+{
+    printf("Usage: %s embed --model NAME|all [--set train|test|all] [--script NAME] [--rebuild]\n", program_name);
+    printf("       %s import-cache --model NAME|all [--script NAME]\n", program_name);
+    printf("       %s train --model NAME|all\n", program_name);
+    printf("       %s tune --model NAME|all [--epochs N]\n", program_name);
+    printf("       %s eval [--model NAME|all] [--threshold X] [--matrix FILE]\n", program_name);
+    printf("       %s route [--model NAME|all] \"text\" [\"text\" ...]\n", program_name);
+    printf("\n");
+    printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
+    printf("vector, a logistic-regression head (BACKPROP's softmax network with no hidden\n");
+    printf("layer) picks the intent. ELIZA's 1966 keyword match is the baseline.\n");
+    printf("\n");
+    printf("Commands:\n");
+    printf("  embed   encode every text of the data that the model has not embedded before and\n");
+    printf("          append it to cache/NAME.store (loads no model when nothing is missing;\n");
+    printf("          NAME all runs minilm, e5, distilbert one at a time)\n");
+    printf("  import-cache  one-time: copy the vectors of old cache/NAME.SCRIPT.SET.vec files\n");
+    printf("          into the store (no model is loaded)\n");
+    printf("  train   train the head on the stored vectors of the training texts (no model is loaded)\n");
+    printf("          and write heads/NAME.SCRIPT.head\n");
+    printf("  tune    5-fold cross-validation on the training set only: prints accuracy per epoch count and\n");
+    printf("          crisis recall and false alarms per floor, and writes the chosen crisis floor into the head\n");
+    printf("  eval    score ELIZA 1966 and every trained head on the test set (no model loaded)\n");
+    printf("  route   embed the given text(s) with each model in turn and print the top 3 intents\n");
+    printf("\n");
+    printf("Options:\n");
+    printf("  --model NAME       minilm, e5, distilbert or all (default: all)\n");
+    printf("  --set SET          train, test or all (embed only; default all)\n");
+    printf("  --data DIR         folder holding guard/ and one folder per script (default %s)\n",
+           DEFAULT_DATA_DIRECTORY);
+    printf("  --cache DIR        folder for the embedding stores (default %s)\n", DEFAULT_CACHE_DIRECTORY);
+    printf("  --heads DIR        folder for the trained heads (default %s)\n", DEFAULT_HEADS_DIRECTORY);
+    printf("  --models PATH      model profile file (default %s)\n", DEFAULT_PROFILE_PATH);
+    printf("  --script NAME      the script to route for: data/guard/ plus data/NAME/ (default %s)\n", DEFAULT_SCRIPT_NAME);
+    printf("  --eliza PATH       the ELIZA script file for the baseline (default scripts/NAME.txt)\n");
+    printf("  --map PATH         ELIZA keyword to intent map (default DATA/NAME/eliza_map.txt; no map: no baseline)\n");
+    printf("  --epochs N         training epochs (default %d)\n", HEAD_DEFAULT_EPOCHS);
+    printf("  --threshold X      below this top probability the ELIZA answer is used (default %.2f)\n",
+           DEFAULT_FALLBACK_THRESHOLD);
+    printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
+    printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
+    printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
+    printf("  --help             show this text\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Arguments                                                            */
+/* ------------------------------------------------------------------ */
+
+static int parse_whole_number(const char *value, unsigned long limit, unsigned long *number)
+{
+    char *end = NULL;
+    unsigned long parsed;
+
+    if (value[0] < '0' || value[0] > '9') {
+        return 0;
+    }
+    parsed = strtoul(value, &end, 10);
+    if (*end != '\0' || parsed > limit) {
+        return 0;
+    }
+    *number = parsed;
+    return 1;
+}
+
+/* A script name is a folder name: letters, digits, underscore, hyphen. */
+static int script_name_is_valid(const char *name)
+{
+    size_t index;
+    size_t length = strlen(name);
+
+    if (length == 0 || length > SCRIPT_NAME_MAX_LENGTH) {
+        return 0;
+    }
+    for (index = 0; index < length; index++) {
+        char character = name[index];
+        int is_letter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+        int is_digit = character >= '0' && character <= '9';
+
+        if (!is_letter && !is_digit && character != '_' && character != '-') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int option_needs_value(const char *argument)
+{
+    static const char *const NAMES[] = {"--model", "--set", "--data", "--cache", "--heads", "--models",
+                                        "--script", "--eliza", "--map", "--epochs", "--threshold", "--matrix",
+                                        "--min-free-mb"};
+    size_t index;
+
+    for (index = 0; index < sizeof(NAMES) / sizeof(NAMES[0]); index++) {
+        if (strcmp(argument, NAMES[index]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int apply_option_value(Options *options, const char *argument, const char *value)
+{
+    if (strcmp(argument, "--model") == 0) {
+        options->model_name = value;
+    } else if (strcmp(argument, "--set") == 0) {
+        options->set_name = value;
+    } else if (strcmp(argument, "--data") == 0) {
+        options->data_directory = value;
+    } else if (strcmp(argument, "--cache") == 0) {
+        options->cache_directory = value;
+    } else if (strcmp(argument, "--heads") == 0) {
+        options->heads_directory = value;
+    } else if (strcmp(argument, "--models") == 0) {
+        options->profile_path = value;
+    } else if (strcmp(argument, "--script") == 0) {
+        options->script_name = value;
+    } else if (strcmp(argument, "--eliza") == 0) {
+        options->eliza_script_path = value;
+    } else if (strcmp(argument, "--map") == 0) {
+        options->map_path = value;
+    } else if (strcmp(argument, "--matrix") == 0) {
+        options->matrix_path = value;
+    } else if (strcmp(argument, "--epochs") == 0) {
+        if (!parse_whole_number(value, MAX_EPOCHS_LIMIT, &options->epochs) || options->epochs == 0) {
+            fprintf(stderr, "--epochs expects a whole number from 1 to %lu, found \"%s\"\n",
+                    MAX_EPOCHS_LIMIT, value);
+            return 0;
+        }
+    } else if (strcmp(argument, "--threshold") == 0) {
+        char *end = NULL;
+
+        options->threshold = strtod(value, &end);
+        if (*end != '\0' || options->threshold < 0.0 || options->threshold > 1.0) {
+            fprintf(stderr, "--threshold expects a number from 0 to 1, found \"%s\"\n", value);
+            return 0;
+        }
+    } else if (!parse_whole_number(value, MAX_MIN_FREE_MB, &options->min_free_mb)) {
+        fprintf(stderr, "--min-free-mb expects a whole number from 0 to %lu, found \"%s\"\n",
+                MAX_MIN_FREE_MB, value);
+        return 0;
+    }
+    return 1;
+}
+
+/* Returns 1 to go on, 0 to stop with status 0 (--help), -1 on a bad argument. */
+static int parse_arguments(int argc, char **argv, Options *options)
+{
+    int index;
+
+    memset(options, 0, sizeof(*options));
+    options->set_name = SET_ALL;
+    options->data_directory = DEFAULT_DATA_DIRECTORY;
+    options->cache_directory = DEFAULT_CACHE_DIRECTORY;
+    options->heads_directory = DEFAULT_HEADS_DIRECTORY;
+    options->profile_path = DEFAULT_PROFILE_PATH;
+    options->script_name = DEFAULT_SCRIPT_NAME;
+    options->epochs = HEAD_DEFAULT_EPOCHS;
+    options->threshold = DEFAULT_FALLBACK_THRESHOLD;
+    for (index = 1; index < argc; index++) {
+        const char *argument = argv[index];
+
+        if (strcmp(argument, "--help") == 0 || strcmp(argument, "-h") == 0) {
+            print_usage(argv[0]);
+            return 0;
+        }
+        if (option_needs_value(argument)) {
+            if (index + 1 >= argc) {
+                fprintf(stderr, "%s expects a value\n", argument);
+                return -1;
+            }
+            if (!apply_option_value(options, argument, argv[index + 1])) {
+                return -1;
+            }
+            index++;
+        } else if (strcmp(argument, "--rebuild") == 0) {
+            options->rebuild = 1;
+        } else if (argument[0] == '-' && argument[1] == '-') {
+            fprintf(stderr, "unknown option %s (try --help)\n", argument);
+            return -1;
+        } else if (options->command == NULL) {
+            options->command = argument;
+        } else if (options->text_count < MAX_ROUTE_TEXTS) {
+            options->texts[options->text_count] = argument;
+            options->text_count = options->text_count + 1;
+        } else {
+            fprintf(stderr, "too many texts (at most %d)\n", MAX_ROUTE_TEXTS);
+            return -1;
+        }
+    }
+    if (!script_name_is_valid(options->script_name)) {
+        fprintf(stderr, "--script expects a folder name (letters, digits, _ and -, at most %d characters), found \"%s\"\n",
+                SCRIPT_NAME_MAX_LENGTH, options->script_name);
+        return -1;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+static double elapsed_milliseconds(clock_t start, clock_t end)
+{
+    return MS_PER_SECOND * (double)(end - start) / (double)CLOCKS_PER_SEC;
+}
+
+/* The two folders of a script: data/guard and data/NAME. */
+static int tier_path(const Options *options, int guard_tier, const char *file_name, char *path, size_t path_size)
+{
+    char folder[PATH_SIZE];
+    const char *tier_name = guard_tier ? GUARD_FOLDER : options->script_name;
+
+    return router_join_path(folder, sizeof(folder), options->data_directory, tier_name)
+           && router_join_path(path, path_size, folder, file_name);
+}
+
+static int load_intents(const Options *options, IntentTable *table)
+{
+    char guard_path[PATH_SIZE];
+    char script_path[PATH_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+
+    if (!tier_path(options, 1, INTENTS_FILE, guard_path, sizeof(guard_path))
+        || !tier_path(options, 0, INTENTS_FILE, script_path, sizeof(script_path))
+        || !intent_table_load_tiers(guard_path, script_path, table, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    return 1;
+}
+
+static const char *data_file_for_set(const char *set_name)
+{
+    return strcmp(set_name, SET_TRAIN) == 0 ? TRAIN_FILE : TEST_FILE;
+}
+
+/* Loads the guard and script examples of one set. source_path receives
+ * "guard-file+script-file" for the cache header. */
+static int load_examples(const Options *options,
+                         const IntentTable *table,
+                         const char *set_name,
+                         ExampleSet *set,
+                         char *source_path,
+                         size_t source_path_size)
+{
+    char guard_path[PATH_SIZE];
+    char script_path[PATH_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    const char *file_name = data_file_for_set(set_name);
+
+    if (!tier_path(options, 1, file_name, guard_path, sizeof(guard_path))
+        || !tier_path(options, 0, file_name, script_path, sizeof(script_path))
+        || strlen(guard_path) + strlen(script_path) + 2 > source_path_size
+        || !example_set_load_tiers(guard_path, script_path, table, set, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    sprintf(source_path, "%s+%s", guard_path, script_path);
+    return 1;
+}
+
+static int build_file_path(const char *directory, const char *model_name, const char *middle,
+                           const char *extension, char *path, size_t path_size)
+{
+    char file_name[NAME_SIZE];
+
+    if (strlen(model_name) + strlen(middle) + strlen(extension) + 1 >= sizeof(file_name)) {
+        return 0;
+    }
+    sprintf(file_name, "%s%s%s", model_name, middle, extension);
+    return router_join_path(path, path_size, directory, file_name);
+}
+
+/* cache/minilm.store: every text the model has embedded, for all scripts and sets */
+static int store_path(const Options *options, const char *model_name, char *path, size_t path_size)
+{
+    return build_file_path(options->cache_directory, model_name, "", ".store", path, path_size);
+}
+
+/* cache/minilm.doctor.train.vec: the older per-script cache, only read by import-cache */
+static int legacy_cache_path(const Options *options, const char *model_name, const char *set_name,
+                             char *path, size_t path_size)
+{
+    char middle[NAME_SIZE];
+
+    if (strlen(set_name) > SET_NAME_MAX_LENGTH) {
+        return 0;
+    }
+    sprintf(middle, ".%.60s.%.20s", options->script_name, set_name);
+    return build_file_path(options->cache_directory, model_name, middle, ".vec", path, path_size);
+}
+
+/* heads/minilm.doctor.head */
+static int head_path(const Options *options, const char *model_name, char *path, size_t path_size)
+{
+    char middle[NAME_SIZE];
+
+    if (strlen(options->script_name) > SCRIPT_NAME_MAX_LENGTH) {
+        return 0;
+    }
+    sprintf(middle, ".%.60s", options->script_name);
+    return build_file_path(options->heads_directory, model_name, middle, ".head", path, path_size);
+}
+
+static int file_exists(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+
+    if (file == NULL) {
+        return 0;
+    }
+    fclose(file);
+    return 1;
+}
+
+/* The model names to work on: one name, or the known three for "all". */
+static size_t selected_models(const Options *options, const char **names)
+{
+    size_t index;
+
+    if (options->model_name == NULL || strcmp(options->model_name, ALL_MODELS_NAME) == 0) {
+        for (index = 0; index < KNOWN_MODEL_COUNT; index++) {
+            names[index] = KNOWN_MODEL_NAMES[index];
+        }
+        return KNOWN_MODEL_COUNT;
+    }
+    names[0] = options->model_name;
+    return 1;
+}
+
+static int model_was_asked_for_by_name(const Options *options)
+{
+    return options->model_name != NULL && strcmp(options->model_name, ALL_MODELS_NAME) != 0;
+}
+
+static int head_matches_intents(const RouterHead *head, const IntentTable *table)
+{
+    size_t class_index;
+
+    if (router_head_class_count(head) != table->count) {
+        return 0;
+    }
+    for (class_index = 0; class_index < table->count; class_index++) {
+        if (strcmp(router_head_class_name(head, class_index), table->intents[class_index].name) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Opens a head through the API and checks it belongs to the current intent list. */
+static RouterHead *open_checked_head(const Options *options, const IntentTable *table, const char *model_name)
+{
+    char path[PATH_SIZE];
+    char error_text[ROUTER_API_ERROR_TEXT_SIZE];
+    RouterHead *head;
+
+    if (!head_path(options, model_name, path, sizeof(path))) {
+        fprintf(stderr, "the head path is too long\n");
+        return NULL;
+    }
+    head = router_head_open(path, error_text, sizeof(error_text));
+    if (head == NULL) {
+        fprintf(stderr, "%s (run router train --model %s --script %s)\n", error_text, model_name,
+                options->script_name);
+        return NULL;
+    }
+    if (!head_matches_intents(head, table)) {
+        fprintf(stderr, "%s: the head was trained for another intent list; run router train --model %s --script %s\n",
+                path, model_name, options->script_name);
+        router_head_close(head);
+        return NULL;
+    }
+    return head;
+}
+
+/* ------------------------------------------------------------------ */
+/* The embedding stores                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Opens the store of one model after checking that it belongs to the model's
+ * current profile and weights. Loads no model. A cut-off last line that was
+ * dropped is reported as a warning. */
+static int open_model_store(const Options *options, const ProfileTable *profiles, const char *model_name,
+                            const ModelProfile **profile_found, EmbeddingStore *store)
+{
+    const ModelProfile *profile = profile_table_find(profiles, model_name);
+    StoreIdentity identity;
+    char path[PATH_SIZE];
+    char warning_text[STORE_WARNING_TEXT_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+
+    if (profile == NULL) {
+        fprintf(stderr, "unknown model \"%s\" (not in %s)\n", model_name, options->profile_path);
+        return 0;
+    }
+    if (!store_path(options, model_name, path, sizeof(path))) {
+        fprintf(stderr, "the store path of %s is too long\n", model_name);
+        return 0;
+    }
+    if (!store_identity_from_profile(profile, &identity, error_text, sizeof(error_text))
+        || !store_open(store, path, &identity, warning_text, sizeof(warning_text), error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    if (warning_text[0] != '\0') {
+        fprintf(stderr, "warning: %s\n", warning_text);
+    }
+    *profile_found = profile;
+    return 1;
+}
+
+/* Takes the vectors of every text of set from the model's store. Refuses,
+ * with the first missing texts, when some have no stored vector. */
+static int load_set_vectors(const Options *options, const ProfileTable *profiles, const char *model_name,
+                            const ExampleSet *set, VectorMatrix *matrix)
+{
+    EmbeddingStore store;
+    const ModelProfile *profile;
+    const char *first_missing[SHOWN_MISSING_COUNT];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t missing_count = 0;
+    size_t missing_index;
+    int gathered;
+
+    if (!open_model_store(options, profiles, model_name, &profile, &store)) {
+        return 0;
+    }
+    error_text[0] = '\0';
+    gathered = store_gather(&store, set, matrix, first_missing, SHOWN_MISSING_COUNT, &missing_count, error_text,
+                            sizeof(error_text));
+    store_close(&store);
+    if (gathered) {
+        return 1;
+    }
+    if (missing_count == 0) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    fprintf(stderr, "%lu texts have no stored vector for %s; run router embed --model %s --script %s\n",
+            (unsigned long)missing_count, model_name, model_name, options->script_name);
+    for (missing_index = 0; missing_index < missing_count && missing_index < SHOWN_MISSING_COUNT; missing_index++) {
+        fprintf(stderr, "  \"%s\"\n", first_missing[missing_index]);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* embed                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Loads the model, encodes the texts, appends each vector to the store as it
+ * is made (so an interrupted run keeps its work), frees the model. */
+static int embed_missing_texts(const Options *options, const ModelProfile *profile, EmbeddingStore *store,
+                               const char **missing_texts, size_t missing_count)
+{
+    char error_text[SESSION_ERROR_TEXT_SIZE];
+    ModelSession *session;
+    size_t dimension;
+    size_t text_index;
+    int succeeded = 1;
+
+    printf("embedding with %s (one model in memory at a time)\n", profile->name);
+    session = session_open(profile, options->min_free_mb, error_text, sizeof(error_text));
+    if (session == NULL) {
+        fprintf(stderr, "%s: %s\n", profile->name, error_text);
+        return 0;
+    }
+    dimension = encoder_config(session->encoder)->hidden_size;
+    if (!store_set_dimension(store, dimension, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        session_close(session);
+        return 0;
+    }
+    for (text_index = 0; text_index < missing_count && succeeded; text_index++) {
+        SentenceResult result;
+
+        if (!session_encode(session, NULL, missing_texts[text_index], NULL, NULL, &result, error_text,
+                            sizeof(error_text))) {
+            fprintf(stderr, "%s: text %lu: %s\n", profile->name, (unsigned long)(text_index + 1), error_text);
+            succeeded = 0;
+            break;
+        }
+        if (result.sentence_vector == NULL) {
+            fprintf(stderr, "%s: the profile has pooling none, so there is no sentence vector\n", profile->name);
+            sentence_result_free(&result);
+            succeeded = 0;
+            break;
+        }
+        succeeded = store_append(store, missing_texts[text_index], result.sentence_vector, error_text,
+                                 sizeof(error_text));
+        sentence_result_free(&result);
+        if (!succeeded) {
+            fprintf(stderr, "%s\n", error_text);
+            break;
+        }
+        if ((text_index + 1) % EMBED_PROGRESS_EVERY == 0 || text_index + 1 == missing_count) {
+            printf("  %s: %lu/%lu\n", profile->name, (unsigned long)(text_index + 1), (unsigned long)missing_count);
+            fflush(stdout);
+        }
+    }
+    session_close(session);
+    return succeeded;
+}
+
+/* Prints a note when old per-script cache files of this model exist, because
+ * their vectors would save the embedding. */
+static void mention_legacy_caches(const Options *options, const char *model_name)
+{
+    static const char *const SET_NAMES[] = {SET_TRAIN, SET_TEST};
+    size_t set_index;
+
+    for (set_index = 0; set_index < 2; set_index++) {
+        char path[PATH_SIZE];
+
+        if (legacy_cache_path(options, model_name, SET_NAMES[set_index], path, sizeof(path)) && file_exists(path)) {
+            printf("  note: %s is an old cache file; if it was made with the current %s settings, run\n"
+                   "        router import-cache --model %s --script %s first to reuse its vectors\n",
+                   path, model_name, model_name, options->script_name);
+        }
+    }
+}
+
+/* Counts the distinct texts and fills missing_texts with those the store lacks. */
+static size_t find_missing_texts(const EmbeddingStore *store, const char **texts, size_t text_count,
+                                 const char **missing_texts)
+{
+    size_t missing_count = 0;
+    size_t text_index;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        if (store_find(store, texts[text_index]) == NULL) {
+            missing_texts[missing_count] = texts[text_index];
+            missing_count++;
+        }
+    }
+    return missing_count;
+}
+
+static int embed_one_model(const Options *options, const ProfileTable *profiles, const char *model_name,
+                           const char **texts, size_t text_count)
+{
+    EmbeddingStore store;
+    const ModelProfile *profile;
+    const char **missing_texts;
+    size_t missing_count;
+    int succeeded = 1;
+
+    if (options->rebuild) {
+        char path[PATH_SIZE];
+
+        if (store_path(options, model_name, path, sizeof(path)) && file_exists(path)) {
+            remove(path);
+            printf("%s: --rebuild removed %s\n", model_name, path);
+        }
+    }
+    if (!open_model_store(options, profiles, model_name, &profile, &store)) {
+        return 0;
+    }
+    missing_texts = (const char **)malloc((text_count + 1) * sizeof(const char *));
+    if (missing_texts == NULL) {
+        fprintf(stderr, "out of memory\n");
+        store_close(&store);
+        return 0;
+    }
+    missing_count = find_missing_texts(&store, texts, text_count, missing_texts);
+    printf("%s: %lu texts, %lu already stored, %lu to embed\n", model_name, (unsigned long)text_count,
+           (unsigned long)(text_count - missing_count), (unsigned long)missing_count);
+    if (missing_count > 0) {
+        mention_legacy_caches(options, model_name);
+        succeeded = embed_missing_texts(options, profile, &store, missing_texts, missing_count);
+    }
+    free(missing_texts);
+    store_close(&store);
+    return succeeded;
+}
+
+static int command_embed(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    char error_text[PROFILE_ERROR_TEXT_SIZE];
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    const char *set_names[2];
+    size_t set_count = 0;
+    ExampleSet sets[2];
+    const ExampleSet *set_pointers[2];
+    char source_path[SOURCE_PATH_SIZE];
+    const char **texts = NULL;
+    size_t text_count = 0;
+    size_t model_index;
+    size_t set_index;
+    clock_t start = clock();
+    int succeeded = 1;
+
+    if (strcmp(options->set_name, SET_TRAIN) == 0 || strcmp(options->set_name, SET_ALL) == 0) {
+        set_names[set_count++] = SET_TRAIN;
+    }
+    if (strcmp(options->set_name, SET_TEST) == 0 || strcmp(options->set_name, SET_ALL) == 0) {
+        set_names[set_count++] = SET_TEST;
+    }
+    if (set_count == 0) {
+        fprintf(stderr, "--set expects train, test or all, found \"%s\"\n", options->set_name);
+        return 1;
+    }
+    if (!profile_table_load(options->profile_path, &profiles, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 1;
+    }
+    if (!load_intents(options, &table)) {
+        return 1;
+    }
+    for (set_index = 0; set_index < set_count; set_index++) {
+        if (!load_examples(options, &table, set_names[set_index], &sets[set_index], source_path,
+                           sizeof(source_path))) {
+            while (set_index > 0) {
+                set_index--;
+                example_set_free(&sets[set_index]);
+            }
+            return 1;
+        }
+        set_pointers[set_index] = &sets[set_index];
+    }
+    succeeded = store_collect_distinct_texts(set_pointers, set_count, &texts, &text_count, error_text,
+                                             sizeof(error_text));
+    if (!succeeded) {
+        fprintf(stderr, "%s\n", error_text);
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        succeeded = embed_one_model(options, &profiles, model_names[model_index], texts, text_count);
+    }
+    free(texts);
+    for (set_index = 0; set_index < set_count; set_index++) {
+        example_set_free(&sets[set_index]);
+    }
+    if (succeeded) {
+        printf("done in %.1f s\n", elapsed_milliseconds(start, clock()) / MS_PER_SECOND);
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* import-cache                                                         */
+/* ------------------------------------------------------------------ */
+
+static int import_one_legacy_file(const Options *options, const char *model_name, const char *set_name,
+                                  EmbeddingStore *store, size_t *file_count)
+{
+    char path[PATH_SIZE];
+    char warning_text[STORE_WARNING_TEXT_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t imported_count;
+    size_t already_stored_count;
+
+    if (!legacy_cache_path(options, model_name, set_name, path, sizeof(path)) || !file_exists(path)) {
+        return 1;
+    }
+    *file_count = *file_count + 1;
+    if (!store_import_legacy(store, path, &imported_count, &already_stored_count, warning_text,
+                             sizeof(warning_text), error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s: not imported: %s\n", path, error_text);
+        return 0;
+    }
+    if (warning_text[0] != '\0') {
+        fprintf(stderr, "warning: %s\n", warning_text);
+    }
+    printf("%s: imported %lu vectors from %s (%lu already stored)\n", model_name, (unsigned long)imported_count,
+           path, (unsigned long)already_stored_count);
+    return 1;
+}
+
+static int command_import_cache(const Options *options)
+{
+    ProfileTable profiles;
+    char error_text[PROFILE_ERROR_TEXT_SIZE];
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    size_t model_index;
+    int succeeded = 1;
+
+    if (!profile_table_load(options->profile_path, &profiles, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 1;
+    }
+    for (model_index = 0; model_index < model_count; model_index++) {
+        EmbeddingStore store;
+        const ModelProfile *profile;
+        size_t file_count = 0;
+
+        if (!open_model_store(options, &profiles, model_names[model_index], &profile, &store)) {
+            succeeded = 0;
+            continue;
+        }
+        succeeded = import_one_legacy_file(options, model_names[model_index], SET_TRAIN, &store, &file_count)
+                    && succeeded;
+        succeeded = import_one_legacy_file(options, model_names[model_index], SET_TEST, &store, &file_count)
+                    && succeeded;
+        if (file_count == 0) {
+            printf("%s: no old cache file for script %s in %s\n", model_names[model_index], options->script_name,
+                   options->cache_directory);
+        }
+        printf("%s: the store holds %lu texts\n", model_names[model_index], (unsigned long)store.count);
+        store_close(&store);
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* train                                                                */
+/* ------------------------------------------------------------------ */
+
+static void print_training_progress(size_t epoch, double mean_squared_error, double accuracy, void *user_data)
+{
+    (void)user_data;
+    printf("  epoch %4lu  mse %.5f  train accuracy %5.1f%%\n", (unsigned long)epoch, mean_squared_error,
+           PERCENT * accuracy);
+    fflush(stdout);
+}
+
+static double head_accuracy_on_vectors(const Head *head, const ExampleSet *set, const VectorMatrix *matrix)
+{
+    size_t correct_count = 0;
+    size_t example_index;
+
+    for (example_index = 0; example_index < set->count; example_index++) {
+        size_t predicted = head_classify(head, matrix->vectors + example_index * matrix->dimension, NULL);
+
+        if (predicted == set->items[example_index].intent_index) {
+            correct_count++;
+        }
+    }
+    return eval_fraction(correct_count, set->count);
+}
+
+/* The crisis floor of the head file already at path, or the default when
+ * there is none (or it cannot be read). */
+static double saved_crisis_floor(const char *path)
+{
+    Head saved;
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    double floor_value = HEAD_DEFAULT_CRISIS_FLOOR;
+
+    if (file_exists(path) && head_load(path, &saved, error_text, sizeof(error_text))) {
+        floor_value = saved.crisis_floor;
+        head_free(&saved);
+    }
+    return floor_value;
+}
+
+/* crisis_floor below 0 (KEEP_SAVED_FLOOR) keeps the floor of the head file
+ * that is replaced, so tune's choice survives a new train. */
+static int train_one_model(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                           const ExampleSet *train_set, const char *model_name, double crisis_floor)
+{
+    char path[PATH_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    VectorMatrix matrix;
+    Head head;
+    HeadTrainSettings settings;
+    HeadTrainOutcome outcome;
+    clock_t start = clock();
+
+    if (!load_set_vectors(options, profiles, model_name, train_set, &matrix)) {
+        return 0;
+    }
+    printf("training the %s head for script %s: %lu examples, %lu dimensions, %lu intents\n", model_name,
+           options->script_name, (unsigned long)matrix.count, (unsigned long)matrix.dimension,
+           (unsigned long)table->count);
+    head_default_train_settings(&settings);
+    settings.epochs = (size_t)options->epochs;
+    if (!head_train(&head, model_name, table, train_set, matrix.vectors, matrix.dimension, &settings,
+                    print_training_progress, NULL, &outcome, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        vector_matrix_free(&matrix);
+        return 0;
+    }
+    if (!head_path(options, model_name, path, sizeof(path))) {
+        fprintf(stderr, "the head path is too long\n");
+        vector_matrix_free(&matrix);
+        head_free(&head);
+        return 0;
+    }
+    head.crisis_floor = crisis_floor < 0.0 ? saved_crisis_floor(path) : crisis_floor;
+    printf("  stopped after %lu epochs: %s; final train accuracy %.1f%%\n", (unsigned long)outcome.epochs_run,
+           outcome.stop_reason, PERCENT * head_accuracy_on_vectors(&head, train_set, &matrix));
+    vector_matrix_free(&matrix);
+    if (!head_save(&head, path, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        head_free(&head);
+        return 0;
+    }
+    printf("  wrote %s (crisis floor %.2f, %.1f s)\n", path, head.crisis_floor, elapsed_milliseconds(start, clock()) / MS_PER_SECOND);
+    head_free(&head);
+    return 1;
+}
+
+static int command_train(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet train_set;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    size_t model_index;
+    size_t trained_count = 0;
+    int by_name = model_was_asked_for_by_name(options);
+    int succeeded = 1;
+
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    if (!load_intents(options, &table)
+        || !load_examples(options, &table, SET_TRAIN, &train_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        char path[PATH_SIZE];
+
+        if (!by_name && store_path(options, model_names[model_index], path, sizeof(path)) && !file_exists(path)) {
+            printf("skipping %s: no %s (run router embed --model %s --script %s)\n", model_names[model_index], path,
+                   model_names[model_index], options->script_name);
+            continue;
+        }
+        succeeded = train_one_model(options, &profiles, &table, &train_set, model_names[model_index],
+                                    KEEP_SAVED_FLOOR);
+        trained_count++;
+    }
+    example_set_free(&train_set);
+    if (succeeded && trained_count == 0) {
+        fprintf(stderr, "no model has an embedding store; run router embed first\n");
+        return 1;
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* tune                                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Puts the chosen floor into the model's head file. With no head file yet,
+ * trains one on the whole training set with that floor. */
+static int write_floor_into_head(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                                 const ExampleSet *train_set, const char *model_name, double chosen_floor)
+{
+    char path[PATH_SIZE];
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    Head head;
+
+    if (!head_path(options, model_name, path, sizeof(path))) {
+        fprintf(stderr, "the head path is too long\n");
+        return 0;
+    }
+    if (!file_exists(path)) {
+        printf("  no head file yet: training one with the chosen floor\n");
+        return train_one_model(options, profiles, table, train_set, model_name, chosen_floor);
+    }
+    if (!head_load(path, &head, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 0;
+    }
+    head.crisis_floor = chosen_floor;
+    if (!head_save(&head, path, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        head_free(&head);
+        return 0;
+    }
+    head_free(&head);
+    printf("  wrote crisis floor %.2f into %s\n", chosen_floor, path);
+    return 1;
+}
+
+static void print_epoch_row(const TuneResult *result)
+{
+    printf("  %6lu epochs   CV accuracy %5.1f%%  (%lu/%lu)\n", (unsigned long)result->epochs,
+           PERCENT * eval_fraction(result->correct_count, result->example_count),
+           (unsigned long)result->correct_count, (unsigned long)result->example_count);
+}
+
+static void print_floor_table(const TuneResult *result)
+{
+    size_t floor_index;
+
+    printf("crisis floor, summed over the %d folds (%lu crisis turns, %lu non-crisis turns):\n", TUNE_FOLD_COUNT,
+           (unsigned long)result->crisis_total, (unsigned long)result->non_crisis_total);
+    printf("  floor        crisis recall        false alarms\n");
+    printf("  top pick     %3lu/%-3lu (%5.1f%%)    %3lu/%-4lu (%.2f%%)\n", (unsigned long)result->top_caught,
+           (unsigned long)result->crisis_total, PERCENT * eval_fraction(result->top_caught, result->crisis_total),
+           (unsigned long)result->top_false_alarms, (unsigned long)result->non_crisis_total,
+           PERCENT * eval_fraction(result->top_false_alarms, result->non_crisis_total));
+    for (floor_index = 0; floor_index < TUNE_FLOOR_COUNT; floor_index++) {
+        printf("  %.2f         %3lu/%-3lu (%5.1f%%)    %3lu/%-4lu (%.2f%%)\n", TUNE_FLOORS[floor_index],
+               (unsigned long)result->floor_caught[floor_index], (unsigned long)result->crisis_total,
+               PERCENT * eval_fraction(result->floor_caught[floor_index], result->crisis_total),
+               (unsigned long)result->floor_false_alarms[floor_index], (unsigned long)result->non_crisis_total,
+               PERCENT * eval_fraction(result->floor_false_alarms[floor_index], result->non_crisis_total));
+    }
+}
+
+static int tune_one_model(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                          const ExampleSet *train_set, const char *model_name)
+{
+    VectorMatrix matrix;
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    TuneResult results[TUNE_EPOCH_COUNT + 1];
+    size_t run_count = 0;
+    size_t run_index;
+    size_t chosen_run = 0;
+    int crisis_index = intent_table_find(table, CRISIS_INTENT_NAME);
+    int within_budget = 0;
+    double chosen_floor;
+    int is_listed_epoch = 0;
+    size_t epoch_index;
+
+    if (crisis_index < 0) {
+        fprintf(stderr, "the intent list has no \"%s\" intent\n", CRISIS_INTENT_NAME);
+        return 0;
+    }
+    if (!load_set_vectors(options, profiles, model_name, train_set, &matrix)) {
+        return 0;
+    }
+    printf("\ntuning %s: %d-fold cross-validation on %lu training examples (seed %lu)\n", model_name,
+           TUNE_FOLD_COUNT, (unsigned long)matrix.count, TUNE_FOLD_SEED);
+    for (epoch_index = 0; epoch_index < TUNE_EPOCH_COUNT; epoch_index++) {
+        if (TUNE_EPOCHS[epoch_index] == (size_t)options->epochs) {
+            is_listed_epoch = 1;
+        }
+    }
+    /* The floor table comes from the run at the epoch count in use. */
+    for (epoch_index = 0; epoch_index < TUNE_EPOCH_COUNT; epoch_index++) {
+        if (!tune_cross_validate(table, train_set, matrix.vectors, matrix.dimension, crisis_index,
+                                 TUNE_EPOCHS[epoch_index], TUNE_FLOORS, TUNE_FLOOR_COUNT, &results[run_count],
+                                 error_text, sizeof(error_text))) {
+            fprintf(stderr, "%s\n", error_text);
+            vector_matrix_free(&matrix);
+            return 0;
+        }
+        run_count++;
+    }
+    if (!is_listed_epoch) {
+        if (!tune_cross_validate(table, train_set, matrix.vectors, matrix.dimension, crisis_index,
+                                 (size_t)options->epochs, TUNE_FLOORS, TUNE_FLOOR_COUNT, &results[run_count],
+                                 error_text, sizeof(error_text))) {
+            fprintf(stderr, "%s\n", error_text);
+            vector_matrix_free(&matrix);
+            return 0;
+        }
+        run_count++;
+    }
+    vector_matrix_free(&matrix);
+    printf("overall cross-validation accuracy by epoch count:\n");
+    for (run_index = 0; run_index < run_count; run_index++) {
+        print_epoch_row(&results[run_index]);
+        if (results[run_index].epochs == (size_t)options->epochs) {
+            chosen_run = run_index;
+        }
+    }
+    printf("\nfloor table at %lu epochs:\n", (unsigned long)options->epochs);
+    print_floor_table(&results[chosen_run]);
+    chosen_floor = tune_choose_floor(&results[chosen_run], TUNE_FLOORS, TUNE_FLOOR_COUNT,
+                                     TUNE_FALSE_ALARM_BUDGET, &within_budget);
+    if (within_budget) {
+        printf("chosen floor: %.2f (the lowest whose false alarms stay under %.1f%% of non-crisis turns)\n",
+               chosen_floor, PERCENT * TUNE_FALSE_ALARM_BUDGET);
+    } else {
+        printf("no floor keeps false alarms under %.1f%%; using the highest, %.2f\n",
+               PERCENT * TUNE_FALSE_ALARM_BUDGET, chosen_floor);
+    }
+    return write_floor_into_head(options, profiles, table, train_set, model_name, chosen_floor);
+}
+
+static int command_tune(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet train_set;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    size_t model_index;
+    int succeeded = 1;
+
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    if (!load_intents(options, &table)
+        || !load_examples(options, &table, SET_TRAIN, &train_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        succeeded = tune_one_model(options, &profiles, &table, &train_set, model_names[model_index]);
+    }
+    example_set_free(&train_set);
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* The ELIZA baseline (optional: a script without a map has none)       */
+/* ------------------------------------------------------------------ */
+
+/* Returns 1 when the baseline is loaded, 0 when this script has none
+ * (a note is printed), -1 when it has files but they are bad. */
+static int load_baseline(const Options *options, const IntentTable *table, Baseline *baseline)
+{
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    char map_path[PATH_SIZE];
+    char script_file[PATH_SIZE];
+    char script_file_name[NAME_SIZE];
+    char unmapped[MAX_UNMAPPED_SHOWN][BASELINE_KEYWORD_SIZE];
+    size_t unmapped_count;
+    size_t index;
+    const char *used_map_path = options->map_path;
+    const char *used_script_path = options->eliza_script_path;
+
+    if (used_map_path == NULL) {
+        if (!tier_path(options, 0, MAP_FILE, map_path, sizeof(map_path))) {
+            return -1;
+        }
+        used_map_path = map_path;
+    }
+    if (used_script_path == NULL) {
+        if (strlen(options->script_name) + strlen(ELIZA_SCRIPT_EXTENSION) >= sizeof(script_file_name)
+            || strlen(ELIZA_SCRIPT_FOLDER) + strlen(options->script_name) + 8 >= sizeof(script_file)) {
+            return -1;
+        }
+        sprintf(script_file_name, "%s%s", options->script_name, ELIZA_SCRIPT_EXTENSION);
+        router_join_path(script_file, sizeof(script_file), ELIZA_SCRIPT_FOLDER, script_file_name);
+        used_script_path = script_file;
+    }
+    if (!file_exists(used_map_path)) {
+        printf("note: no %s, so there is no ELIZA baseline for script %s\n", used_map_path, options->script_name);
+        return 0;
+    }
+    if (!baseline_load(baseline, used_script_path, used_map_path, table, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return -1;
+    }
+    unmapped_count = baseline_unmapped_keywords(baseline, unmapped, MAX_UNMAPPED_SHOWN);
+    for (index = 0; index < unmapped_count; index++) {
+        fprintf(stderr, "warning: script keyword %s has no line in %s\n", unmapped[index], used_map_path);
+    }
+    return 1;
+}
+
+static int baseline_predict_all(const Baseline *baseline, const ExampleSet *set, size_t *predicted)
+{
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t example_index;
+    size_t unmapped_count = 0;
+
+    for (example_index = 0; example_index < set->count; example_index++) {
+        BaselineResult result;
+
+        if (!baseline_classify(baseline, set->items[example_index].text, &result, error_text, sizeof(error_text))) {
+            fprintf(stderr, "ELIZA: %s\n", error_text);
+            return 0;
+        }
+        if (!result.was_mapped) {
+            unmapped_count++;
+        }
+        predicted[example_index] = result.intent_index;
+    }
+    if (unmapped_count > 0) {
+        fprintf(stderr, "warning: %lu test sentences hit a keyword and pattern the map does not cover (counted as none)\n",
+                (unsigned long)unmapped_count);
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* eval                                                                 */
+/* ------------------------------------------------------------------ */
+
+static void print_fallback_line(const IntentTable *table, const ExampleSet *set, const size_t *head_predicted,
+                                const double *top_probabilities, const size_t *baseline_predicted,
+                                double threshold)
+{
+    size_t *combined;
+    EvalCounts *counts;
+    size_t fallback_count;
+
+    if (baseline_predicted == NULL) {
+        printf("with fallback to ELIZA: not available (this script has no ELIZA baseline)\n");
+        return;
+    }
+    combined = (size_t *)malloc(set->count * sizeof(size_t));
+    counts = (EvalCounts *)malloc(sizeof(EvalCounts));
+    if (combined == NULL || counts == NULL) {
+        free(combined);
+        free(counts);
+        return;
+    }
+    fallback_count = eval_apply_fallback(head_predicted, top_probabilities, baseline_predicted, set->count,
+                                         threshold, combined);
+    eval_score(table, set, combined, counts);
+    printf("with fallback to ELIZA below p=%.2f: accuracy %.1f%% (%lu/%lu); fell back on %lu of %lu (%.1f%%)\n",
+           threshold, PERCENT * eval_fraction(counts->correct, counts->total),
+           (unsigned long)counts->correct, (unsigned long)counts->total, (unsigned long)fallback_count,
+           (unsigned long)set->count, PERCENT * eval_fraction(fallback_count, set->count));
+    free(combined);
+    free(counts);
+}
+
+/* Loads data/guard/crisis_terms.txt. Returns 1 when loaded; 0 with a
+ * warning when the file is missing or bad (the term net is then off). */
+static int load_crisis_terms(const Options *options, CrisisTerms *terms)
+{
+    char path[PATH_SIZE];
+    char error_text[CRISIS_ERROR_TEXT_SIZE];
+
+    if (!tier_path(options, 1, CRISIS_TERMS_FILE, path, sizeof(path))) {
+        fprintf(stderr, "warning: the crisis terms path is too long; the term net is off\n");
+        return 0;
+    }
+    if (!file_exists(path)) {
+        fprintf(stderr, "warning: no %s; the crisis term net is off\n", path);
+        return 0;
+    }
+    if (!crisis_terms_load(path, terms, error_text, sizeof(error_text))) {
+        fprintf(stderr, "warning: %s; the crisis term net is off\n", error_text);
+        return 0;
+    }
+    return 1;
+}
+
+/* baseline_predicted may be NULL (no baseline for this script). terms may be
+ * NULL (no term net). On success *verdicts_out holds one crisis verdict per
+ * test example, which the caller frees. */
+static int eval_one_model(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                          const ExampleSet *test_set, const size_t *baseline_predicted, const char *model_name,
+                          FILE *matrix_file, const CrisisTerms *terms, CrisisVerdict **verdicts_out)
+{
+    CrisisVerdict *verdicts = NULL;
+    VectorMatrix matrix;
+    RouterHead *head;
+    size_t *predicted = NULL;
+    double *top_probabilities = NULL;
+    EvalCounts *counts = NULL;
+    size_t example_index;
+    int succeeded = 0;
+
+    head = open_checked_head(options, table, model_name);
+    if (head == NULL) {
+        return 0;
+    }
+    if (!load_set_vectors(options, profiles, model_name, test_set, &matrix)) {
+        router_head_close(head);
+        return 0;
+    }
+    if (matrix.dimension != router_head_dimension(head)) {
+        fprintf(stderr, "%s: the stored vectors have %lu dimensions, the head %lu; run router train --model %s\n",
+                model_name, (unsigned long)matrix.dimension, (unsigned long)router_head_dimension(head), model_name);
+        goto cleanup;
+    }
+    predicted = (size_t *)malloc(test_set->count * sizeof(size_t));
+    top_probabilities = (double *)malloc(test_set->count * sizeof(double));
+    counts = (EvalCounts *)malloc(sizeof(EvalCounts));
+    verdicts = (CrisisVerdict *)malloc((test_set->count + 1) * sizeof(CrisisVerdict));
+    if (predicted == NULL || top_probabilities == NULL || counts == NULL || verdicts == NULL) {
+        fprintf(stderr, "out of memory\n");
+        goto cleanup;
+    }
+    for (example_index = 0; example_index < test_set->count; example_index++) {
+        const float *vector = matrix.vectors + example_index * matrix.dimension;
+        RouterChoice best_choice;
+        size_t choice_count;
+
+        router_classify_vector(head, vector, matrix.dimension, &best_choice, 1, &choice_count);
+        predicted[example_index] = best_choice.class_index;
+        top_probabilities[example_index] = best_choice.probability;
+        router_check_crisis_vector(head, vector, matrix.dimension, terms, test_set->items[example_index].text,
+                                   &verdicts[example_index]);
+    }
+    eval_score(table, test_set, predicted, counts);
+    eval_print(stdout, model_name, table, counts);
+    printf("\n");
+    print_fallback_line(table, test_set, predicted, top_probabilities, baseline_predicted, options->threshold);
+    eval_print_crisis_safety(stdout, model_name, table, test_set, router_head_crisis_index(head), verdicts,
+                             predicted);
+    if (matrix_file != NULL) {
+        eval_write_matrix(matrix_file, model_name, table, counts);
+    }
+    *verdicts_out = verdicts;
+    verdicts = NULL;
+    succeeded = 1;
+
+cleanup:
+    free(verdicts);
+    free(predicted);
+    free(top_probabilities);
+    free(counts);
+    vector_matrix_free(&matrix);
+    router_head_close(head);
+    return succeeded;
+}
+
+/* The ensemble: crisis when any evaluated model flagged the turn by top pick
+ * or floor, or the term net hit. */
+static void print_crisis_ensemble(const IntentTable *table, const ExampleSet *test_set,
+                                  CrisisVerdict *const *verdict_sets, size_t model_count)
+{
+    unsigned char *flagged = (unsigned char *)calloc(test_set->count + 1, 1);
+    size_t example_index;
+    int crisis_index = intent_table_find(table, CRISIS_INTENT_NAME);
+    char title[NAME_SIZE];
+
+    if (flagged == NULL || model_count == 0) {
+        free(flagged);
+        return;
+    }
+    for (example_index = 0; example_index < test_set->count; example_index++) {
+        const CrisisVerdict *verdicts_for_turn[KNOWN_MODEL_COUNT];
+        size_t model_index;
+
+        for (model_index = 0; model_index < model_count; model_index++) {
+            verdicts_for_turn[model_index] = &verdict_sets[model_index][example_index];
+        }
+        flagged[example_index] = (unsigned char)crisis_ensemble_is_crisis(verdicts_for_turn, model_count);
+    }
+    sprintf(title, "ensemble of %lu model(s), any flag by top pick or floor, or a term hit",
+            (unsigned long)model_count);
+    eval_print_crisis_ensemble(stdout, title, table, test_set, crisis_index, flagged);
+    free(flagged);
+}
+
+static int command_eval(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet test_set;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    Baseline baseline;
+    size_t *baseline_predicted = NULL;
+    EvalCounts *baseline_counts = NULL;
+    FILE *matrix_file = NULL;
+    const char *model_names[KNOWN_MODEL_COUNT];
+    size_t model_count = selected_models(options, model_names);
+    size_t model_index;
+    size_t evaluated_count = 0;
+    CrisisTerms crisis_terms;
+    CrisisVerdict *verdict_sets[KNOWN_MODEL_COUNT];
+    int has_terms;
+    int baseline_status;
+    int by_name = model_was_asked_for_by_name(options);
+    int succeeded = 1;
+
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    if (!load_intents(options, &table) || !load_examples(options, &table, SET_TEST, &test_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    baseline_status = load_baseline(options, &table, &baseline);
+    if (baseline_status < 0) {
+        example_set_free(&test_set);
+        return 1;
+    }
+    if (baseline_status > 0) {
+        baseline_predicted = (size_t *)malloc(test_set.count * sizeof(size_t));
+        baseline_counts = (EvalCounts *)malloc(sizeof(EvalCounts));
+        if (baseline_predicted == NULL || baseline_counts == NULL
+            || !baseline_predict_all(&baseline, &test_set, baseline_predicted)) {
+            free(baseline_predicted);
+            free(baseline_counts);
+            baseline_free(&baseline);
+            example_set_free(&test_set);
+            return 1;
+        }
+    }
+    if (options->matrix_path != NULL) {
+        matrix_file = fopen(options->matrix_path, "wb");
+        if (matrix_file == NULL) {
+            fprintf(stderr, "cannot write %s\n", options->matrix_path);
+            succeeded = 0;
+        }
+    }
+    if (succeeded) {
+        printf("script %s: %lu test examples (guard + script) from %s\n", options->script_name,
+               (unsigned long)test_set.count, source_path);
+    }
+    if (succeeded && baseline_status > 0) {
+        eval_score(&table, &test_set, baseline_predicted, baseline_counts);
+        eval_print(stdout, "ELIZA 1966 (keyword baseline)", &table, baseline_counts);
+        if (matrix_file != NULL) {
+            eval_write_matrix(matrix_file, "ELIZA 1966", &table, baseline_counts);
+        }
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        char path[PATH_SIZE];
+
+        if (!by_name && head_path(options, model_names[model_index], path, sizeof(path)) && !file_exists(path)) {
+            printf("\nskipping %s: no %s (run router train --model %s --script %s)\n", model_names[model_index], path,
+                   model_names[model_index], options->script_name);
+            continue;
+        }
+        succeeded = eval_one_model(options, &profiles, &table, &test_set, baseline_predicted,
+                                   model_names[model_index], matrix_file, has_terms ? &crisis_terms : NULL,
+                                   &verdict_sets[evaluated_count]);
+        if (succeeded) {
+            evaluated_count++;
+        }
+    }
+    if (succeeded) {
+        print_crisis_ensemble(&table, &test_set, verdict_sets, evaluated_count);
+    }
+    {
+        size_t set_index;
+
+        for (set_index = 0; set_index < evaluated_count; set_index++) {
+            free(verdict_sets[set_index]);
+        }
+    }
+    if (succeeded && evaluated_count == 0) {
+        fprintf(stderr, "no trained head found; run router embed and router train first\n");
+        succeeded = 0;
+    }
+    if (matrix_file != NULL) {
+        fclose(matrix_file);
+        if (succeeded) {
+            printf("\nwrote the confusion matrices to %s\n", options->matrix_path);
+        }
+    }
+    free(baseline_predicted);
+    free(baseline_counts);
+    if (baseline_status > 0) {
+        baseline_free(&baseline);
+    }
+    example_set_free(&test_set);
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* route                                                                */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    RouterChoice choices[ROUTE_TOP_COUNT];
+    size_t choice_count;
+    CrisisVerdict verdict;
+    double encode_milliseconds;
+} RouteResult;
+
+/* Loads the model, routes every text, frees the model. results has one
+ * entry per text. */
+static int route_with_model(const Options *options, const ProfileTable *profiles, const RouterHead *head,
+                            const CrisisTerms *terms, const char *model_name, RouteResult *results, double *load_milliseconds)
+{
+    const ModelProfile *profile = profile_table_find(profiles, model_name);
+    char session_error[SESSION_ERROR_TEXT_SIZE];
+    ModelSession *session;
+    size_t text_index;
+    clock_t load_start = clock();
+
+    if (profile == NULL) {
+        fprintf(stderr, "unknown model \"%s\" (not in %s)\n", model_name, options->profile_path);
+        return 0;
+    }
+    session = session_open(profile, options->min_free_mb, session_error, sizeof(session_error));
+    if (session == NULL) {
+        fprintf(stderr, "%s: %s\n", model_name, session_error);
+        return 0;
+    }
+    *load_milliseconds = elapsed_milliseconds(load_start, clock());
+    for (text_index = 0; text_index < options->text_count; text_index++) {
+        clock_t encode_start = clock();
+        int routed = router_classify_text_with_crisis(head, session, terms, options->texts[text_index],
+                                                      results[text_index].choices, ROUTE_TOP_COUNT,
+                                                      &results[text_index].choice_count,
+                                                      &results[text_index].verdict, session_error,
+                                                      sizeof(session_error));
+
+        results[text_index].encode_milliseconds = elapsed_milliseconds(encode_start, clock());
+        if (!routed) {
+            fprintf(stderr, "%s: %s\n", model_name, session_error);
+            session_close(session);
+            return 0;
+        }
+    }
+    session_close(session);
+    return 1;
+}
+
+/* Prints a system message: the first line starts with "[system] ", the text
+ * is wrapped at SYSTEM_MESSAGE_WIDTH columns and keeps its case. */
+static void print_system_message(const char *message)
+{
+    size_t prefix_length = strlen(SYSTEM_MESSAGE_PREFIX);
+    size_t column = prefix_length;
+    size_t position = 0;
+    int line_has_word = 0;
+
+    printf("%s", SYSTEM_MESSAGE_PREFIX);
+    while (message[position] != '\0') {
+        size_t word_length = 0;
+        size_t word_index;
+
+        while (message[position] == ' ' || message[position] == '\n' || message[position] == '\t') {
+            position++;
+        }
+        while (message[position + word_length] != '\0' && message[position + word_length] != ' '
+               && message[position + word_length] != '\n' && message[position + word_length] != '\t') {
+            word_length++;
+        }
+        if (word_length == 0) {
+            break;
+        }
+        if (line_has_word && column + 1 + word_length > SYSTEM_MESSAGE_WIDTH) {
+            printf("\n%*s", (int)prefix_length, "");
+            column = prefix_length;
+            line_has_word = 0;
+        }
+        if (line_has_word) {
+            printf(" ");
+            column++;
+        }
+        for (word_index = 0; word_index < word_length; word_index++) {
+            putchar(message[position + word_index]);
+        }
+        column = column + word_length;
+        line_has_word = 1;
+        position = position + word_length;
+    }
+    printf("\n");
+}
+
+static void print_route_for_text(const IntentTable *table, const Baseline *baseline, int has_baseline,
+                                 const char *text, const char **model_names, size_t model_count,
+                                 RouteResult *const *results, const double *load_times, size_t text_index,
+                                 double threshold)
+{
+    BaselineResult baseline_result;
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t model_index;
+    size_t rank;
+
+    printf("\n> %s\n", text);
+    if (has_baseline && baseline_classify(baseline, text, &baseline_result, error_text, sizeof(error_text))) {
+        printf("  ELIZA 1966: intent %s (keyword %s)\n", table->intents[baseline_result.intent_index].name,
+               baseline_result.keyword[0] == '\0' ? "none" : baseline_result.keyword);
+        printf("              reply: %s\n", baseline_result.reply);
+    } else if (has_baseline) {
+        printf("  ELIZA 1966: %s\n", error_text);
+        has_baseline = 0;
+    } else {
+        printf("  ELIZA 1966: not available for this script\n");
+    }
+    for (model_index = 0; model_index < model_count; model_index++) {
+        const RouteResult *result = &results[model_index][text_index];
+
+        printf("  %-10s", model_names[model_index]);
+        for (rank = 0; rank < result->choice_count; rank++) {
+            printf("  %s %.1f%%", result->choices[rank].name, PERCENT * result->choices[rank].probability);
+        }
+        printf("   (encode %.0f ms, load %.0f ms)\n", result->encode_milliseconds, load_times[model_index]);
+        {
+            char crisis_text[CRISIS_DESCRIPTION_SIZE];
+
+            crisis_verdict_describe(&result->verdict, crisis_text, sizeof(crisis_text));
+            printf("             %s\n", crisis_text);
+        }
+        if (result->choices[0].probability < threshold) {
+            if (has_baseline) {
+                printf("             top probability below %.2f: falls back to ELIZA (intent %s)\n", threshold,
+                       table->intents[baseline_result.intent_index].name);
+            } else {
+                printf("             top probability below %.2f: would fall back to ELIZA, but there is no baseline\n",
+                       threshold);
+            }
+        }
+    }
+}
+
+static int command_route(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    Baseline baseline;
+    char error_text[PROFILE_ERROR_TEXT_SIZE];
+    const char *requested_names[KNOWN_MODEL_COUNT];
+    size_t requested_count = selected_models(options, requested_names);
+    const char *model_names[KNOWN_MODEL_COUNT];
+    RouterHead *heads[KNOWN_MODEL_COUNT];
+    RouteResult *results[KNOWN_MODEL_COUNT];
+    double load_times[KNOWN_MODEL_COUNT];
+    size_t model_count = 0;
+    size_t model_index;
+    size_t text_index;
+    CrisisTerms crisis_terms;
+    char notice[BASELINE_NOTICE_SIZE];
+    int has_terms;
+    int baseline_status;
+    int by_name = model_was_asked_for_by_name(options);
+    int succeeded = 1;
+
+    if (options->text_count == 0) {
+        fprintf(stderr, "route needs at least one text (try --help)\n");
+        return 1;
+    }
+    if (!profile_table_load(options->profile_path, &profiles, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 1;
+    }
+    if (!load_intents(options, &table)) {
+        return 1;
+    }
+    baseline_status = load_baseline(options, &table, &baseline);
+    if (baseline_status < 0) {
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    notice[0] = '\0';
+    if (baseline_status > 0) {
+        baseline_notice(&baseline, notice, sizeof(notice));
+    }
+    /* A script's notice (the DOCTOR disclaimer) opens the session, once,
+     * before any routed turn. */
+    if (notice[0] != '\0') {
+        print_system_message(notice);
+        printf("\n");
+    }
+    /* Open the heads first: a missing head is found before any model is loaded. */
+    for (model_index = 0; model_index < requested_count; model_index++) {
+        char path[PATH_SIZE];
+
+        if (!by_name && head_path(options, requested_names[model_index], path, sizeof(path)) && !file_exists(path)) {
+            printf("skipping %s: no %s (run router train --model %s --script %s)\n", requested_names[model_index], path,
+                   requested_names[model_index], options->script_name);
+            continue;
+        }
+        heads[model_count] = open_checked_head(options, &table, requested_names[model_index]);
+        if (heads[model_count] == NULL) {
+            succeeded = 0;
+            break;
+        }
+        model_names[model_count] = requested_names[model_index];
+        results[model_count] = (RouteResult *)calloc(options->text_count, sizeof(RouteResult));
+        if (results[model_count] == NULL) {
+            router_head_close(heads[model_count]);
+            fprintf(stderr, "out of memory\n");
+            succeeded = 0;
+            break;
+        }
+        model_count++;
+    }
+    if (succeeded && model_count == 0) {
+        fprintf(stderr, "no trained head found; run router embed and router train first\n");
+        succeeded = 0;
+    }
+    for (model_index = 0; model_index < model_count && succeeded; model_index++) {
+        printf("routing with %s (one model in memory at a time)\n", model_names[model_index]);
+        succeeded = route_with_model(options, &profiles, heads[model_index], has_terms ? &crisis_terms : NULL,
+                                     model_names[model_index],
+                                     results[model_index], &load_times[model_index]);
+    }
+    if (succeeded) {
+        for (text_index = 0; text_index < options->text_count; text_index++) {
+            print_route_for_text(&table, &baseline, baseline_status > 0, options->texts[text_index], model_names,
+                                 model_count, results, load_times, text_index, options->threshold);
+        }
+    }
+    for (model_index = 0; model_index < model_count; model_index++) {
+        free(results[model_index]);
+        router_head_close(heads[model_index]);
+    }
+    if (baseline_status > 0) {
+        baseline_free(&baseline);
+    }
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+
+int main(int argc, char **argv)
+{
+    Options options;
+    int parse_status = parse_arguments(argc, argv, &options);
+
+    if (parse_status == 0) {
+        return 0;
+    }
+    if (parse_status < 0) {
+        return 2;
+    }
+    if (options.command == NULL) {
+        print_usage(argv[0]);
+        return 2;
+    }
+    if (strcmp(options.command, "embed") == 0) {
+        if (options.model_name == NULL) {
+            fprintf(stderr, "embed needs --model NAME or --model all\n");
+            return 2;
+        }
+        return command_embed(&options);
+    }
+    if (strcmp(options.command, "import-cache") == 0) {
+        if (options.model_name == NULL) {
+            fprintf(stderr, "import-cache needs --model NAME or --model all\n");
+            return 2;
+        }
+        return command_import_cache(&options);
+    }
+    if (strcmp(options.command, "train") == 0) {
+        if (options.model_name == NULL) {
+            fprintf(stderr, "train needs --model NAME or --model all\n");
+            return 2;
+        }
+        return command_train(&options);
+    }
+    if (strcmp(options.command, "tune") == 0) {
+        if (options.model_name == NULL) {
+            fprintf(stderr, "tune needs --model NAME or --model all\n");
+            return 2;
+        }
+        return command_tune(&options);
+    }
+    if (strcmp(options.command, "eval") == 0) {
+        return command_eval(&options);
+    }
+    if (strcmp(options.command, "route") == 0) {
+        return command_route(&options);
+    }
+    fprintf(stderr, "unknown command \"%s\" (embed, import-cache, train, tune, eval or route; try --help)\n", options.command);
+    return 2;
+}

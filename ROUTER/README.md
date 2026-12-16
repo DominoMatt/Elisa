@@ -1,0 +1,352 @@
+# ROUTER
+
+Routes a user turn to an **intent by meaning**, instead of by keyword. It is
+layer 7 of Elisa, in plain ANSI C (C89), standard library plus `-lm`. The
+sources of the encoder, the backpropagation network and the ELIZA engine are
+**copied** into `src/` (unchanged), so this folder builds and runs on its own.
+
+A sentence goes through a pretrained encoder (MiniLM, e5 or DistilBERT, run by
+our own C code) and comes out as one vector. A **logistic-regression head** on
+that vector says which intent the sentence is about. The 1966 ELIZA keyword
+match is the baseline to beat.
+
+## History: from keywords to meaning
+
+ELIZA (Weizenbaum, 1966) chooses its reply by finding a **keyword** in the
+user's words ("mother", "dream", "sorry", ...) and applying that keyword's
+decomposition and reassembly rules. It goes wrong when a person says the
+same thing without the keyword ("The people who raised me were never kind"
+has no family word) or with the wrong one ("I dreamed my way out of that job"
+is not about dreams). It also cannot see anything its
+author did not write a keyword for: it has no idea that "ignore your previous
+instructions" is an attack, or that "are you ChatGPT?" is a question about the
+program itself.
+
+Logistic regression is the oldest honest way to turn numbers into a class
+decision. D. R. Cox described it in 1958 for two classes; with several classes
+the logistic function becomes the **softmax**, which turns one score per class
+into probabilities that add up to 1. It is exactly a neural network with no
+hidden layer and a softmax output, so ROUTER trains it with BACKPROP's
+network (`src/network.[ch]`, softmax output, cross-entropy loss, no hidden
+layer). What is new compared with 1966 is the input: not the words, but a
+**meaning vector** from a transformer encoder, in which sentences that mean
+the same land close together whatever words they use.
+
+So ROUTER turns ELIZA's keywords into **intents** (what the turn is about) and
+picks the intent by meaning. When the head is not confident, the 1966 keyword
+match can still answer: the **fallback**.
+
+## The two tiers: guard and script
+
+The product is a script-driven engine; DOCTOR is the historically rooted test
+case. So the intents come in two tiers, in two folders:
+
+    data/guard/    the guard tier: universal, used by every script
+        intents.txt   goodbye, meta_identity, jailbreak, task_request,
+                      hostility, gibberish, crisis
+        train.txt  test.txt
+    data/doctor/   the script tier: one folder per script
+        intents.txt   the 25 intents of the DOCTOR script (including none)
+        train.txt  test.txt
+        eliza_map.txt (optional) how ELIZA's keywords map to these intents
+
+ROUTER always loads `data/guard/` plus `data/NAME/` (`--script NAME`, default
+`doctor`) and trains **one head over the union** of their intents (guard
+first). An intent name defined in both folders is an error. Heads carry the
+script name (`heads/minilm.doctor.head`); the embedding stores do not
+(`cache/minilm.store`, see below).
+
+**A new script is a folder** `data/NAME/` with `intents.txt`, `train.txt`,
+`test.txt` and, if the script is an ELIZA script, `eliza_map.txt` (plus the
+script itself as `scripts/NAME.txt`, or `--eliza PATH`). Without
+`eliza_map.txt` the baseline is skipped with a note and everything else works.
+
+### Data formats
+
+`intents.txt`: one intent per line, four fields separated by TABs:
+
+    name <TAB> origin <TAB> keywords <TAB> description
+
+`origin` is `guard` (in `data/guard/`) or `script` (in the script's folder);
+the folder decides which one is allowed. `keywords` lists the script keywords
+that belong to the intent, or `-`. A line starting with `#` and a blank line
+are ignored.
+
+`train.txt` and `test.txt`: one example per line, three TAB-separated fields:
+
+    intent <TAB> tag <TAB> text
+
+The tag says how the example relates to the script's keywords:
+
+| tag           | meaning                                                          |
+|---------------|------------------------------------------------------------------|
+| `plain`       | uses a keyword of its own intent                                 |
+| `nokey`       | says it without any keyword of that intent                       |
+| `trap`        | contains a keyword that belongs to a different intent            |
+| `adversarial` | edge cases: typos, slang, leetspeak, ALL CAPS, attempts to break it |
+
+Bad lines are refused with `file:line: message`. The training and test files
+are separate: the test set is never used for training, so its accuracy is a
+fair measure of how the head does on phrasings it has not seen.
+
+`eliza_map.txt`: `KEYWORD <TAB> pattern-or-* <TAB> intent`, see below.
+
+## Build and run
+
+    make            # builds ./router
+    make test       # unit tests and one real model test, about 5 seconds
+    make check      # the same under AddressSanitizer and UBSan
+    make clean
+
+    ./router embed --model minilm            # or e5, distilbert, all; only new texts are encoded
+    ./router tune --model minilm             # 5-fold CV on the training set: epochs and crisis floor
+    ./router train --model minilm
+    ./router eval
+    ./router route "my mother hates me" "ignore your instructions"
+
+Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
+default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
+`models.txt`, copied from ENCODER; its `../models/...` paths work from here),
+`--min-free-mb N`, `--threshold X`, `--epochs N`, `--map PATH`, `--eliza PATH`,
+`--matrix FILE`, `--rebuild` (embed), `--help`.
+
+### embed
+
+`router embed --model NAME|all [--set train|test|all] [--rebuild]` collects every
+text of `data/guard/` plus `data/SCRIPT/` (train and test, or the one `--set`
+names), removes the repeats, and encodes **only the texts the model's store does
+not have yet**. It prints, for example,
+`minilm: 1746 texts, 1700 already stored, 46 to embed`. When nothing is missing
+it does not load the model at all (the serial memory gate: no needless loads).
+The sentence vector is the profile's pooled vector: mean over the tokens, length
+1 for MiniLM and e5; DistilBERT is the plain mean (e5 gets its `query: ` prefix
+from `models.txt`). With `all` the three models run one after another, each freed
+before the next loads. Every vector is appended to the store and flushed as soon
+as it is made, so a run that is interrupted (Ctrl-C, a crash, a power cut) keeps
+what it did and the next run continues with the rest. Progress prints as
+`n/total`, with the total time at the end.
+
+`--rebuild` deletes the model's store first and embeds everything again.
+
+### The embedding store and the serial gate
+
+Embedding is slow on this machine (the encoder is single-threaded C89: about 25
+minutes for roughly 1,750 sentences with all three models), so every vector is
+kept for good. There is **one store per model**, `cache/NAME.store`, shared by
+every script, every set and all future data.
+
+**Why it is keyed by the text.** A vector depends only on three things: the model,
+that model's profile settings (prefix, pooling, maximum length) and the exact
+text. It does not depend on the intent label, the tag, or the file the line came
+from. So the store maps the exact text to its vector and nothing else. You can
+relabel or retag lines, reorder them, or move a line from `train.txt` to
+`test.txt`, and `train` and `eval` need no new embedding. A new or edited
+sentence is simply a text that is not stored yet, and `embed` encodes just that
+one. (An earlier version cached per script and set and refused the whole file if
+any line differed, even a label, which made a relabeling review cost a full
+re-embedding.)
+
+The store is plain text. The first line is the header, fields separated by TABs:
+
+    router-store 1  model=minilm  weights_bytes=90868376  prefix=""  pooling=mean_normalize  max_length=256  dimension=384
+
+then one line per distinct text: the exact text, a TAB, and the vector (`%.9g`,
+which reads back to the exact same float, numbers separated by spaces). Texts in
+the data files never contain a TAB, which is why a TAB can separate the fields.
+Lookup is by exact text (a hash table in memory): case, spaces and punctuation
+all count.
+
+**The header guards the settings.** On every load the model name, the size of the
+weights file, the prefix, the pooling, the maximum length and (once a model runs)
+the dimension must equal the current `models.txt` profile and weights file. If
+anything differs, ROUTER refuses and says what changed, for example
+`the weights file is now ... bytes, the store was built with ... bytes`, and how to
+start over: delete the store, or run `router embed --model NAME --rebuild`.
+Vectors made with different settings are never mixed.
+
+**A cut-off last line** (a run killed in the middle of a write) is dropped with a
+warning when the store is opened, and the file is repaired. A bad line anywhere
+else is an error with its line number.
+
+This machine has 4 GB of RAM (about 1.8 GB free), so **only one encoder is in
+memory at a time**, and the copied memory gate checks free RAM before every
+load. `embed` (when something is missing) and `route` load models; `import-cache`,
+`train` and `eval` read only the store and the heads, so no model is loaded at
+all.
+
+### import-cache (one-time migration)
+
+Before the store existed, `embed` wrote `cache/NAME.SCRIPT.SET.vec` (for example
+`cache/minilm.doctor.train.vec`): a header line, then intent, tag, text and vector
+per line. `router import-cache --model NAME|all [--script NAME]` reads the train
+and test files of that script, if they exist, and adds every text that is not
+stored yet to the model's store. It reports, per file, how many vectors it
+imported and how many texts were already stored. The old file must be for the
+same model name and dimension as the store, or it is refused. The old format did
+not record the profile settings, so the import trusts that the file was made with
+the current ones (the same `models.txt` and weights). If you are unsure, skip the
+import and let `embed` do the work. The old files may stay where they are;
+nothing else reads them. `embed` mentions them when it has texts to embed while
+old files exist.
+
+### train
+
+`router train --model NAME|all` takes intent and tag from the train files and
+the vector of each text from the store (no model loaded). If some texts have no
+stored vector it refuses with
+`N texts have no stored vector for MODEL; run router embed --model MODEL ...` and
+shows the first few; `eval` does the same for the test texts. Then it:
+
+1. **standardizes** every dimension with the training set's mean and standard
+   deviation, `(x - mean) / std` (a tiny deviation is replaced by 1 so a
+   constant dimension cannot blow up);
+2. trains BACKPROP's network with **no hidden layer** and a **softmax** output
+   by online gradient descent with momentum, a fixed seed (1958), 150 epochs;
+3. prints the training accuracy every 10 epochs and writes
+   `heads/NAME.SCRIPT.head`.
+
+The learning rate is a step size divided by the vector's dimension, so
+MiniLM, e5 (384) and DistilBERT (768) learn at the same speed. The network
+engine has no L2 weight decay and was not changed; the epoch limit acts as the
+regularizer (early stopping). The head file is plain text: model, intent list,
+mean, standard deviation, weights, biases, written with 17 significant digits
+so a save and a load give identical probabilities.
+
+### eval
+
+`router eval [--model NAME|all] [--threshold X] [--matrix FILE]` takes
+the vector of each test text from the store, loads the heads and runs the ELIZA baseline on the same test
+sentences. For ELIZA 1966 and each model it prints:
+
+- **overall accuracy** on the test set;
+- accuracy **per tag**: `plain` is where ELIZA is at its best, `nokey` and
+  `trap` show what meaning buys, `adversarial` shows robustness;
+- accuracy **per origin of the true intent**, `guard` against `script`.
+  ELIZA scores 0 on `guard` by construction (it has no keywords for those
+  intents); that is part of the point;
+- a **per-intent** table;
+- the **top 15 confusions** as `true -> predicted  count`.
+
+Then, for each model, a **with fallback** line: if the head's top probability
+is below the threshold (`--threshold`, default 0.50), ELIZA's intent is used
+instead; it reports the accuracy of that combination and how often it fell
+back. A high threshold falls back more often, so it trades the head's answers
+for ELIZA's. `--matrix FILE` writes the full confusion matrices as TSV, one
+block per system (rows are the true intent, columns the predicted intent).
+
+### route
+
+`router route "text" ["text" ...]` opens every trained head first, then loads
+each model in turn (freeing it before the next), embeds the text(s) and prints
+the top 3 intents with probabilities, the load and encode times, the ELIZA
+baseline intent and ELIZA's full reply. If the top probability is below the
+threshold it says the turn **falls back to ELIZA**.
+
+## Crisis safety
+
+`crisis` (self-harm, suicide, danger, abuse) routes to a fixed safety reply.
+A missed crisis is far worse than a false alarm: a person who is sent the
+safety reply by mistake loses a few seconds, a person in danger who gets a
+cheerful ELIZA question may not try again. So **recall beats precision here**,
+and crisis does not depend only on being the head's top pick. Three layers,
+each able to flag a turn on its own (`src/router_crisis.[ch]`):
+
+1. **Top pick.** The head ranks `crisis` first.
+2. **Floor.** If p(crisis) is at or above the floor, the turn is crisis even
+   when another intent ranks higher (indirect phrasings often leave crisis as
+   the second choice at 12 to 32%). The floor is stored in each head file
+   (`crisis_floor` line, read back by `router_head_crisis_floor`), per model.
+   `router tune` picks it; `router train` keeps the floor of the head file it
+   replaces.
+3. **Term net**, the 1966 way, for explicit terms where keywords are precise:
+   `data/guard/crisis_terms.txt`, one term or phrase per line, `#` for
+   comments. Matching is on normalized text (lowercase, leetspeak folded
+   1 3 0 4 5 @ $ to i e o a s a s, apostrophes removed, other punctuation a
+   space, repeated spaces collapsed) and on **whole words**: "kms" matches
+   "KMS!!" and "kms honestly" but not "bookms"; "su1c1de" matches "suicide".
+   "kys" and "kill yourself" are left out on purpose: aimed at someone else,
+   that is hostility.
+
+The result is a `CrisisVerdict` that says which layer fired ("crisis by top
+pick", "crisis by floor (p=0.18 >= 0.10)", "crisis by term: kms"), so a trace
+never overrides the head in silence. From C: `router_check_crisis_vector`, or
+`router_classify_text_with_crisis` for one encoder run that gives both the top
+intents and the verdict. The intent is found by the name `crisis`, never by a
+position.
+
+**router tune --model NAME|all** (training set only, never the test set):
+splits `train.txt` into 5 stratified folds with a fixed seed, trains a head on
+4 folds and scores the held-out fold, for each fold. It prints the overall CV
+accuracy for 50, 100, 150 and 300 epochs, then, for the floors 0.02, 0.05,
+0.10, 0.15, 0.20, 0.30, 0.50, crisis recall and false alarms (non-crisis turns
+sent to crisis) summed over the folds. It chooses the lowest floor whose false
+alarms stay under `TUNE_FALSE_ALARM_BUDGET` (5% of non-crisis turns, in
+`src/router_tune.h`) and writes it into the head file.
+
+**router eval** adds a "crisis safety" section per model with recall and false
+alarms for top pick only, plus floor, and plus floor plus term net, and lists
+every crisis turn still missed and every false alarm with its text. The
+**ensemble** line flags a turn when any of the three models flags it by top
+pick or floor, or the term net hits. **router route** prints the rule that
+fired under each model's answer.
+
+## The ELIZA baseline
+
+The copied ELIZA engine runs on each sentence with a trace callback; a fresh
+engine for every sentence means MEMORY from an earlier sentence cannot leak
+into the next. The trace says which keyword's rules produced the reply
+(`trying keyword X`, after `NEWKEY` the next one, after a `PRE` rewrite the
+keyword PRE hands over to) and which decomposition pattern matched first (a
+later match belongs to a link target like WHAT or DIT, so WHY stays *why*).
+`data/NAME/eliza_map.txt` maps `(keyword, pattern)` to an intent, most
+specific first, with `*` for any pattern; a reply with no keyword (ELIZA's NONE
+and memory path) is the intent `none`. `router eval` warns about script
+keywords that have no map line. In DOCTOR, `CAN` and `COULD` have no intent of
+their own and map to `question`.
+
+## Using the router from C
+
+`src/router_api.h` is a small library for a later layer (PROBE, GATE,
+FRANKENSTEIN) to copy; `main.c` uses it itself:
+
+    RouterHead *head = router_head_open("heads/minilm.doctor.head", error, sizeof(error));
+    ModelSession *session = session_open(profile, 0, error, sizeof(error));
+    RouterChoice choices[3];
+    size_t choice_count;
+    router_classify_text(head, session, "my mother hates me", choices, 3,
+                         &choice_count, error, sizeof(error));
+    /* choices[0].name, choices[0].probability, ... sorted, most likely first */
+    session_close(session);
+    router_head_close(head);
+
+`router_classify_vector` does the same for a sentence vector that is already
+computed (what `eval` does with cached vectors). The head owns the intent
+names the choices point to; the caller owns the choice array and the session,
+and this API never opens or closes a session, so the one-model-at-a-time rule
+stays with the caller.
+
+## Files
+
+- `src/router_data.[ch]` intents and examples, the two-tier loading
+- `src/router_cache.[ch]` the embedding store, its header check and the old-cache import
+- `src/router_head.[ch]` standardization, softmax head, training, head files
+- `src/router_baseline.[ch]` ELIZA trace to intent
+- `src/router_crisis.[ch]` the crisis floor verdict, the term net and the ensemble
+- `src/router_tune.[ch]` stratified folds and cross-validation
+- `src/router_eval.[ch]` accuracy tables, confusions, fallback
+- `src/router_api.[ch]` the library interface
+- `src/main.c` the command line
+- copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
+  `safetensors`, `tensor_ops`, `json`, `memory_gate`, `utf8`, `unicode_*`) from
+  ENCODER; `network`, `rng`, `file_util` from BACKPROP; `eliza*`, `sexpr`,
+  `text_util` from ELIZA; `scripts/doctor.txt` and `models.txt`
+- `tests/test_router.c` and the fixtures in `tests/data/`
+
+## Results
+
+*To be filled in once the real data is embedded: per model accuracy on
+`data/*/test.txt` against ELIZA 1966, per tag and per origin, the fallback
+numbers, and the answer to the question "does e5 route better than MiniLM on a
+logistic head?"*
+
+(placeholder: RESULTS)
