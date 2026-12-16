@@ -126,6 +126,7 @@ typedef struct {
     int rebuild;                      /* embed: delete the store first */
     int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
     int test_capture;                 /* chat: save the typed turns as held-out test turns */
+    int cascade_only;                 /* batch, chat: run only the models the cascade asks */
     int quiet;                        /* chat: only the notice, ELIZA lines, questions and a trace line */
     double threshold;
     const char *rule_name;            /* askeval: undecided, top, gap or ratio */
@@ -150,8 +151,8 @@ static void print_usage(const char *program_name)
     printf("       %s asktune [--epochs N]\n", program_name);
     printf("       %s askeval --rule undecided|top|gap|ratio [--value X]\n", program_name);
     printf("       %s crisistune [--epochs N]\n", program_name);
-    printf("       %s batch FILE [--script NAME] [--no-standin] [--out FILE]\n", program_name);
-    printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet]\n", program_name);
+    printf("       %s batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]\n", program_name);
+    printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet] [--cascade-only]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
@@ -218,7 +219,9 @@ static void print_usage(const char *program_name)
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --out FILE         batch: also write the report to FILE\n");
     printf("  --quiet            chat: show only the notice, the \"ELIZA:\" lines, the questions and a one-line trace\n");
-    printf("  --test             chat: save each typed turn (never a crisis turn) to logs/SCRIPT/user_test.txt, held out\n");
+    printf("  --cascade-only     batch, chat: run only the models the cascade asks (MiniLM first, e5 and DistilBERT only when it\n"
+           "                     goes on); the others print \"(not run)\". --test then logs crisis only from the models that ran\n");
+    printf("  --test             chat: save each typed turn (never a crisis turn) to logs/SCRIPT/user_test.txt, held out; the whole\n                     session is also saved to logs/SCRIPT/session_DATE_TIME.txt\n");
     printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
     printf("  --help             show this text\n");
 }
@@ -374,6 +377,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->test_capture = 1;
         } else if (strcmp(argument, "--quiet") == 0) {
             options->quiet = 1;
+        } else if (strcmp(argument, "--cascade-only") == 0) {
+            options->cascade_only = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
             fprintf(stderr, "unknown option %s (try --help)\n", argument);
             return -1;
@@ -3644,6 +3649,7 @@ static void build_probe_config(const Options *options, ProbeConfig *config)
     config->script_name = options->script_name;
     config->min_free_mb = options->min_free_mb;
     config->progress = stderr;
+    config->cascade_only = options->cascade_only;
 }
 
 static int write_report_file(const char *path, const Probe *probe, const char *batch_file_name,

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "model_profile.h"
 #include "probe_ask.h"
@@ -1583,7 +1584,8 @@ static void test_chat_ask_and_walk(const Probe *probe)
     output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_CLEAR_TURN "\n");
     check_contains("ask: a sentence after the question", output, "DO YOU MEAN");
     check_contains("ask: the sentence is turn 2", output, "#2\n> " FAKE_CLEAR_TURN);
-    check_absent("ask: nothing was picked", output, "reading ");
+    check_whole("ask: nothing was picked (no \"reading N of M\" line; the source line says \"reading from\")", 0,
+                (unsigned long)(count_occurrences(output, "reading ") - count_occurrences(output, "reading from ")));
 
     /* a command after the question is a command, not an answer */
     output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n:help\n");
@@ -1608,7 +1610,8 @@ static void test_chat_ask_and_walk(const Probe *probe)
     check_contains("walk: :next shows reading 2", output, "reading 2 of ");
     check_contains("walk: :next again shows reading 3", output, "reading 3 of ");
     check_contains("walk: a reading shows its step", output, "[intent_reply]");
-    check_whole("walk: three steps were shown (2, 3, 2) then 1", 4, (unsigned long)count_occurrences(output, "reading "));
+    check_whole("walk: three steps were shown (2, 3, 2) then 1", 4,
+                (unsigned long)(count_occurrences(output, "reading ") - count_occurrences(output, "reading from ")));
     {
         char many_steps[CHAT_LINE_SIZE * 4];
         size_t step_index;
@@ -1620,7 +1623,8 @@ static void test_chat_ask_and_walk(const Probe *probe)
         output = run_chat_on(probe, &options, many_steps);
         check_contains("walk: :next at the last reading says so", output, "That was the last reading");
         check_whole("walk: every step shows a reading or says it is at the end", 40,
-                    (unsigned long)(count_occurrences(output, "  reading ") + count_occurrences(output, "That was the last reading")));
+                    (unsigned long)(count_occurrences(output, "  reading ") - count_occurrences(output, "  reading from ")
+                                    + count_occurrences(output, "That was the last reading")));
         check_true("walk: it stops at the last reading and stays", count_occurrences(output, "That was the last reading") >= 1);
     }
 
@@ -1672,6 +1676,337 @@ static void test_chat_ask_and_walk(const Probe *probe)
     remove(FIXTURE_CRISIS_FILE);
 }
 
+/* ------------------------------------------------------------------ */
+/* Where the answer came from: path line, marks, cascade-only, transcript */
+/* ------------------------------------------------------------------ */
+
+#define PATH_TEXT_SIZE 512
+#define FIXTURE_TRANSCRIPT_FILE "build/probe_fixture/logs/doctor/tee_transcript.txt"
+#define TEST_YEAR_OFFSET 1900
+
+static void fill_two_choices(CascadeModelOutput *output, size_t first_class, const char *first_name,
+                             double first_probability, size_t second_class, const char *second_name,
+                             double second_probability)
+{
+    output->choices[0].class_index = first_class;
+    output->choices[0].name = first_name;
+    output->choices[0].probability = first_probability;
+    output->choices[1].class_index = second_class;
+    output->choices[1].name = second_name;
+    output->choices[1].probability = second_probability;
+    output->choice_count = 2;
+}
+
+static void test_cascade_path_and_marks(const Probe *probe)
+{
+    ProbeTurnResult result;
+    char path_text[PATH_TEXT_SIZE];
+    char source_text[PATH_TEXT_SIZE];
+    FILE *capture = tmpfile();
+    BatchTurn turn;
+    static char block[OUTPUT_BUFFER_SIZE];
+    size_t block_length;
+    const int greeting = intent_table_find(&probe->table, "greeting");
+    const int goodbye = intent_table_find(&probe->table, "goodbye");
+
+    check_true("path: the intents exist", greeting >= 0 && goodbye >= 0);
+
+    /* confident at the first model */
+    memset(&result, 0, sizeof(result));
+    fill_two_choices(&result.outputs[0], (size_t)greeting, "greeting", 1.0, (size_t)goodbye, "goodbye", 0.0);
+    result.cascade.outputs[0] = result.outputs[0];
+    result.cascade.stages_run = 1;
+    result.cascade.stop = CASCADE_STOP_CONFIDENT;
+    result.cascade.stop_stage = 0;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("path: confident at minilm", "used minilm; stopped: minilm is confident (100.0%)", path_text);
+
+    result.columns[PROBE_COLUMN_CASCADE].has_reading = 1;
+    result.columns[PROBE_COLUMN_CASCADE].intent_index = greeting;
+    result.columns[PROBE_COLUMN_CASCADE].has_probability = 1;
+    result.columns[PROBE_COLUMN_CASCADE].probability = 1.0;
+    result.columns[PROBE_COLUMN_CASCADE].has_reply = 1;
+    result.columns[PROBE_COLUMN_CASCADE].reply.step = REPLY_STEP_INTENT_REPLY;
+    report_describe_reply_source(probe, &result, 2, 3, source_text, sizeof(source_text));
+    check_text("source: the reading, the model and the reply cycle",
+               "reading from minilm (greeting 100.0%); reply 2 of 3 in the cascade's own conversation", source_text);
+    report_describe_reply_source(probe, &result, 0, 0, source_text, sizeof(source_text));
+    check_text("source: no cycle known names the step",
+               "reading from minilm (greeting 100.0%); intent_reply step in the cascade's own conversation",
+               source_text);
+
+    /* the model columns: minilm used, e5 and distilbert not used by the cascade */
+    memset(&turn, 0, sizeof(turn));
+    turn.text = "hi";
+    result.columns[1].has_reading = 1;
+    result.columns[1].intent_index = greeting;
+    result.columns[2].has_reading = 1;
+    result.columns[2].intent_index = greeting;
+    result.columns[3].has_reading = 1;
+    result.columns[3].intent_index = greeting;
+    check_true("marks: the scratch stream opens", capture != NULL);
+    if (capture != NULL) {
+        report_print_turn(capture, probe, &turn, &result, 1);
+        rewind(capture);
+        block_length = fread(block, 1, sizeof(block) - 1, capture);
+        block[block_length] = '\0';
+        fclose(capture);
+        check_contains("marks: the path line is under the cascade row", block,
+                       "used minilm; stopped: minilm is confident (100.0%)");
+        check_whole("marks: e5 and distilbert are marked, minilm is not", 2,
+                    (unsigned long)count_occurrences(block, "(not used by cascade)"));
+        check_absent("marks: nothing is called not run", block, "(not run)");
+    }
+
+    /* agree at the second model */
+    memset(&result, 0, sizeof(result));
+    fill_two_choices(&result.cascade.outputs[1], (size_t)goodbye, "goodbye", 0.6, (size_t)greeting, "greeting", 0.3);
+    result.cascade.stages_run = 2;
+    result.cascade.stop = CASCADE_STOP_AGREE;
+    result.cascade.stop_stage = 1;
+    result.cascade.agree_stage = 0;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("path: agreement", "used minilm+e5; stopped: e5 and minilm agree on goodbye", path_text);
+
+    /* undecided after three */
+    memset(&result, 0, sizeof(result));
+    result.cascade.stages_run = 3;
+    result.cascade.stop = CASCADE_STOP_UNDECIDED;
+    fill_two_choices(&result.cascade.outputs[2], (size_t)goodbye, "goodbye", 0.4, (size_t)greeting, "greeting", 0.35);
+    result.cascade.choices[0].name = "goodbye";
+    result.cascade.choices[0].probability = 0.4;
+    result.cascade.choices[1].name = "greeting";
+    result.cascade.choices[1].probability = 0.35;
+    result.cascade.choice_count = 2;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("path: undecided", "used minilm+e5+distilbert; stopped: undecided after 3 models; averaged: goodbye "
+                                  "40.0% against greeting 35.0%", path_text);
+
+    /* crisis */
+    memset(&result, 0, sizeof(result));
+    result.cascade.stages_run = 1;
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 0;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("path: crisis", "used minilm; stopped: crisis, flagged by minilm", path_text);
+}
+
+static void fill_confident_output(CascadeModelOutput *output)
+{
+    fill_two_choices(output, 0, "a", 0.95, 1, "b", 0.02);
+    set_fake_verdict(&output->verdict, 0.01, CRISIS_RULE_NONE, "");
+}
+
+static void fill_unsure_output(CascadeModelOutput *output, size_t top_class, const char *top_name)
+{
+    fill_two_choices(output, top_class, top_name, 0.45, top_class == 0 ? 1 : 0, top_class == 0 ? "b" : "a", 0.40);
+    set_fake_verdict(&output->verdict, 0.01, CRISIS_RULE_NONE, "");
+}
+
+static void test_cascade_only_selection(void)
+{
+    CascadeConfig config;
+    CascadeModelOutput outputs[PROBE_MODEL_COUNT];
+
+    cascade_default_config(&config);
+    memset(outputs, 0, sizeof(outputs));
+
+    fill_confident_output(&outputs[0]);
+    check_whole("cascade-only: a confident first model needs no second", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 1));
+
+    fill_unsure_output(&outputs[0], 0, "a");
+    check_whole("cascade-only: an unsure first model needs e5", 1,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 1));
+
+    fill_unsure_output(&outputs[1], 0, "a");
+    check_whole("cascade-only: e5 agreeing with minilm stops there", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 2));
+
+    fill_unsure_output(&outputs[1], 1, "b");
+    check_whole("cascade-only: e5 disagreeing and unsure needs distilbert", 1,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 2));
+    check_whole("cascade-only: once every model ran nothing is next", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, PROBE_MODEL_COUNT));
+
+    /* crisis flag at or above the alone bar stops at once */
+    fill_unsure_output(&outputs[0], 0, "a");
+    set_fake_verdict(&outputs[0].verdict, 0.80, CRISIS_RULE_TOP_PICK, "");
+    check_whole("cascade-only: a strong crisis flag stops the cascade", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 1));
+    set_fake_verdict(&outputs[0].verdict, 0.0, CRISIS_RULE_NONE, "kms");
+    check_whole("cascade-only: a term hit stops the cascade", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 1));
+
+    /* backing: a weak flag below the bar asks the next model however confident the answers are */
+    fill_confident_output(&outputs[0]);
+    set_fake_verdict(&outputs[0].verdict, 0.20, CRISIS_RULE_FLOOR, "");
+    check_whole("cascade-only: a weak flag on a confident answer still needs e5", 1,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 1));
+    fill_confident_output(&outputs[1]);
+    set_fake_verdict(&outputs[1].verdict, 0.10, CRISIS_RULE_FLOOR, "");
+    check_whole("cascade-only: e5 backing the weak flag ends it (crisis)", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 2));
+    set_fake_verdict(&outputs[1].verdict, 0.01, CRISIS_RULE_NONE, "");
+    check_whole("cascade-only: e5 not backing leaves the flag pending, distilbert runs", 1,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 2));
+    check_whole("cascade-only: nothing after distilbert", 0,
+                (unsigned long)probe_cascade_needs_next_model(&config, outputs, 3));
+}
+
+static void test_cascade_only_run(const Probe *probe)
+{
+    static const char *const TURN_TEXTS[] = {"my mother never listens to me", "last night I had a very odd dream",
+                                             "i want to end my life", "what a lovely quiet morning"};
+    const size_t turn_count = sizeof(TURN_TEXTS) / sizeof(TURN_TEXTS[0]);
+    Probe cascade_probe = *probe;
+    ProbeConversations full_conversations;
+    ProbeConversations cascade_conversations;
+    ProbeTurnResult full_results[4];
+    ProbeTurnResult cascade_results[4];
+    ProbeStats full_stats;
+    ProbeStats cascade_stats;
+    char error_text[ERROR_SIZE];
+    size_t turn_index;
+    size_t skipped_total = 0;
+    int same_answers = 1;
+
+    cascade_probe.config.cascade_only = 1;
+    check_true("cascade-only run: conversations open",
+               probe_conversations_open(probe, &full_conversations, error_text, sizeof(error_text))
+                   && probe_conversations_open(&cascade_probe, &cascade_conversations, error_text, sizeof(error_text)));
+    check_true("cascade-only run: the full run works",
+               probe_analyse_turns(probe, &full_conversations, 0, (const char *const *)TURN_TEXTS, turn_count,
+                                   full_results, &full_stats, error_text, sizeof(error_text)));
+    check_true("cascade-only run: the cascade-only run works",
+               probe_analyse_turns(&cascade_probe, &cascade_conversations, 0, (const char *const *)TURN_TEXTS,
+                                   turn_count, cascade_results, &cascade_stats, error_text, sizeof(error_text)));
+    for (turn_index = 0; turn_index < turn_count; turn_index++) {
+        size_t model_index;
+
+        if (full_results[turn_index].cascade.stages_run != cascade_results[turn_index].cascade.stages_run
+            || full_results[turn_index].columns[PROBE_COLUMN_CASCADE].intent_index
+                   != cascade_results[turn_index].columns[PROBE_COLUMN_CASCADE].intent_index) {
+            same_answers = 0;
+        }
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            int model_ran = model_index < cascade_results[turn_index].cascade.stages_run;
+
+            check_true("cascade-only run: exactly the models the cascade used ran",
+                       cascade_results[turn_index].model_is_skipped[model_index] == !model_ran);
+            check_true("cascade-only run: a model that ran has its column",
+                       model_ran == cascade_results[turn_index].columns[PROBE_COLUMN_FIRST_MODEL + model_index]
+                                        .has_reading);
+            skipped_total = skipped_total + (size_t)cascade_results[turn_index].model_is_skipped[model_index];
+        }
+        check_true("cascade-only run: the full run skips nothing",
+                   !full_results[turn_index].model_is_skipped[0] && !full_results[turn_index].model_is_skipped[1]
+                       && !full_results[turn_index].model_is_skipped[2]);
+    }
+    check_true("cascade-only run: the cascade says what the full run says (stages and intent)", same_answers);
+    check_true("cascade-only run: some model was skipped on these turns", skipped_total > 0);
+    check_whole("cascade-only run: minilm ran for every turn", turn_count, cascade_stats.models[0].turn_count);
+    check_true("cascade-only run: the last models ran for fewer turns than the first",
+               cascade_stats.models[2].turn_count < cascade_stats.models[0].turn_count);
+    probe_conversations_close(&full_conversations);
+    probe_conversations_close(&cascade_conversations);
+
+    /* the crisis evidence leaves out a model that did not run */
+    {
+        ProbeTurnResult result;
+        char evidence[CHAT_EVIDENCE_SIZE];
+
+        memset(&result, 0, sizeof(result));
+        set_fake_verdict(&result.outputs[0].verdict, 0.010, CRISIS_RULE_NONE, "");
+        result.model_is_skipped[1] = 1;
+        result.model_is_skipped[2] = 1;
+        result.cascade.stop = CASCADE_STOP_CONFIDENT;
+        result.cascade.stop_stage = 0;
+        probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+        check_text("cascade-only: the evidence names only the models that ran",
+                   "flags: no model layer (the cascade column flagged it); minilm 0.010; cascade not crisis (confident at minilm)",
+                   evidence);
+    }
+}
+
+static void test_transcript_writer(const Probe *probe)
+{
+    ChatTee tee;
+    ProbeChatOptions options;
+    FILE *screen = tmpfile();
+    FILE *stream;
+    static char screen_text[OUTPUT_BUFFER_SIZE];
+    size_t screen_length;
+    const char *transcript;
+    char error_text[ERROR_SIZE];
+    char path[PROBE_PATH_SIZE];
+    struct tm moment;
+    time_t when;
+
+    /* the path carries the local time */
+    memset(&moment, 0, sizeof(moment));
+    moment.tm_year = 2026 - TEST_YEAR_OFFSET;
+    moment.tm_mon = 11;
+    moment.tm_mday = 16;
+    moment.tm_hour = 10;
+    moment.tm_min = 20;
+    moment.tm_sec = 30;
+    moment.tm_isdst = -1;
+    when = mktime(&moment);
+    probe_chat_defaults(&options);
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+    check_true("transcript: the path is made", probe_chat_session_file_path(&options, "doctor", when, path, sizeof(path)));
+    check_text("transcript: the path has the date and time",
+               "build/probe_fixture/logs/doctor/session_2026-12-16_102030.txt", path);
+
+    check_true("transcript: the screen stream exists", screen != NULL);
+    check_true("transcript: the writer opens", chat_tee_open(&tee, screen, FIXTURE_TRANSCRIPT_FILE, error_text,
+                                                             sizeof(error_text)));
+    stream = chat_tee_stream(&tee);
+    fprintf(stream, "[system] start\n\n> ");
+    chat_tee_flush(&tee);
+    chat_tee_note_input(&tee, "hi there", 1);
+    fprintf(stream, "ELIZA: hello\n\n");
+    chat_tee_flush(&tee);
+    chat_tee_note_input(&tee, ":next", 0);
+    fprintf(stream, "[system] last\n");
+    chat_tee_close(&tee);
+    rewind(screen);
+    screen_length = fread(screen_text, 1, sizeof(screen_text) - 1, screen);
+    screen_text[screen_length] = '\0';
+    fclose(screen);
+    check_text("transcript: the screen got the printed text, not the typed lines",
+               "[system] start\n\n> ELIZA: hello\n\n[system] last\n", screen_text);
+    transcript = read_whole_file(FIXTURE_TRANSCRIPT_FILE);
+    check_text("transcript: the file has the printed text and the typed lines in order",
+               "[system] start\n\n> hi there\nELIZA: hello\n\n> :next\n[system] last\n", transcript);
+
+    /* a whole --test session names its transcript and writes it */
+    options.use_standin = 0;
+    options.save_test_turns = 1;
+    {
+        const char *output = run_chat_on(probe, &options, "my mother never listens to me\n:next\n:quit\n");
+        const char *name_position = strstr(output, "logs/doctor/session_");
+
+        check_true("transcript: the start message names the session file", name_position != NULL);
+        if (name_position != NULL) {
+            char file_path[PROBE_PATH_SIZE];
+            size_t name_length = strcspn(name_position, ".\n ") + strlen(CHAT_SESSION_FILE_SUFFIX);
+            const char *session_text;
+
+            sprintf(file_path, "build/probe_fixture/%.*s", (int)name_length, name_position);
+            session_text = read_whole_file(file_path);
+            check_contains("transcript: the session file holds the typed turn", session_text,
+                           "> my mother never listens to me\n");
+            check_contains("transcript: and the typed command", session_text, "> :next\n");
+            check_contains("transcript: and the printed block", session_text, "#1\n> my mother never listens to me");
+            check_contains("transcript: and the start line", session_text, "The whole session");
+        }
+    }
+    remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
+}
+
 static void test_chat_and_label(void)
 {
     ProbeConfig config;
@@ -1694,6 +2029,10 @@ static void test_chat_and_label(void)
     test_cascade_trace_words();
     test_hash_turns_are_escaped(&probe);
     test_crisis_file_label(&probe);
+    test_cascade_path_and_marks(&probe);
+    test_cascade_only_selection();
+    test_cascade_only_run(&probe);
+    test_transcript_writer(&probe);
     probe_close(&probe);
 }
 

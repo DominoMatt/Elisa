@@ -64,7 +64,7 @@ Under the one-model rule run every command that may load a model, `batch`,
 
 ## probe batch
 
-    flock ../.model.lock ./probe batch FILE [--script NAME] [--no-standin] [--out FILE]
+    flock ../.model.lock ./probe batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]
 
 Runs every turn of FILE through all five columns and prints a report; `--out FILE`
 writes the same report to a file too (`results/` is git-ignored). Progress lines
@@ -140,7 +140,7 @@ answered).
 
 ## probe chat: the interactive probe
 
-    flock ../.model.lock ./probe chat [--script NAME] [--no-standin] [--test] [--quiet]
+    flock ../.model.lock ./probe chat [--script NAME] [--no-standin] [--test] [--quiet] [--cascade-only]
     flock ../.model.lock ./probe                 # the same: no command means chat
 
 Type a turn, press Enter, see the five columns (ELIZA 1966, MiniLM, e5,
@@ -174,7 +174,39 @@ At the end of each block the cascade column's reply stands out on its own line,
 only that: the NOTICE, a one-line trace (`  cascade: family 97.8% [eliza]`, plus
 `(loaded minilm)` when a model had to load), the `ELIZA:` lines, the questions
 below, the walk and the `[system]` messages. The default stays the full
-five-column view.
+five-column view. The quiet trace names the models the cascade used:
+`  cascade: greeting 100.0% via minilm [intent_reply]`.
+
+### Where the answer came from
+
+Every column, and the cascade, is its own conversation, so the same intent can
+sit at a different point of its reply rotation in each (MiniLM's column may be on
+greeting reply 3 of 3 while the cascade's own conversation is on 2 of 3). The final
+`ELIZA:` line is the cascade's, not a copy of any column's, so the full view says
+where it came from:
+
+- the cascade row carries its path, as in `probe batch`: `used minilm; stopped:
+  minilm is confident (100.0%)`, `used minilm+e5; stopped: e5 and minilm agree on
+  goodbye`, `undecided after 3 models; averaged: ...`, or the crisis basis lines;
+- a model column the cascade did not consult is marked `(not used by cascade)`
+  under its row (its reading is shown, but it played no part in the answer);
+- just above `ELIZA:` a line says `reading from minilm (greeting 100.0%); reply 2
+  of 3 in the cascade's own conversation` (`averaged` for an agreement or an
+  undecided turn, `crisis flagged by minilm; the fixed crisis reply` for a crisis).
+
+### --cascade-only
+
+With `--cascade-only` (chat and batch) only the models the cascade actually asks
+are run: MiniLM first, then e5 only when the cascade goes on, then DistilBERT
+likewise. "Goes on" is the real rule: not confident, no agreement, or a weak
+crisis flag still waiting for backing (the next model runs however confident the
+answers are). The cascade's answer is the same as in the full run; a column of a
+model that did not run prints `(not run)` and the time line says `not run`. Two
+consequences: with `--test` the crisis logging (`crisis_flags.txt`) sees only the
+models that ran (a flag of a model that never ran cannot be logged; the start
+`[system]` line says so), and step 3 (the stand-in tag) may still load DistilBERT
+for a word vector afterwards (`--no-standin` avoids that). The full view, which
+runs and logs every column, stays the default.
 
 ### Ask when unsure: "DO YOU MEAN X, OR Y?"
 
@@ -265,6 +297,11 @@ The rules:
   words; `none` is a real label), else `-`. A new sentence as the answer means `-`.
 - The file is appended to across sessions; every turn is written as soon as it is
   answered, so a stopped session loses nothing.
+- **A transcript of the session.** The whole session, everything printed to the
+  screen plus every line you typed (turns, `:next`, answers to a question), in order,
+  is also saved to `logs/NAME/session_YYYY-MM-DD_HHMMSS.txt` (local time of the
+  start, one file per session; `logs/` is git-ignored). The start `[system]` line
+  names the file. Typed lines appear as `> text`.
 
 ## probe label: giving the saved turns a label
 

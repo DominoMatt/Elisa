@@ -674,6 +674,176 @@ int probe_phase_cascade(const Probe *probe,
 }
 
 /* ------------------------------------------------------------------ */
+/* Phase 2, cascade-only form                                           */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    const CascadeModelOutput *outputs;
+} KnownOutputs;
+
+static int known_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                           CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    const KnownOutputs *known = (const KnownOutputs *)user_data;
+
+    (void)text_index;
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    *output = known->outputs[stage_index];
+    return 1;
+}
+
+int probe_cascade_needs_next_model(const CascadeConfig *config,
+                                   const CascadeModelOutput *outputs,
+                                   size_t stages_done)
+{
+    CascadeConfig stages_so_far = *config;
+    CascadeProvider provider;
+    KnownOutputs known;
+    CascadeResult result;
+    const char *texts[1];
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+    int is_undecided_so_far;
+    int has_pending_weak_flag;
+
+    if (stages_done == 0) {
+        return 1;
+    }
+    if (stages_done >= PROBE_MODEL_COUNT) {
+        return 0;
+    }
+    /* the real cascade, cut after the stages that ran: its last stage always ends it */
+    stages_so_far.stage_count = stages_done;
+    known.outputs = outputs;
+    provider.user_data = &known;
+    provider.begin_stage = NULL;
+    provider.run_stage = known_run_stage;
+    provider.end_stage = NULL;
+    texts[0] = "";
+    if (!cascade_run_batch(&stages_so_far, &provider, texts, 1, &result, error_text, sizeof(error_text))) {
+        return 0;
+    }
+    if (result.stop == CASCADE_STOP_CRISIS) {
+        return 0;
+    }
+    is_undecided_so_far = result.stop == CASCADE_STOP_UNDECIDED;
+    has_pending_weak_flag = result.crisis_basis == CASCADE_CRISIS_NOT_BACKED;
+    return is_undecided_so_far || has_pending_weak_flag;
+}
+
+/* Runs one model on the texts at the given indices only; copies its answers
+ * back into the full results. */
+static int run_model_on_subset(const Probe *probe, size_t model_index, const char *const *texts,
+                               const size_t *text_indices, size_t subset_count, ProbeTurnResult *results,
+                               ProbeModelStats *model_stats, char *error_text, size_t error_text_size)
+{
+    const char **subset_texts = (const char **)malloc(subset_count * sizeof(const char *));
+    ProbeTurnResult *subset_results = (ProbeTurnResult *)calloc(subset_count, sizeof(ProbeTurnResult));
+    size_t subset_position;
+    int succeeded = 0;
+
+    if (subset_texts == NULL || subset_results == NULL) {
+        set_error(error_text, error_text_size, "out of memory");
+        free(subset_texts);
+        free(subset_results);
+        return 0;
+    }
+    for (subset_position = 0; subset_position < subset_count; subset_position++) {
+        subset_texts[subset_position] = texts[text_indices[subset_position]];
+    }
+    succeeded = probe_phase_model(probe, model_index, subset_texts, subset_count, subset_results, model_stats,
+                                  error_text, error_text_size);
+    for (subset_position = 0; succeeded && subset_position < subset_count; subset_position++) {
+        ProbeTurnResult *full_result = &results[text_indices[subset_position]];
+        const ProbeTurnResult *subset_result = &subset_results[subset_position];
+        size_t column_index = PROBE_COLUMN_FIRST_MODEL + model_index;
+
+        full_result->outputs[model_index] = subset_result->outputs[model_index];
+        full_result->top_pick_index[model_index] = subset_result->top_pick_index[model_index];
+        full_result->columns[column_index] = subset_result->columns[column_index];
+        full_result->model_is_skipped[model_index] = 0;
+    }
+    free(subset_texts);
+    free(subset_results);
+    return succeeded;
+}
+
+int probe_phase_models_cascade_only(const Probe *probe,
+                                    const char *const *texts,
+                                    size_t text_count,
+                                    ProbeTurnResult *results,
+                                    ProbeModelStats *model_stats,
+                                    char *error_text,
+                                    size_t error_text_size)
+{
+    size_t *text_indices = (size_t *)malloc((text_count + 1) * sizeof(size_t));
+    size_t model_index;
+    size_t text_index;
+    int succeeded = 1;
+
+    if (text_indices == NULL) {
+        set_error(error_text, error_text_size, "out of memory");
+        return 0;
+    }
+    for (text_index = 0; text_index < text_count; text_index++) {
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            results[text_index].model_is_skipped[model_index] = 1;
+        }
+    }
+    for (model_index = 0; succeeded && model_index < PROBE_MODEL_COUNT; model_index++) {
+        size_t subset_count = 0;
+
+        memset(&model_stats[model_index], 0, sizeof(model_stats[model_index]));
+        for (text_index = 0; text_index < text_count; text_index++) {
+            int model_is_needed = model_index == 0;
+
+            if (model_index > 0) {
+                model_is_needed = probe_cascade_needs_next_model(&probe->cascade_config, results[text_index].outputs,
+                                                                 model_index)
+                                  && !results[text_index].model_is_skipped[model_index - 1];
+            }
+            if (model_is_needed) {
+                text_indices[subset_count] = text_index;
+                subset_count = subset_count + 1;
+            }
+        }
+        if (subset_count == 0) {
+            continue;
+        }
+        if (probe->config.progress != NULL) {
+            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "routing %lu of %lu turns (cascade only)\n",
+                    probe_model_name(model_index), (unsigned long)subset_count, (unsigned long)text_count);
+        }
+        succeeded = run_model_on_subset(probe, model_index, texts, text_indices, subset_count, results,
+                                        &model_stats[model_index], error_text, error_text_size);
+    }
+    free(text_indices);
+    return succeeded;
+}
+
+int probe_reply_cycle_position(const ProbeConversations *conversations,
+                               int intent_index,
+                               size_t *position,
+                               size_t *count)
+{
+    const ReplyContext *context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    const ReplyList *list;
+
+    if (intent_index < 0 || (size_t)intent_index >= ROUTER_MAX_INTENTS) {
+        return 0;
+    }
+    list = &context->lists[intent_index];
+    if (list->count == 0) {
+        return 0;
+    }
+    *count = list->count;
+    /* next_index is the reply the cycle gives next, so the one just used is the one before it */
+    *position = list->next_index == 0 ? list->count : list->next_index;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* Phase 4: the replies                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -889,14 +1059,21 @@ int probe_analyse_turns(const Probe *probe,
                          error_text_size)) {
         return 0;
     }
-    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
-        if (probe->config.progress != NULL) {
-            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "routing %lu turns (one model in memory at a time)\n",
-                    probe_model_name(model_index), (unsigned long)text_count);
-        }
-        if (!probe_phase_model(probe, model_index, texts, text_count, results, &stats->models[model_index],
-                               error_text, error_text_size)) {
+    if (probe->config.cascade_only) {
+        if (!probe_phase_models_cascade_only(probe, texts, text_count, results, stats->models, error_text,
+                                             error_text_size)) {
             return 0;
+        }
+    } else {
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            if (probe->config.progress != NULL) {
+                fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "routing %lu turns (one model in memory at a time)\n",
+                        probe_model_name(model_index), (unsigned long)text_count);
+            }
+            if (!probe_phase_model(probe, model_index, texts, text_count, results, &stats->models[model_index],
+                                   error_text, error_text_size)) {
+                return 0;
+            }
         }
     }
     if (!probe_phase_cascade(probe, texts, text_count, results, error_text, error_text_size)) {

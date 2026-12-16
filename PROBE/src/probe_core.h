@@ -55,6 +55,7 @@ typedef struct {
     const char *script_name;         /* default "doctor": data/NAME, scripts/NAME.txt */
     unsigned long min_free_mb;       /* 0: the memory gate's default */
     FILE *progress;                  /* progress lines go here; NULL: silent */
+    int cascade_only;                /* 1: run only the models the cascade asks (--cascade-only), see below */
 } ProbeConfig;
 
 void probe_config_defaults(ProbeConfig *config);
@@ -102,6 +103,7 @@ typedef struct {
     CascadeModelOutput outputs[PROBE_MODEL_COUNT];   /* the heads' answers; names point into the heads */
     int top_pick_index[PROBE_MODEL_COUNT];           /* each model's top intent, no crisis rules */
     CascadeResult cascade;                           /* how the cascade stopped, and its ranking */
+    int model_is_skipped[PROBE_MODEL_COUNT];         /* 1: cascade-only mode never ran this model for the turn */
 } ProbeTurnResult;
 
 /* What one model's phase cost. Times are the process's clock() time: the
@@ -177,7 +179,41 @@ int probe_phase_model(const Probe *probe,
                       char *error_text,
                       size_t error_text_size);
 
-/* Phase 3: needs phase 2 for all three models. */
+/* Cascade-only phase 2 (ProbeConfig.cascade_only): MiniLM runs for every text;
+ * e5 only for the texts where the cascade, with the models run so far, has not
+ * stopped yet (see probe_cascade_needs_next_model); DistilBERT likewise after
+ * e5. A model nobody needs is not even opened, and its stats stay zero
+ * (turn_count 0). results[i].model_is_skipped says which models did not run for
+ * text i; those columns have no reading. Phase 3 then gives the same cascade
+ * result as the full run, because it never asks a stage that did not run. */
+int probe_phase_models_cascade_only(const Probe *probe,
+                                    const char *const *texts,
+                                    size_t text_count,
+                                    ProbeTurnResult *results,
+                                    ProbeModelStats *model_stats,
+                                    char *error_text,
+                                    size_t error_text_size);
+
+/* The cascade-only rule, model free: given the answers of the first
+ * stages_done models (outputs[0..stages_done-1]), must the next model run?
+ * 1 when the cascade has not stopped after those stages: it is undecided so
+ * far (no crisis, no confident answer, no agreement), or a weak crisis flag
+ * is still pending and needs backing (the backing rule: the next model runs
+ * however confident the answers are). 0 when it stopped, and always 0 once
+ * every model has run (stages_done is PROBE_MODEL_COUNT). */
+int probe_cascade_needs_next_model(const CascadeConfig *config,
+                                   const CascadeModelOutput *outputs,
+                                   size_t stages_done);
+
+/* Where the cascade conversation's reply cycle for the intent stands after the
+ * reply just made: position (1-based) of the reply used, of count replies.
+ * 0 when the intent has no reply list. */
+int probe_reply_cycle_position(const ProbeConversations *conversations,
+                               int intent_index,
+                               size_t *position,
+                               size_t *count);
+
+/* Phase 3: needs phase 2 for all three models (or the cascade-only phase). */
 int probe_phase_cascade(const Probe *probe,
                         const char *const *texts,
                         size_t text_count,
@@ -196,7 +232,9 @@ int probe_phase_replies(const Probe *probe,
                         char *error_text,
                         size_t error_text_size);
 
-/* All four phases. */
+/* All four phases (phase 2 is the cascade-only form when
+ * probe->config.cascade_only is 1). With cascade-only, step 3 may still load
+ * DistilBERT for word vectors (the stand-in tag), after the routing models. */
 int probe_analyse_turns(const Probe *probe,
                         ProbeConversations *conversations,
                         int use_standin,

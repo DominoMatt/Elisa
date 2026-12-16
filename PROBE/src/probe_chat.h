@@ -59,12 +59,34 @@
  * was asked about, the line is written after the answer and its label is the
  * intent the person picked (they named it in their own words), else "-".
  *
+ * Session transcript (--test): everything the session prints and every line
+ * typed (turns, :next, answers to a question), in order, is saved to
+ * LOGS/SCRIPT/session_YYYY-MM-DD_HHMMSS.txt (local time of the start), one file
+ * per session; the start [system] line names it. logs/ is git-ignored.
+ *
+ * Where the answer came from: the full view prints the cascade's path under
+ * its row (the models it used and why it stopped) and marks a model column the
+ * cascade did not consult "(not used by cascade)". Above the final "ELIZA:"
+ * line it says which model the reading came from and where the reply stands in
+ * the cascade's own conversation ("reply 2 of 3"): every column is its own
+ * conversation, so the same intent may be at a different reply in each column,
+ * and the final line is the cascade's, not a copy of any column's. The quiet
+ * trace names the models: "cascade: greeting 100.0% via minilm [intent_reply]".
+ *
+ * --cascade-only (ProbeConfig.cascade_only, set by the caller): only the models
+ * the cascade asks are run; a column of a model that did not run prints
+ * "(not run)". Crisis logging in --test then sees only the models that ran
+ * (a crisis flag of a model that never ran is not logged); the full view,
+ * the default, runs and logs every column. Step 3 (the stand-in tag) may
+ * still load DistilBERT for word vectors afterwards.
+ *
  * The whole session runs under `flock ../.model.lock ./probe ...`. */
 #ifndef PROBE_CHAT_H
 #define PROBE_CHAT_H
 
 #include <stddef.h>
 #include <stdio.h>
+#include <time.h>
 
 #include "probe_core.h"
 
@@ -83,6 +105,11 @@
 #define CHAT_COMMAND_NEXT ":next"
 #define CHAT_COMMAND_PREV ":prev"
 #define CHAT_CLARIFY_FILE_NAME "clarify.txt"
+#define CHAT_SESSION_FILE_PREFIX "session_"
+#define CHAT_SESSION_FILE_SUFFIX ".txt"
+#define CHAT_SESSION_TIME_FORMAT "%Y-%m-%d_%H%M%S"
+#define CHAT_SESSION_TIME_SIZE 32
+#define CHAT_SESSION_TIME_UNKNOWN "unknown-time"
 
 typedef struct {
     int use_standin;              /* step 3 (the stand-in tag) */
@@ -143,6 +170,46 @@ int probe_chat_save_labeled_test_turn(const char *path,
                                       const char *text,
                                       char *error_text,
                                       size_t error_text_size);
+
+/* LOGS/SCRIPT/session_YYYY-MM-DD_HHMMSS.txt for the local time `when`
+ * (C89 localtime and strftime; "session_unknown-time.txt" when the time cannot
+ * be converted). */
+int probe_chat_session_file_path(const ProbeChatOptions *options,
+                                 const char *script_name,
+                                 time_t when,
+                                 char *path,
+                                 size_t path_size);
+
+/* The transcript writer (--test). A session prints to tee->pending, a scratch
+ * stream; chat_tee_flush copies what was printed since the last flush to the
+ * real screen AND to the transcript file, in order. chat_tee_note_input
+ * writes a line the person typed to the transcript only (the screen shows it
+ * itself on a terminal). The session flushes before every read and at its end,
+ * so the transcript holds exactly what the screen showed, with the typed lines
+ * where they were typed. On a terminal the prompt "> " was printed before the
+ * read, so the typed line follows it; from a pipe the line is written as
+ * "> text". */
+typedef struct {
+    FILE *screen;       /* where the output really goes */
+    FILE *pending;      /* what the session prints to; borrowed by nobody else */
+    FILE *transcript;
+    long flushed_offset;
+} ChatTee;
+
+/* Makes the transcript's folders, opens the file for writing and the scratch
+ * stream. Returns 0 with a message; nothing to close then. */
+int chat_tee_open(ChatTee *tee, FILE *screen, const char *transcript_path, char *error_text, size_t error_text_size);
+
+/* The stream the session prints to. */
+FILE *chat_tee_stream(ChatTee *tee);
+
+void chat_tee_flush(ChatTee *tee);
+
+/* prompt_was_printed: 1 when the prompt text already went through the stream. */
+void chat_tee_note_input(ChatTee *tee, const char *line, int prompt_was_printed);
+
+/* Flushes and closes the transcript and the scratch stream. */
+void chat_tee_close(ChatTee *tee);
 
 /* The session. Returns 0 only when the conversations cannot be opened (the
  * message is in error_text); a turn that fails is reported to output as a

@@ -11,6 +11,10 @@
 #define UNDECIDED_MARK "(undecided)"
 #define LABEL_JOIN_SIZE 200
 #define DETAIL_INDENT "                "
+#define PATH_PIECE_SIZE 256
+#define PATH_TEXT_SIZE 512
+#define NOT_USED_MARK "(not used by cascade)"
+#define NOT_RUN_MARK "(not run)"
 
 void report_print_system_message(FILE *out, const char *message)
 {
@@ -159,35 +163,104 @@ static void print_cascade_crisis_lines(FILE *out, const Probe *probe, const Prob
     }
 }
 
-static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnResult *result)
+static void append_to(char *out, size_t out_size, const char *text)
+{
+    size_t used = strlen(out);
+    size_t room = out_size - used - 1;
+    size_t length = strlen(text);
+
+    if (length > room) {
+        length = room;
+    }
+    memcpy(out + used, text, length);
+    out[used + length] = '\0';
+}
+
+void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size)
 {
     const CascadeResult *cascade = &result->cascade;
     char models_text[64];
+    char piece[PATH_PIECE_SIZE];
 
     probe_cascade_models_text(result, models_text, sizeof(models_text));
-    fprintf(out, "%sused %s; stopped: ", DETAIL_INDENT, models_text);
+    sprintf(piece, "used %s; stopped: ", models_text);
+    out[0] = '\0';
+    append_to(out, out_size, piece);
     switch (cascade->stop) {
     case CASCADE_STOP_CRISIS:
-        fprintf(out, "crisis, flagged by %s\n", probe_model_name(cascade->stop_stage));
+        sprintf(piece, "crisis, flagged by %s", probe_model_name(cascade->stop_stage));
         break;
     case CASCADE_STOP_CONFIDENT:
-        fprintf(out, "%s is confident (%.1f%%)\n", probe_model_name(cascade->stop_stage),
+        sprintf(piece, "%s is confident (%.1f%%)", probe_model_name(cascade->stop_stage),
                 100.0 * cascade->outputs[cascade->stop_stage].choices[0].probability);
         break;
     case CASCADE_STOP_AGREE:
-        fprintf(out, "%s and %s agree on %s\n", probe_model_name(cascade->stop_stage),
+        sprintf(piece, "%s and %s agree on %s", probe_model_name(cascade->stop_stage),
                 probe_model_name(cascade->agree_stage), cascade->outputs[cascade->stop_stage].choices[0].name);
         break;
     case CASCADE_STOP_UNDECIDED:
     default:
-        fprintf(out, "undecided after %lu models; averaged: %s %.1f%%", (unsigned long)cascade->stages_run,
+        sprintf(piece, "undecided after %lu models; averaged: %s %.1f%%", (unsigned long)cascade->stages_run,
                 cascade->choices[0].name, 100.0 * cascade->choices[0].probability);
+        append_to(out, out_size, piece);
         if (cascade->choice_count > 1) {
-            fprintf(out, " against %s %.1f%%", cascade->choices[1].name, 100.0 * cascade->choices[1].probability);
+            sprintf(piece, " against %s %.1f%%", cascade->choices[1].name, 100.0 * cascade->choices[1].probability);
+        } else {
+            piece[0] = '\0';
         }
-        fprintf(out, "\n");
         break;
     }
+    append_to(out, out_size, piece);
+}
+
+void report_describe_reply_source(const Probe *probe,
+                                  const ProbeTurnResult *result,
+                                  size_t cycle_position,
+                                  size_t cycle_count,
+                                  char *out,
+                                  size_t out_size)
+{
+    const CascadeResult *cascade = &result->cascade;
+    const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    char models_text[64];
+    char piece[PATH_PIECE_SIZE];
+
+    out[0] = '\0';
+    if (!column->has_reading) {
+        return;
+    }
+    probe_cascade_models_text(result, models_text, sizeof(models_text));
+    if (cascade->stop == CASCADE_STOP_CRISIS) {
+        sprintf(piece, "crisis flagged by %s; the fixed crisis reply", probe_model_name(cascade->stop_stage));
+        append_to(out, out_size, piece);
+        return;
+    }
+    if (cascade->stop == CASCADE_STOP_CONFIDENT) {
+        sprintf(piece, "reading from %s", probe_model_name(cascade->stop_stage));
+    } else {
+        sprintf(piece, "reading from %s, averaged", models_text);
+    }
+    append_to(out, out_size, piece);
+    sprintf(piece, " (%s %.1f%%)", probe_column_intent_name(probe, column), 100.0 * column->probability);
+    append_to(out, out_size, piece);
+    if (!column->has_reply) {
+        return;
+    }
+    if (cycle_count > 0 && column->reply.step == REPLY_STEP_INTENT_REPLY) {
+        sprintf(piece, "; reply %lu of %lu in the cascade's own conversation", (unsigned long)cycle_position,
+                (unsigned long)cycle_count);
+    } else {
+        sprintf(piece, "; %s step in the cascade's own conversation", reply_step_name(column->reply.step));
+    }
+    append_to(out, out_size, piece);
+}
+
+static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnResult *result)
+{
+    char path_text[PATH_TEXT_SIZE];
+
+    report_describe_cascade_path(result, path_text, sizeof(path_text));
+    fprintf(out, "%s%s\n", DETAIL_INDENT, path_text);
     print_cascade_crisis_lines(out, probe, result);
 }
 
@@ -212,8 +285,17 @@ void report_print_turn(FILE *out,
     fprintf(out, "\n> %s\n", turn->text);
     for (column_index = 0; column_index < PROBE_COLUMN_COUNT; column_index++) {
         const ProbeColumn *column = &result->columns[column_index];
+        int is_model_column = column_index >= PROBE_COLUMN_FIRST_MODEL && column_index < PROBE_COLUMN_CASCADE;
+        size_t model_index = column_index - PROBE_COLUMN_FIRST_MODEL;
 
+        if (is_model_column && result->model_is_skipped[model_index]) {
+            fprintf(out, "  %-10s %s\n", probe_column_name(column_index), NOT_RUN_MARK);
+            continue;
+        }
         print_column_row(out, probe, turn, column_index, column);
+        if (is_model_column && model_index >= result->cascade.stages_run) {
+            fprintf(out, "%s%s\n", DETAIL_INDENT, NOT_USED_MARK);
+        }
         if (column_index == PROBE_COLUMN_CASCADE) {
             print_cascade_note(out, probe, result);
             if (column->is_undecided) {
@@ -237,6 +319,10 @@ void report_print_turn_timing(FILE *out, const ProbeStats *stats, int use_standi
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
         const ProbeModelStats *model_stats = &stats->models[model_index];
 
+        if (model_stats->turn_count == 0) {
+            fprintf(out, " | %s not run", probe_model_name(model_index));
+            continue;
+        }
         fprintf(out, " | %s %.2f s %s", probe_model_name(model_index), model_stats->total_milliseconds / MS_PER_SECOND,
                 model_stats->was_loaded ? "loaded" : "cached");
     }
@@ -259,6 +345,10 @@ static void print_model_stats(FILE *out, size_t model_index, const ProbeModelSta
 {
     char peak_text[24];
 
+    if (stats->turn_count == 0) {
+        fprintf(out, "  %-10s not run (the cascade never asked it)\n", probe_model_name(model_index));
+        return;
+    }
     if (stats->was_loaded) {
         if (stats->peak_mb > 0) {
             sprintf(peak_text, "%lu MB", stats->peak_mb);

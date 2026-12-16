@@ -38,6 +38,25 @@
 /* Prints message as "[system] ...", wrapped at REPORT_SYSTEM_WIDTH columns. */
 void report_print_system_message(FILE *out, const char *message);
 
+/* The cascade's path, as the line under its row: "used minilm; stopped: minilm
+ * is confident (100.0%)", "used minilm+e5; stopped: e5 and minilm agree on
+ * greeting", "used minilm+e5+distilbert; stopped: undecided after 3 models;
+ * averaged: ..." or "used minilm; stopped: crisis, flagged by minilm". */
+void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size);
+
+/* Where the final ELIZA line came from, for the full chat view: "reading from
+ * minilm (greeting 100.0%); reply 2 of 3 in the cascade's own conversation".
+ * The reading is the cascade's (agree and undecided say "averaged"); a crisis
+ * says "the fixed crisis reply". cycle_count is 0 when the position is not
+ * known (or the reply did not come from an intent's reply cycle): the line then
+ * names the reply step instead. */
+void report_describe_reply_source(const Probe *probe,
+                                  const ProbeTurnResult *result,
+                                  size_t cycle_position,
+                                  size_t cycle_count,
+                                  char *out,
+                                  size_t out_size);
+
 /* Counts every labeled turn into summary (which the caller initialized with
  * summary_init for the probe's intent count). */
 void report_build_summary(const Probe *probe,
