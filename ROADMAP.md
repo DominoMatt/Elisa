@@ -163,8 +163,10 @@ Turn ELIZA's keywords into intents and route by meaning.
   ranked readings, replies by intent and the cascade are built** (see
   ROUTER/README.md for numbers). Held-out accuracy: ELIZA 1966 29.1%,
   MiniLM 84.4%, e5 86.2%, DistilBERT 83.7%; the cascade 84.9% with crisis
-  rules applied, at 1.28 models per turn. Next: the stand-in reply step
-  (calibration in ENCODER/), then PROBE.
+  rules applied, at 1.28 models per turn. The stand-in reply step was
+  built after this (commit ac3fcd0); ROUTER is done. PROBE's copy has
+  since moved ahead (crisis backing rules, 66 more training lines:
+  cascade 88.0%), see section 8.
 - **Started 2026-12-15.** 32 intents: 7 guard + 25 DOCTOR. About
   1,300 training and 440 held-out test phrasings, written by two separate
   writers, the test set with no view of the training set (lines that
@@ -242,6 +244,9 @@ what's best where.
 The probe becomes training data: like epochs for a neural layer.
 
 - For each thought, the user picks the best reply (a single keypress).
+  (Built in PROBE as `probe train`, 2026-12-16, with the user's choice of
+  labels only when wrong: a turn is accepted silently and `:wrong` fixes
+  it; 30% held out by hash. See section 8.)
 - The choices go into a plain-text log.
 - A gating network learns which expert to trust for which kind of thought.
   This is a mixture of experts (Jacobs, Jordan, Nowlan and Hinton, 1991),
@@ -289,7 +294,8 @@ The mash-up that demos every layer.
     serial; available memory never fell below 1.9 GB; no swap used.
     Every vector identical to the serial run and to the main store.
 - **Ask when unsure, A or B** (user idea, 2026-12-15): when the cascade
-  ends undecided between two intents, ask the user in character ("DO YOU
+  ends undecided between two intents (built in PROBE as the ratio rule:
+  top < 1.2 x second, see section 8), ask the user in character ("DO YOU
   MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"). This replaces the
   fallback to ELIZA's keyword, which made every model worse. The answer
   is the speaker's own label, the best ground truth there is, and the
@@ -303,8 +309,10 @@ The mash-up that demos every layer.
   - Recording is off unless the user turns it on, local only, plain text
     (turn, the two intents offered, the pick, the model scores). When it
     is on, the notice says so.
-  - Never for crisis: a crisis is never put to a choice, and crisis turns
-    are not recorded.
+  - Never for crisis: a crisis is never put to a choice. (Crisis turns
+    were first not to be recorded; since 2026-12-16 the user's rule is
+    that crisis-flagged turns ARE recorded, to their own review file,
+    see section 8.)
   - A fixed share of recorded answers (chosen by a hash of the text, so it
     never changes) goes to a held-out file, never trained on, so later
     models are scored on real turns they have not seen.
@@ -474,7 +482,7 @@ held-out test set and the ELIZA 1966 match as the baseline.
 ## Order of work
 
 1. ROUTER/ (done: all reply steps, stand-in included)
-2. PROBE/ (in progress: probe train being built)
+2. PROBE/ (in progress: probe train built; reply-selection audit running)
 3. GATE/
 4. FRANKENSTEIN/
 
