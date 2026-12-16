@@ -190,6 +190,19 @@ footer{border-top:1px solid var(--line)}
 </div>
 </section>
 
+<section class="band" id="later">
+<div class="wrap">
+<h2>Later the same day: crisis fixed, a notice, word senses</h2>
+<p class="lede">The first run's weakest point was crisis. By evening it was the strongest.</p>
+<div class="grid2 findings">
+<div><h3>Crisis: 16 of 16</h3><p>101 more training lines, mostly indirect crisis turns and their look-alikes, then three safety rules: a floor on each model's crisis probability, chosen by cross-validation on the training data only; a short whole-word list of explicit slang ("kms") the 1966 way; and an ensemble that flags a turn if any model or term does. MiniLM alone now catches all 16 test crisis turns (was 12), e5 15, DistilBERT 14; together, 16 of 16. The price is false alarms: 7.5% of other turns get the crisis-line reply. Overall accuracy barely moved: MiniLM 83.1%, e5 85.8%, DistilBERT 83.5%.</p></div>
+<div><h3>DOCTOR now says what it is</h3><p>A script can declare a notice, and every program that runs it prints it first: "this is a demonstration of ELIZA, a computer program from 1966. It is not a doctor or a therapist… For any health or personal concern, please consult a qualified professional." The 1966 opening line follows, unchanged.</p></div>
+<div><h3>Word senses: yes; stand-ins: not yet</h3><p>A new benchmark asked two things. Can the vectors tell "bank" from "bank"? DistilBERT 94.7%, MiniLM 87.9%, e5 89.4%. Can they spot that "mum" stands in for DOCTOR's MOTHER? DistilBERT is right about four times in five, the others little better than chance: the vector carries a word's identity more than its role. Per-keyword thresholds or a small trained head come next.</p></div>
+<div><h3>Where it could go</h3><p>Noted in the roadmap: a standalone offline intent router, tested on public benchmarks; a local assistant that retrieves and quotes your own documents with their sources; memory for game characters, ELIZA's 1966 MEMORY done by meaning; and an original game character as the second script.</p></div>
+</div>
+</div>
+</section>
+
 <section class="band" id="encoders">
 <div class="wrap grid2">
 <div>
