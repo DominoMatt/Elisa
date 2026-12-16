@@ -13,6 +13,7 @@ chat app may tie them together to demo each one.
 | `BACKPROP/`   | Rumelhart, Hinton and Williams' 1986 backpropagation: a hidden layer solves XOR, invents a code, reads digits | C89      |
 | `ENCODER/`    | Transformer encoder (Vaswani et al. 2017, BERT): runs MiniLM, e5 and DistilBERT straight from safetensors     | C89      |
 | `ROUTER/`     | Routes a turn to an intent by meaning (encoder + logistic head) instead of keyword; ELIZA 1966 is the baseline  | C89      |
+| `PROBE/`      | The thought probe: runs each turn through ELIZA 1966, MiniLM, e5, DistilBERT and the cascade, one model at a time, with the reply, time and RAM of each | C89      |
 
 See each folder's README for how to build and run it.
 

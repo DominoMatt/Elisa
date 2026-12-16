@@ -1,0 +1,836 @@
+/* The thought probe's engine. See probe_core.h. */
+
+#include "probe_core.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "memory_gate.h"
+#include "model_session.h"
+#include "router_cache.h"
+#include "router_standin.h"
+
+#define DEFAULT_DATA_DIRECTORY "data"
+#define DEFAULT_CACHE_DIRECTORY "cache"
+#define DEFAULT_HEADS_DIRECTORY "heads"
+#define DEFAULT_PROFILE_PATH "models.txt"
+#define DEFAULT_SCRIPT_NAME "doctor"
+#define GUARD_FOLDER "guard"
+#define SCRIPT_FOLDER "scripts"
+#define SCRIPT_EXTENSION ".txt"
+#define GUARD_SCRIPT_NAME "guard"
+#define INTENTS_FILE "intents.txt"
+#define MAP_FILE "eliza_map.txt"
+#define REPLIES_FILE "replies.txt"
+#define CRISIS_TERMS_FILE "crisis_terms.txt"
+#define STANDIN_FILE_NAME "standin_distilbert.txt"
+#define STANDIN_WORD_CACHE_NAME "standin_words_distilbert.store"
+#define CASCADE_CONFIG_STEM "cascade"
+#define PEAK_RESET_PATH "/proc/self/clear_refs"
+#define PEAK_RESET_COMMAND "5"
+#define MS_PER_SECOND 1000.0
+#define NAME_SIZE 160
+#define PROGRESS_MODEL_FORMAT "  [%s] "
+
+static const char *const MODEL_NAMES[PROBE_MODEL_COUNT] = {"minilm", "e5", "distilbert"};
+
+const char *probe_model_name(size_t model_index)
+{
+    if (model_index >= PROBE_MODEL_COUNT) {
+        return "?";
+    }
+    return MODEL_NAMES[model_index];
+}
+
+void probe_config_defaults(ProbeConfig *config)
+{
+    memset(config, 0, sizeof(*config));
+    config->data_directory = DEFAULT_DATA_DIRECTORY;
+    config->cache_directory = DEFAULT_CACHE_DIRECTORY;
+    config->heads_directory = DEFAULT_HEADS_DIRECTORY;
+    config->profile_path = DEFAULT_PROFILE_PATH;
+    config->script_name = DEFAULT_SCRIPT_NAME;
+}
+
+static void set_error(char *error_text, size_t error_text_size, const char *message)
+{
+    size_t length = strlen(message);
+
+    if (length >= error_text_size) {
+        length = error_text_size - 1;
+    }
+    memcpy(error_text, message, length);
+    error_text[length] = '\0';
+}
+
+static double elapsed_milliseconds(clock_t start, clock_t end)
+{
+    return MS_PER_SECOND * (double)(end - start) / (double)CLOCKS_PER_SEC;
+}
+
+/* ------------------------------------------------------------------ */
+/* Paths                                                                */
+/* ------------------------------------------------------------------ */
+
+/* data/guard or data/NAME, then the file name. */
+static int tier_file_path(const ProbeConfig *config, int guard_tier, const char *file_name, char *path,
+                          size_t path_size)
+{
+    char folder[PROBE_PATH_SIZE];
+    const char *tier_name = guard_tier ? GUARD_FOLDER : config->script_name;
+
+    return router_join_path(folder, sizeof(folder), config->data_directory, tier_name)
+           && router_join_path(path, path_size, folder, file_name);
+}
+
+/* directory/STEM + MIDDLE + EXTENSION, for example heads/minilm.doctor.head */
+static int stem_file_path(const char *directory, const char *stem, const char *middle, const char *extension,
+                          char *path, size_t path_size)
+{
+    char file_name[NAME_SIZE];
+
+    if (strlen(stem) + strlen(middle) + strlen(extension) + 1 >= sizeof(file_name)) {
+        return 0;
+    }
+    sprintf(file_name, "%s%s%s", stem, middle, extension);
+    return router_join_path(path, path_size, directory, file_name);
+}
+
+static int script_file_path(const char *script_name, char *path, size_t path_size)
+{
+    return stem_file_path(SCRIPT_FOLDER, script_name, "", SCRIPT_EXTENSION, path, path_size);
+}
+
+static int head_file_path(const ProbeConfig *config, const char *model_name, char *path, size_t path_size)
+{
+    char middle[NAME_SIZE];
+
+    if (strlen(config->script_name) + 2 >= sizeof(middle)) {
+        return 0;
+    }
+    sprintf(middle, ".%s", config->script_name);
+    return stem_file_path(config->heads_directory, model_name, middle, ".head", path, path_size);
+}
+
+static int file_exists(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+
+    if (file == NULL) {
+        return 0;
+    }
+    fclose(file);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Opening                                                              */
+/* ------------------------------------------------------------------ */
+
+static int head_matches_intents(const RouterHead *head, const IntentTable *table)
+{
+    size_t class_index;
+
+    if (router_head_class_count(head) != table->count) {
+        return 0;
+    }
+    for (class_index = 0; class_index < table->count; class_index++) {
+        if (strcmp(router_head_class_name(head, class_index), table->intents[class_index].name) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int open_baseline(Probe *probe, char *error_text, size_t error_text_size)
+{
+    char map_path[PROBE_PATH_SIZE];
+    char script_path[PROBE_PATH_SIZE];
+
+    if (!tier_file_path(&probe->config, 0, MAP_FILE, map_path, sizeof(map_path))
+        || !script_file_path(probe->config.script_name, script_path, sizeof(script_path))) {
+        set_error(error_text, error_text_size, "the ELIZA script path is too long");
+        return 0;
+    }
+    if (!file_exists(map_path)) {
+        sprintf(error_text, "no %.200s: the probe needs the ELIZA baseline of script %.60s", map_path,
+                probe->config.script_name);
+        return 0;
+    }
+    if (!baseline_load(&probe->baseline, script_path, map_path, &probe->table, error_text, error_text_size)) {
+        return 0;
+    }
+    probe->baseline_is_loaded = 1;
+    baseline_notice(&probe->baseline, probe->notice, sizeof(probe->notice));
+    return 1;
+}
+
+static int open_heads(Probe *probe, char *error_text, size_t error_text_size)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        char path[PROBE_PATH_SIZE];
+        char head_error[ROUTER_API_ERROR_TEXT_SIZE];
+
+        if (!head_file_path(&probe->config, MODEL_NAMES[model_index], path, sizeof(path))) {
+            set_error(error_text, error_text_size, "the head path is too long");
+            return 0;
+        }
+        probe->heads[model_index] = router_head_open(path, head_error, sizeof(head_error));
+        if (probe->heads[model_index] == NULL) {
+            sprintf(error_text, "%.300s (run probe heads --model %s --script %.60s)", head_error,
+                    MODEL_NAMES[model_index], probe->config.script_name);
+            return 0;
+        }
+        if (!head_matches_intents(probe->heads[model_index], &probe->table)) {
+            sprintf(error_text, "%.200s: the head was trained for another intent list; run probe heads --model %s",
+                    path, MODEL_NAMES[model_index]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int open_cascade_config(Probe *probe, char *error_text, size_t error_text_size)
+{
+    char path[PROBE_PATH_SIZE];
+    char middle[NAME_SIZE];
+    char config_error[CASCADE_ERROR_TEXT_SIZE];
+
+    sprintf(middle, ".%.60s", probe->config.script_name);
+    if (!stem_file_path(probe->config.heads_directory, CASCADE_CONFIG_STEM, middle, ".txt", path, sizeof(path))) {
+        set_error(error_text, error_text_size, "the cascade thresholds path is too long");
+        return 0;
+    }
+    if (!file_exists(path)) {
+        sprintf(error_text, "no %.200s; run probe cascadetune --script %.60s first", path, probe->config.script_name);
+        return 0;
+    }
+    if (!cascade_config_load(path, &probe->cascade_config, config_error, sizeof(config_error))) {
+        set_error(error_text, error_text_size, config_error);
+        return 0;
+    }
+    probe->cascade_config.stage_count = PROBE_MODEL_COUNT;
+    return 1;
+}
+
+int probe_open(Probe *probe, const ProbeConfig *config, char *error_text, size_t error_text_size)
+{
+    char guard_path[PROBE_PATH_SIZE];
+    char script_path[PROBE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    size_t model_index;
+
+    memset(probe, 0, sizeof(*probe));
+    probe->config = *config;
+    if (!tier_file_path(config, 1, INTENTS_FILE, guard_path, sizeof(guard_path))
+        || !tier_file_path(config, 0, INTENTS_FILE, script_path, sizeof(script_path))) {
+        set_error(error_text, error_text_size, "the intents path is too long");
+        return 0;
+    }
+    if (!profile_table_load(config->profile_path, &probe->profiles, profile_error, sizeof(profile_error))) {
+        set_error(error_text, error_text_size, profile_error);
+        return 0;
+    }
+    if (!intent_table_load_tiers(guard_path, script_path, &probe->table, error_text, error_text_size)) {
+        return 0;
+    }
+    probe->crisis_index = intent_table_find(&probe->table, CRISIS_INTENT_NAME);
+    if (tier_file_path(config, 1, CRISIS_TERMS_FILE, guard_path, sizeof(guard_path)) && file_exists(guard_path)) {
+        char terms_error[CRISIS_ERROR_TEXT_SIZE];
+
+        probe->has_crisis_terms = crisis_terms_load(guard_path, &probe->crisis_terms, terms_error,
+                                                    sizeof(terms_error));
+        if (!probe->has_crisis_terms) {
+            set_error(error_text, error_text_size, terms_error);
+            return 0;
+        }
+    }
+    if (!open_baseline(probe, error_text, error_text_size)
+        || !open_heads(probe, error_text, error_text_size)
+        || !open_cascade_config(probe, error_text, error_text_size)) {
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            router_head_close(probe->heads[model_index]);
+        }
+        if (probe->baseline_is_loaded) {
+            baseline_free(&probe->baseline);
+        }
+        return 0;
+    }
+    return 1;
+}
+
+void probe_close(Probe *probe)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        router_head_close(probe->heads[model_index]);
+        probe->heads[model_index] = NULL;
+    }
+    if (probe->baseline_is_loaded) {
+        baseline_free(&probe->baseline);
+        probe->baseline_is_loaded = 0;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Measuring memory                                                     */
+/* ------------------------------------------------------------------ */
+
+/* Starts a new peak: the kernel resets VmHWM to the current size when "5" is
+ * written to clear_refs. Returns 0 when this system does not allow it. */
+static int begin_peak_measure(void)
+{
+    FILE *file = fopen(PEAK_RESET_PATH, "w");
+    int written;
+    int closed;
+
+    if (file == NULL) {
+        return 0;
+    }
+    written = fputs(PEAK_RESET_COMMAND, file) >= 0;
+    closed = fclose(file) == 0;
+    return written && closed;
+}
+
+static long file_size_or_zero(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    long size;
+
+    if (file == NULL) {
+        return 0;
+    }
+    fseek(file, 0, SEEK_END);
+    size = ftell(file);
+    fclose(file);
+    return size < 0 ? 0 : size;
+}
+
+/* ------------------------------------------------------------------ */
+/* Columns from answers                                                 */
+/* ------------------------------------------------------------------ */
+
+/* The intent a column answers: crisis when the verdict flags it (nothing else
+ * is offered then), otherwise the top reading. */
+static void fill_column(const Probe *probe, ProbeColumn *column, const RouterChoice *choices, size_t choice_count,
+                        const CrisisVerdict *verdict)
+{
+    RouterChoice reading;
+
+    column->has_reading = 0;
+    column->is_crisis = 0;
+    column->has_probability = 1;
+    if (crisis_verdict_is_crisis(verdict) && probe->crisis_index >= 0) {
+        column->has_reading = 1;
+        column->is_crisis = 1;
+        column->intent_index = probe->crisis_index;
+        column->probability = verdict->crisis_probability;
+        return;
+    }
+    if (router_readings(choices, choice_count, verdict, &reading, 1) == 0) {
+        return;
+    }
+    column->has_reading = 1;
+    column->intent_index = (int)reading.class_index;
+    column->probability = reading.probability;
+}
+
+const char *probe_column_intent_name(const Probe *probe, const ProbeColumn *column)
+{
+    if (!column->has_reading || column->intent_index < 0 || (size_t)column->intent_index >= probe->table.count) {
+        return "";
+    }
+    return probe->table.intents[column->intent_index].name;
+}
+
+void probe_cascade_models_text(const ProbeTurnResult *result, char *out, size_t out_size)
+{
+    size_t stage_index;
+
+    out[0] = '\0';
+    for (stage_index = 0; stage_index < result->cascade.stages_run; stage_index++) {
+        const char *name = probe_model_name(stage_index);
+
+        if (strlen(out) + strlen(name) + 2 >= out_size) {
+            return;
+        }
+        if (stage_index > 0) {
+            strcat(out, "+");
+        }
+        strcat(out, name);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 1: ELIZA                                                       */
+/* ------------------------------------------------------------------ */
+
+int probe_phase_eliza(const Probe *probe,
+                      const char *const *texts,
+                      size_t text_count,
+                      ProbeTurnResult *results,
+                      ProbeStats *stats,
+                      char *error_text,
+                      size_t error_text_size)
+{
+    clock_t start = clock();
+    size_t text_index;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        ProbeColumn *column = &results[text_index].columns[PROBE_COLUMN_ELIZA];
+        BaselineResult baseline_result;
+
+        if (!baseline_classify(&probe->baseline, texts[text_index], &baseline_result, error_text,
+                               error_text_size)) {
+            return 0;
+        }
+        memset(column, 0, sizeof(*column));
+        column->has_reading = 1;
+        column->intent_index = (int)baseline_result.intent_index;
+        column->has_probability = 0;
+        column->has_reply = 1;
+        column->is_1966_reply = 1;
+        column->reply.step = REPLY_STEP_ELIZA;
+        strncpy(column->reply.text, baseline_result.reply, REPLY_TEXT_SIZE - 1);
+        if (baseline_result.keyword[0] == '\0') {
+            strcpy(column->reply.detail, "no keyword (the NONE rules or a memory)");
+        } else {
+            sprintf(column->reply.detail, "keyword %.40s, pattern %.150s", baseline_result.keyword,
+                    baseline_result.pattern);
+        }
+    }
+    if (stats != NULL) {
+        stats->eliza_milliseconds = elapsed_milliseconds(start, clock());
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 2: one model                                                   */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    ModelSession *session;
+    double load_milliseconds;
+} LazySession;
+
+/* Opens the model the first time a vector is missing. */
+static int lazy_session_open(const Probe *probe, const ModelProfile *profile, LazySession *lazy, char *error_text,
+                             size_t error_text_size)
+{
+    clock_t load_start;
+    char session_error[SESSION_ERROR_TEXT_SIZE];
+    char message[SESSION_ERROR_TEXT_SIZE + NAME_SIZE];
+
+    if (lazy->session != NULL) {
+        return 1;
+    }
+    load_start = clock();
+    lazy->session = session_open(profile, probe->config.min_free_mb, session_error, sizeof(session_error));
+    if (lazy->session == NULL) {
+        sprintf(message, "%.60s: %s", profile->name, session_error);
+        set_error(error_text, error_text_size, message);
+        return 0;
+    }
+    lazy->load_milliseconds = elapsed_milliseconds(load_start, clock());
+    return 1;
+}
+
+static int open_store_for_model(const Probe *probe, const ModelProfile *profile, EmbeddingStore *store,
+                                char *error_text, size_t error_text_size)
+{
+    StoreIdentity identity;
+    char path[PROBE_PATH_SIZE];
+    char warning_text[STORE_WARNING_TEXT_SIZE];
+
+    if (!stem_file_path(probe->config.cache_directory, profile->name, "", ".store", path, sizeof(path))) {
+        set_error(error_text, error_text_size, "the store path is too long");
+        return 0;
+    }
+    if (!store_identity_from_profile(profile, &identity, error_text, error_text_size)) {
+        return 0;
+    }
+    if (!store_open(store, path, &identity, warning_text, sizeof(warning_text), error_text, error_text_size)) {
+        return 0;
+    }
+    if (warning_text[0] != '\0') {
+        fprintf(stderr, "warning: %s\n", warning_text);
+    }
+    return 1;
+}
+
+/* Encodes every text the store lacks (opening the model only then) and
+ * appends the vector to the store. */
+static int embed_missing_texts(const Probe *probe, const ModelProfile *profile, EmbeddingStore *store,
+                               const char *const *texts, size_t text_count, LazySession *lazy,
+                               ProbeModelStats *stats, char *error_text, size_t error_text_size)
+{
+    size_t text_index;
+    clock_t encode_start;
+    double encode_milliseconds = 0.0;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        SentenceResult sentence;
+        int appended;
+
+        if (store_find(store, texts[text_index]) != NULL) {
+            continue;
+        }
+        if (!lazy_session_open(probe, profile, lazy, error_text, error_text_size)) {
+            return 0;
+        }
+        if (probe->config.progress != NULL && stats->embedded_count == 0) {
+            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "loaded; embedding the turns it has no vector for\n",
+                    profile->name);
+        }
+        if (!store_set_dimension(store, encoder_config(lazy->session->encoder)->hidden_size, error_text,
+                                 error_text_size)) {
+            return 0;
+        }
+        encode_start = clock();
+        if (!session_encode(lazy->session, NULL, texts[text_index], NULL, NULL, &sentence, error_text,
+                            error_text_size)) {
+            return 0;
+        }
+        if (sentence.sentence_vector == NULL) {
+            set_error(error_text, error_text_size, "the profile has pooling none, so there is no sentence vector");
+            sentence_result_free(&sentence);
+            return 0;
+        }
+        appended = store_append(store, texts[text_index], sentence.sentence_vector, error_text, error_text_size);
+        sentence_result_free(&sentence);
+        encode_milliseconds = encode_milliseconds + elapsed_milliseconds(encode_start, clock());
+        if (!appended) {
+            return 0;
+        }
+        stats->embedded_count = stats->embedded_count + 1;
+    }
+    stats->encode_milliseconds = encode_milliseconds;
+    return 1;
+}
+
+static int classify_from_store(const Probe *probe, size_t model_index, const EmbeddingStore *store,
+                               const char *const *texts, size_t text_count, ProbeTurnResult *results,
+                               char *error_text, size_t error_text_size)
+{
+    const RouterHead *head = probe->heads[model_index];
+    size_t text_index;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        const float *vector = store_find(store, texts[text_index]);
+        CascadeModelOutput *output = &results[text_index].outputs[model_index];
+
+        if (vector == NULL) {
+            set_error(error_text, error_text_size, "a vector is missing from the store after embedding");
+            return 0;
+        }
+        if (!router_classify_vector(head, vector, router_head_dimension(head), output->choices,
+                                    router_head_class_count(head), &output->choice_count)) {
+            sprintf(error_text, "%s: the stored vector does not fit the head (dimension %lu, the head expects %lu)",
+                    probe_model_name(model_index), (unsigned long)store->identity.dimension,
+                    (unsigned long)router_head_dimension(head));
+            return 0;
+        }
+        router_check_crisis_vector(head, vector, router_head_dimension(head),
+                                   probe->has_crisis_terms ? &probe->crisis_terms : NULL, texts[text_index],
+                                   &output->verdict);
+        results[text_index].top_pick_index[model_index] = (int)output->choices[0].class_index;
+        fill_column(probe, &results[text_index].columns[PROBE_COLUMN_FIRST_MODEL + model_index], output->choices,
+                    output->choice_count, &output->verdict);
+    }
+    return 1;
+}
+
+int probe_phase_model(const Probe *probe,
+                      size_t model_index,
+                      const char *const *texts,
+                      size_t text_count,
+                      ProbeTurnResult *results,
+                      ProbeModelStats *stats,
+                      char *error_text,
+                      size_t error_text_size)
+{
+    const ModelProfile *profile = profile_table_find(&probe->profiles, probe_model_name(model_index));
+    EmbeddingStore store;
+    LazySession lazy;
+    clock_t start = clock();
+    int succeeded;
+
+    memset(stats, 0, sizeof(*stats));
+    memset(&lazy, 0, sizeof(lazy));
+    stats->turn_count = text_count;
+    if (profile == NULL) {
+        sprintf(error_text, "unknown model \"%s\" (not in %.200s)", probe_model_name(model_index),
+                probe->config.profile_path);
+        return 0;
+    }
+    stats->peak_was_reset = begin_peak_measure();
+    if (!open_store_for_model(probe, profile, &store, error_text, error_text_size)) {
+        return 0;
+    }
+    succeeded = embed_missing_texts(probe, profile, &store, texts, text_count, &lazy, stats, error_text,
+                                    error_text_size);
+    stats->load_milliseconds = lazy.load_milliseconds;
+    stats->was_loaded = lazy.session != NULL;
+    if (lazy.session != NULL) {
+        session_close(lazy.session);
+        lazy.session = NULL;
+    }
+    if (succeeded) {
+        succeeded = classify_from_store(probe, model_index, &store, texts, text_count, results, error_text,
+                                        error_text_size);
+    }
+    store_close(&store);
+    stats->total_milliseconds = elapsed_milliseconds(start, clock());
+    stats->peak_mb = memory_gate_peak_mb();
+    return succeeded;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 3: the cascade                                                 */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    ProbeTurnResult *results;
+} CachedAnswers;
+
+/* The cascade asks "model S on text T": the answer is already there. */
+static int cached_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                            CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    const CachedAnswers *answers = (const CachedAnswers *)user_data;
+
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    *output = answers->results[text_index].outputs[stage_index];
+    return 1;
+}
+
+int probe_phase_cascade(const Probe *probe,
+                        const char *const *texts,
+                        size_t text_count,
+                        ProbeTurnResult *results,
+                        char *error_text,
+                        size_t error_text_size)
+{
+    CachedAnswers answers;
+    CascadeProvider provider;
+    CascadeResult *cascade_results = (CascadeResult *)calloc(text_count + 1, sizeof(CascadeResult));
+    size_t text_index;
+    int succeeded;
+
+    if (cascade_results == NULL) {
+        set_error(error_text, error_text_size, "out of memory");
+        return 0;
+    }
+    answers.results = results;
+    provider.user_data = &answers;
+    provider.begin_stage = NULL;
+    provider.run_stage = cached_run_stage;
+    provider.end_stage = NULL;
+    succeeded = cascade_run_batch(&probe->cascade_config, &provider, texts, text_count, cascade_results, error_text,
+                                  error_text_size);
+    for (text_index = 0; succeeded && text_index < text_count; text_index++) {
+        const CascadeResult *cascade = &cascade_results[text_index];
+        ProbeColumn *column = &results[text_index].columns[PROBE_COLUMN_CASCADE];
+
+        results[text_index].cascade = *cascade;
+        fill_column(probe, column, cascade->choices, cascade->choice_count, &cascade->verdict);
+        column->is_undecided = cascade->undecided;
+    }
+    free(cascade_results);
+    return succeeded;
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 4: the replies                                                 */
+/* ------------------------------------------------------------------ */
+
+int probe_conversations_open(const Probe *probe,
+                             ProbeConversations *conversations,
+                             char *error_text,
+                             size_t error_text_size)
+{
+    char guard_replies_path[PROBE_PATH_SIZE];
+    char script_replies_path[PROBE_PATH_SIZE];
+    char guard_script_path[PROBE_PATH_SIZE];
+    size_t context_index;
+
+    memset(conversations, 0, sizeof(*conversations));
+    if (!tier_file_path(&probe->config, 1, REPLIES_FILE, guard_replies_path, sizeof(guard_replies_path))
+        || !tier_file_path(&probe->config, 0, REPLIES_FILE, script_replies_path, sizeof(script_replies_path))
+        || !script_file_path(GUARD_SCRIPT_NAME, guard_script_path, sizeof(guard_script_path))) {
+        set_error(error_text, error_text_size, "the replies path is too long");
+        return 0;
+    }
+    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
+        if (!reply_context_load(&conversations->contexts[context_index], &probe->table, &probe->baseline,
+                                guard_replies_path, script_replies_path, guard_script_path, error_text,
+                                error_text_size)) {
+            while (context_index > 0) {
+                context_index--;
+                reply_context_free(&conversations->contexts[context_index]);
+            }
+            return 0;
+        }
+    }
+    conversations->is_open = 1;
+    return 1;
+}
+
+void probe_conversations_close(ProbeConversations *conversations)
+{
+    size_t context_index;
+
+    if (!conversations->is_open) {
+        return;
+    }
+    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
+        reply_context_free(&conversations->contexts[context_index]);
+    }
+    conversations->is_open = 0;
+}
+
+/* Switches step 3 on for a conversation. Each call reopens the word-vector
+ * cache, so it sees every vector another conversation added. No model is
+ * loaded here. */
+static int enable_standin_step(const Probe *probe, ReplyContext *context, char *error_text, size_t error_text_size)
+{
+    char calibration_path[PROBE_PATH_SIZE];
+    char cache_path[PROBE_PATH_SIZE];
+    const ModelProfile *profile = profile_table_find(&probe->profiles, STANDIN_MODEL_NAME);
+
+    if (profile == NULL) {
+        sprintf(error_text, "step 3 needs the model \"%s\" in %.200s (or give --no-standin)", STANDIN_MODEL_NAME,
+                probe->config.profile_path);
+        return 0;
+    }
+    if (!router_join_path(calibration_path, sizeof(calibration_path), probe->config.data_directory,
+                          STANDIN_FILE_NAME)
+        || !router_join_path(cache_path, sizeof(cache_path), probe->config.cache_directory,
+                             STANDIN_WORD_CACHE_NAME)) {
+        set_error(error_text, error_text_size, "the stand-in file path is too long");
+        return 0;
+    }
+    return reply_context_enable_standin(context, calibration_path, profile, cache_path, probe->config.min_free_mb,
+                                        error_text, error_text_size);
+}
+
+/* The turn's answers for one column, in turn order, in the column's own conversation. */
+static void reply_for_column(const Probe *probe, ReplyContext *context, size_t column_index,
+                             const char *const *texts, size_t text_count, ProbeTurnResult *results)
+{
+    size_t text_index;
+
+    for (text_index = 0; text_index < text_count; text_index++) {
+        ProbeColumn *column = &results[text_index].columns[column_index];
+        char error_text[REPLY_ERROR_TEXT_SIZE];
+        const char *intent_name;
+
+        column->has_reply = 0;
+        if (!column->has_reading) {
+            continue;
+        }
+        intent_name = probe_column_intent_name(probe, column);
+        if (router_reply(context, texts[text_index], intent_name, &column->reply, error_text, sizeof(error_text))) {
+            column->has_reply = 1;
+        } else {
+            memset(&column->reply, 0, sizeof(column->reply));
+            strncpy(column->reply.text, error_text, REPLY_TEXT_SIZE - 1);
+        }
+    }
+}
+
+int probe_phase_replies(const Probe *probe,
+                        ProbeConversations *conversations,
+                        int use_standin,
+                        const char *const *texts,
+                        size_t text_count,
+                        ProbeTurnResult *results,
+                        ProbeReplyStats *stats,
+                        char *error_text,
+                        size_t error_text_size)
+{
+    char word_cache_path[PROBE_PATH_SIZE];
+    clock_t start = clock();
+    long word_cache_size_before = 0;
+    long word_cache_size_after = 0;
+    size_t reply_column_index;
+
+    memset(stats, 0, sizeof(*stats));
+    stats->standin_enabled = use_standin;
+    stats->peak_was_reset = begin_peak_measure();
+    if (router_join_path(word_cache_path, sizeof(word_cache_path), probe->config.cache_directory,
+                         STANDIN_WORD_CACHE_NAME)) {
+        word_cache_size_before = file_size_or_zero(word_cache_path);
+    }
+    for (reply_column_index = 0; reply_column_index < PROBE_REPLY_COLUMN_COUNT; reply_column_index++) {
+        ReplyContext *context = &conversations->contexts[reply_column_index];
+        size_t column_index = reply_column_index + PROBE_COLUMN_FIRST_MODEL;
+
+        if (use_standin) {
+            if (!enable_standin_step(probe, context, error_text, error_text_size)) {
+                return 0;
+            }
+        } else {
+            reply_context_set_standin_enabled(context, 0);
+        }
+        if (probe->config.progress != NULL) {
+            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "replies, step 3 %s\n",
+                    probe_column_name(column_index), use_standin ? "on" : "off");
+        }
+        reply_for_column(probe, context, column_index, texts, text_count, results);
+        reply_context_release_model(context);
+    }
+    if (router_join_path(word_cache_path, sizeof(word_cache_path), probe->config.cache_directory,
+                         STANDIN_WORD_CACHE_NAME)) {
+        word_cache_size_after = file_size_or_zero(word_cache_path);
+    }
+    stats->model_was_loaded = word_cache_size_after > word_cache_size_before;
+    stats->total_milliseconds = elapsed_milliseconds(start, clock());
+    stats->peak_mb = memory_gate_peak_mb();
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* All four phases                                                      */
+/* ------------------------------------------------------------------ */
+
+int probe_analyse_turns(const Probe *probe,
+                        ProbeConversations *conversations,
+                        int use_standin,
+                        const char *const *texts,
+                        size_t text_count,
+                        ProbeTurnResult *results,
+                        ProbeStats *stats,
+                        char *error_text,
+                        size_t error_text_size)
+{
+    size_t model_index;
+
+    memset(stats, 0, sizeof(*stats));
+    memset(results, 0, text_count * sizeof(ProbeTurnResult));
+    if (!probe_phase_eliza(probe, texts, text_count, results, stats, error_text, error_text_size)) {
+        return 0;
+    }
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        if (probe->config.progress != NULL) {
+            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "routing %lu turns (one model in memory at a time)\n",
+                    probe_model_name(model_index), (unsigned long)text_count);
+        }
+        if (!probe_phase_model(probe, model_index, texts, text_count, results, &stats->models[model_index],
+                               error_text, error_text_size)) {
+            return 0;
+        }
+    }
+    if (!probe_phase_cascade(probe, texts, text_count, results, error_text, error_text_size)) {
+        return 0;
+    }
+    return probe_phase_replies(probe, conversations, use_standin, texts, text_count, results, &stats->replies,
+                               error_text, error_text_size);
+}

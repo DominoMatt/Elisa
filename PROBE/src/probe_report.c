@@ -1,0 +1,343 @@
+/* The text of a batch run. See probe_report.h. */
+
+#include "probe_report.h"
+
+#include <string.h>
+
+#define MS_PER_SECOND 1000.0
+#define NOT_AVAILABLE "-"
+#define UNDECIDED_MARK "(undecided)"
+#define LABEL_JOIN_SIZE 200
+#define DETAIL_INDENT "                "
+
+void report_print_system_message(FILE *out, const char *message)
+{
+    size_t prefix_length = strlen(REPORT_SYSTEM_PREFIX);
+    size_t column = prefix_length;
+    size_t position = 0;
+    int line_has_word = 0;
+
+    fprintf(out, "%s", REPORT_SYSTEM_PREFIX);
+    while (message[position] != '\0') {
+        size_t word_length = 0;
+        size_t word_index;
+
+        while (message[position] == ' ' || message[position] == '\n' || message[position] == '\t') {
+            position++;
+        }
+        while (message[position + word_length] != '\0' && message[position + word_length] != ' '
+               && message[position + word_length] != '\n' && message[position + word_length] != '\t') {
+            word_length++;
+        }
+        if (word_length == 0) {
+            break;
+        }
+        if (line_has_word && column + 1 + word_length > REPORT_SYSTEM_WIDTH) {
+            fprintf(out, "\n%*s", (int)prefix_length, "");
+            column = prefix_length;
+            line_has_word = 0;
+        }
+        if (line_has_word) {
+            fprintf(out, " ");
+            column++;
+        }
+        for (word_index = 0; word_index < word_length; word_index++) {
+            fputc(message[position + word_index], out);
+        }
+        column = column + word_length;
+        line_has_word = 1;
+        position = position + word_length;
+    }
+    fprintf(out, "\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* The summary's counting                                               */
+/* ------------------------------------------------------------------ */
+
+void report_build_summary(const Probe *probe,
+                          const BatchTurnSet *turns,
+                          const ProbeTurnResult *results,
+                          ProbeSummary *summary)
+{
+    size_t turn_index;
+
+    (void)probe;
+    for (turn_index = 0; turn_index < turns->count; turn_index++) {
+        int predicted[PROBE_COLUMN_COUNT];
+        int top_pick[PROBE_MODEL_COUNT];
+        size_t column_index;
+        size_t model_index;
+
+        for (column_index = 0; column_index < PROBE_COLUMN_COUNT; column_index++) {
+            const ProbeColumn *column = &results[turn_index].columns[column_index];
+
+            predicted[column_index] = column->has_reading ? column->intent_index : SUMMARY_NO_PREDICTION;
+        }
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            top_pick[model_index] = results[turn_index].top_pick_index[model_index];
+        }
+        summary_add_turn(summary, &turns->items[turn_index], predicted, top_pick);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* One turn                                                             */
+/* ------------------------------------------------------------------ */
+
+static void join_labels(const Probe *probe, const BatchTurn *turn, char *out, size_t out_size)
+{
+    size_t label_index;
+
+    out[0] = '\0';
+    for (label_index = 0; label_index < turn->label_count; label_index++) {
+        const char *name = probe->table.intents[turn->label_indices[label_index]].name;
+
+        if (strlen(out) + strlen(name) + 2 >= out_size) {
+            return;
+        }
+        if (label_index > 0) {
+            strcat(out, "|");
+        }
+        strcat(out, name);
+    }
+}
+
+static void print_column_row(FILE *out, const Probe *probe, const BatchTurn *turn, size_t column_index,
+                             const ProbeColumn *column)
+{
+    const char *verdict_text = "";
+    char probability_text[16];
+
+    if (!column->has_reading) {
+        fprintf(out, "  %-10s no reading\n", probe_column_name(column_index));
+        return;
+    }
+    if (turn->label_count > 0) {
+        verdict_text = batch_turn_label_matches(turn, (size_t)column->intent_index) ? "OK" : "miss";
+    }
+    if (column->has_probability) {
+        sprintf(probability_text, "%.1f%%", 100.0 * column->probability);
+    } else {
+        strcpy(probability_text, NOT_AVAILABLE);
+    }
+    fprintf(out, "  %-10s %-16s %7s  %-4s", probe_column_name(column_index), probe_column_intent_name(probe, column),
+            probability_text, verdict_text);
+    if (column->has_reply && column->is_1966_reply) {
+        fprintf(out, "  [1966] %s\n", column->reply.detail);
+    } else if (column->has_reply) {
+        fprintf(out, "  [%s] %s\n", reply_step_name(column->reply.step), column->reply.detail);
+    } else {
+        fprintf(out, "  no reply\n");
+    }
+}
+
+static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnResult *result)
+{
+    const CascadeResult *cascade = &result->cascade;
+    char models_text[64];
+
+    probe_cascade_models_text(result, models_text, sizeof(models_text));
+    fprintf(out, "%sused %s; stopped: ", DETAIL_INDENT, models_text);
+    switch (cascade->stop) {
+    case CASCADE_STOP_CRISIS:
+        fprintf(out, "crisis, flagged by %s\n", probe_model_name(cascade->stop_stage));
+        break;
+    case CASCADE_STOP_CONFIDENT:
+        fprintf(out, "%s is confident (%.1f%%)\n", probe_model_name(cascade->stop_stage),
+                100.0 * cascade->outputs[cascade->stop_stage].choices[0].probability);
+        break;
+    case CASCADE_STOP_AGREE:
+        fprintf(out, "%s and %s agree on %s\n", probe_model_name(cascade->stop_stage),
+                probe_model_name(cascade->agree_stage), cascade->outputs[cascade->stop_stage].choices[0].name);
+        break;
+    case CASCADE_STOP_UNDECIDED:
+    default:
+        fprintf(out, "undecided after %lu models; averaged: %s %.1f%%", (unsigned long)cascade->stages_run,
+                cascade->choices[0].name, 100.0 * cascade->choices[0].probability);
+        if (cascade->choice_count > 1) {
+            fprintf(out, " against %s %.1f%%", cascade->choices[1].name, 100.0 * cascade->choices[1].probability);
+        }
+        fprintf(out, "\n");
+        break;
+    }
+    (void)probe;
+}
+
+void report_print_turn(FILE *out,
+                       const Probe *probe,
+                       const BatchTurn *turn,
+                       const ProbeTurnResult *result,
+                       size_t turn_number)
+{
+    size_t column_index;
+
+    fprintf(out, "#%lu", (unsigned long)turn_number);
+    if (turn->label_count > 0) {
+        char labels[LABEL_JOIN_SIZE];
+
+        join_labels(probe, turn, labels, sizeof(labels));
+        fprintf(out, "  labels: %s", labels);
+    }
+    if (turn->tag[0] != '\0') {
+        fprintf(out, "  tag: %s", turn->tag);
+    }
+    fprintf(out, "\n> %s\n", turn->text);
+    for (column_index = 0; column_index < PROBE_COLUMN_COUNT; column_index++) {
+        const ProbeColumn *column = &result->columns[column_index];
+
+        print_column_row(out, probe, turn, column_index, column);
+        if (column_index == PROBE_COLUMN_CASCADE) {
+            print_cascade_note(out, probe, result);
+            if (column->is_undecided) {
+                fprintf(out, "%s%s\n", DETAIL_INDENT, UNDECIDED_MARK);
+            }
+        }
+        if (column->has_reply) {
+            fprintf(out, "%sreply: %s\n", DETAIL_INDENT, column->reply.text);
+        } else if (column->has_reading) {
+            fprintf(out, "%sreply: (none: %s)\n", DETAIL_INDENT, column->reply.text);
+        }
+    }
+    fprintf(out, "\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* The summary                                                          */
+/* ------------------------------------------------------------------ */
+
+static void print_model_stats(FILE *out, size_t model_index, const ProbeModelStats *stats)
+{
+    char peak_text[24];
+
+    if (stats->was_loaded) {
+        if (stats->peak_mb > 0) {
+            sprintf(peak_text, "%lu MB", stats->peak_mb);
+        } else {
+            strcpy(peak_text, NOT_AVAILABLE);
+        }
+        fprintf(out, "  %-10s loaded     %6.2f s (load %.2f s, encode %.2f s for %lu of %lu turns)   peak RAM %s%s\n",
+                probe_model_name(model_index), stats->total_milliseconds / MS_PER_SECOND,
+                stats->load_milliseconds / MS_PER_SECOND, stats->encode_milliseconds / MS_PER_SECOND,
+                (unsigned long)stats->embedded_count, (unsigned long)stats->turn_count, peak_text,
+                stats->peak_was_reset ? "" : " (may include earlier phases)");
+    } else {
+        fprintf(out, "  %-10s not loaded %6.2f s (all %lu vectors were in the store)   peak RAM %s\n",
+                probe_model_name(model_index), stats->total_milliseconds / MS_PER_SECOND,
+                (unsigned long)stats->turn_count, NOT_AVAILABLE);
+    }
+}
+
+static void print_counts_row(FILE *out, const char *label, const SummaryCounts *counts)
+{
+    size_t column;
+
+    fprintf(out, "  %-14s %5lu", label, (unsigned long)counts->turns);
+    for (column = 0; column < PROBE_COLUMN_COUNT; column++) {
+        fprintf(out, "  %6.1f%%", summary_percent(counts->correct[column], counts->turns));
+    }
+    fprintf(out, "\n");
+}
+
+static void print_confusions(FILE *out, const Probe *probe, const ProbeSummary *summary)
+{
+    size_t column;
+
+    fprintf(out, "\nmost frequent wrong answers (first label -> answered, count):\n");
+    for (column = 0; column < PROBE_COLUMN_COUNT; column++) {
+        SummaryConfusion pairs[REPORT_CONFUSIONS_SHOWN];
+        size_t pair_count = summary_top_confusions(summary, column, pairs, REPORT_CONFUSIONS_SHOWN);
+        size_t pair_index;
+
+        fprintf(out, "  %s:", probe_column_name(column));
+        if (pair_count == 0) {
+            fprintf(out, " none\n");
+            continue;
+        }
+        for (pair_index = 0; pair_index < pair_count; pair_index++) {
+            fprintf(out, "%s %s -> %s %lu", pair_index == 0 ? "" : ";",
+                    probe->table.intents[pairs[pair_index].true_index].name,
+                    probe->table.intents[pairs[pair_index].predicted_index].name,
+                    (unsigned long)pairs[pair_index].count);
+        }
+        fprintf(out, "\n");
+    }
+}
+
+void report_print_summary(FILE *out,
+                          const Probe *probe,
+                          const BatchTurnSet *turns,
+                          const ProbeStats *stats,
+                          const ProbeSummary *summary,
+                          int use_standin)
+{
+    size_t model_index;
+    size_t column;
+    size_t tag_index;
+
+    fprintf(out, "==== summary ====\n");
+    fprintf(out, "turns: %lu, labeled: %lu\n", (unsigned long)turns->count,
+            (unsigned long)summary->labeled_turns);
+    fprintf(out, "\ntime (the process's clock, one thread) and peak RAM per model:\n");
+    fprintf(out, "  %-10s %-10s %.2f s\n", "eliza", "no model", stats->eliza_milliseconds / MS_PER_SECOND);
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        print_model_stats(out, model_index, &stats->models[model_index]);
+    }
+    fprintf(out, "  %-10s step 3 %s", "replies", use_standin ? "on" : "off");
+    if (use_standin) {
+        fprintf(out, ", DistilBERT %s", stats->replies.model_was_loaded
+                                            ? "loaded for word vectors"
+                                            : "not loaded (word vectors were cached)");
+    }
+    fprintf(out, "  %.2f s   peak RAM %lu MB%s\n", stats->replies.total_milliseconds / MS_PER_SECOND,
+            stats->replies.peak_mb, stats->replies.peak_was_reset ? "" : " (may include earlier phases)");
+    if (summary->labeled_turns == 0) {
+        fprintf(out, "\nno turn has a label, so there is no accuracy to report\n");
+        return;
+    }
+    fprintf(out, "\naccuracy (any label counts; a column that flags a crisis answers crisis):\n");
+    fprintf(out, "  %-14s %5s", "", "turns");
+    for (column = 0; column < PROBE_COLUMN_COUNT; column++) {
+        fprintf(out, "  %7s", probe_column_name(column));
+    }
+    fprintf(out, "\n");
+    print_counts_row(out, "overall", &summary->overall);
+    for (tag_index = 0; tag_index < summary->tag_count; tag_index++) {
+        print_counts_row(out, summary->tags[tag_index].name, &summary->tags[tag_index].counts);
+    }
+    fprintf(out, "\ntop pick only, no crisis rules (what probe eval prints):");
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        fprintf(out, "  %s %.1f%%", probe_model_name(model_index),
+                summary_percent(summary->top_pick_correct[model_index], summary->labeled_turns));
+    }
+    fprintf(out, "\n");
+    print_confusions(out, probe, summary);
+}
+
+/* ------------------------------------------------------------------ */
+/* The whole report                                                     */
+/* ------------------------------------------------------------------ */
+
+void report_print_batch(FILE *out,
+                        const Probe *probe,
+                        const char *batch_file_name,
+                        const BatchTurnSet *turns,
+                        const ProbeTurnResult *results,
+                        const ProbeStats *stats,
+                        const ProbeSummary *summary,
+                        int use_standin)
+{
+    size_t turn_index;
+
+    if (probe->notice[0] != '\0') {
+        report_print_system_message(out, probe->notice);
+        fprintf(out, "\n");
+    }
+    fprintf(out, "probe batch %s: %lu turns, %lu labeled, script %s, step 3 %s\n\n", batch_file_name,
+            (unsigned long)turns->count, (unsigned long)summary->labeled_turns, probe->config.script_name,
+            use_standin ? "on" : "off");
+    for (turn_index = 0; turn_index < turns->count; turn_index++) {
+        report_print_turn(out, probe, &turns->items[turn_index], &results[turn_index], turn_index + 1);
+    }
+    report_print_summary(out, probe, turns, stats, summary, use_standin);
+}

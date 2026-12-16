@@ -13,6 +13,14 @@
 # Trained heads: rebuilt by `router train` in seconds
 /ROUTER/heads/
 
+# PROBE: the same, rebuilt by `probe embed` (or seeded, see PROBE/README.md) and `probe heads`
+/PROBE/cache/
+/PROBE/heads/
+# Batch reports written with --out
+/PROBE/results/
+# Training-mode logs (turns typed by a person)
+/PROBE/logs/
+
 # Shared lock: every command that loads a model runs under
 #   flock .model.lock <command>
 # so only one model is ever in memory, across all processes
