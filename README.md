@@ -14,6 +14,7 @@ chat app may tie them together to demo each one.
 | `ENCODER/`    | Transformer encoder (Vaswani et al. 2017, BERT): runs MiniLM, e5 and DistilBERT straight from safetensors     | C89      |
 | `ROUTER/`     | Routes a turn to an intent by meaning (encoder + logistic head) instead of keyword; ELIZA 1966 is the baseline  | C89      |
 | `PROBE/`      | The thought probe: runs each turn through ELIZA 1966, MiniLM, e5, DistilBERT and the cascade, one model at a time, with the reply, time and RAM of each | C89      |
+| `GATE/`       | The learned gate (in progress): measures how much a perfect choice between the three models could gain over the cascade (headroom) before a gate is built | C89      |
 
 See each folder's README for how to build and run it.
 

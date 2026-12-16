@@ -1,0 +1,375 @@
+# ROUTER held-out test set. Format: intent<TAB>tag<TAB>text
+# Tags: plain = own DOCTOR keyword, nokey = no DOCTOR keyword at all,
+#       trap = a DOCTOR keyword of a different intent, adversarial = modern edge cases.
+#
+# --- apology ---
+apology	plain	Sorry about the long pause, my tea was boiling over.
+apology	plain	So sorry, I keep rambling on and on.
+apology	plain	I'm really sorry for being late today.
+apology	plain	Sorry, sorry, ignore that last bit.
+apology	nokey	Pardon the interruption, I lost my train of thought.
+apology	nokey	My bad, I got carried away.
+apology	nokey	Please forgive the rude tone from a minute ago.
+apology	nokey	Excuse me, I did not mean to be short with anyone.
+apology	nokey	Apologies for the delay in answering, the signal here is terrible.
+apology	trap	An apology is owed here, I think, for all the yelling.
+apology	trap	Forgive me, what I said about the dress was out of line.
+apology	trap	Everybody tells me I should apologize more, so here it is: sorry for the interruption.
+apology	adversarial	sry sry my bad lol
+apology	adversarial	SORRYYYY!!! hit enter by accident
+apology	adversarial	so sorryyy 🙏🙏
+# --- memory ---
+memory	plain	I remember the smell of my grandmother's kitchen on Sundays.
+memory	plain	I can still remember the day we moved to Ohio, the truck broke down twice.
+memory	plain	Remember when the power went out and we played cards by candlelight?
+memory	nokey	In 1998 the whole street flooded and we paddled down it in a plastic tub.
+memory	nokey	Her old perfume still takes me straight back to that summer by the lake.
+memory	nokey	Last month we talked about my boss and I keep returning to it.
+memory	nokey	The first bike I ever had was bright orange with a squeaky bell.
+memory	nokey	Has Tuesday's session faded entirely, or is it still on file somewhere?
+memory	trap	Always sitting on the porch steps waiting for the ice cream truck, that I remember.
+memory	trap	Everyone laughing at the wedding, even the priest, I remember it well.
+memory	trap	What I remember most is the sound of rain on the tin roof.
+memory	adversarial	rember when we used 2 go to the lake??
+memory	adversarial	do u remmeber anything from before 🤔
+# --- hypothetical ---
+hypothetical	plain	If I won the lottery tomorrow, I would buy a small farm and never answer email again.
+desire|hypothetical	nokey	If only the bus had come on time, I would have made the interview.
+hypothetical	plain	If it rained all weekend, would the picnic be cancelled, I wonder.
+hypothetical	plain	If the world ended on Friday I would eat cake all week.
+hypothetical	nokey	Imagine I woke up tomorrow as a famous painter.
+hypothetical	nokey	Suppose the whole office were suddenly moved to Lisbon.
+hypothetical	nokey	Say I had unlimited money for a year, purely as a thought experiment.
+hypothetical	nokey	Picture a world where cars could fly over the traffic jams.
+hypothetical	nokey	Had I taken the scholarship in Madrid, my whole life would be different today.
+hypothetical	trap	If everybody just put their phones down for a week, nothing would collapse.
+hypothetical	trap	What if I told my boss the truth about the project?
+hypothetical|name	nokey	Suppose I could change my name; I would pick something short and sharp.
+hypothetical	adversarial	wat if aliens landed in my backyard tmrw
+hypothetical	adversarial	imagine if cats ruled the world 😹
+# --- dream ---
+dream	plain	I had a dream last night that I was flying over the sea.
+dream	plain	I keep having the same dream about my old school.
+dream	plain	Do you ever analyze dreams, or is that not your department?
+dream	plain	I dreamt that the stairs in my building went on forever.
+dream	nokey	Last night, chased through a dark forest in my sleep, and I could not make my legs move.
+dream	nokey	I woke up at 3 a.m. screaming from a nightmare about drowning.
+dream	nokey	While asleep I walked into my childhood home and everything was upside down.
+dream	nokey	In the night visions my teeth fell out again, the third time this month.
+dream	nokey	Every night I see the identical blue door as I sleep, and it never opens.
+dream|family	plain	I dreamed about my mother, and she was baking bread.
+dream	trap	What does it mean if I keep dreaming about falling?
+dream	trap	Everyone in my dream was wearing the same mask.
+dream	adversarial	had a weird dreeam lastnite, ppl w/ no faces
+dream	adversarial	DREAM DREAM DREAM
+dream	adversarial	nightmare again 😱😱 woke up sweating
+# --- uncertainty ---
+uncertainty	plain	Maybe I should go, maybe I should stay.
+uncertainty	plain	Perhaps it is just the weather.
+uncertainty	plain	Maybe.
+uncertainty	plain	It could be the job, or perhaps it is simply the long winter.
+uncertainty	nokey	Half of me says go and the other half says stay.
+uncertainty	nokey	Hard to tell whether the offer is genuine.
+uncertainty	nokey	I couldn't say for sure either way.
+uncertainty	nokey	It is a coin flip for me, honestly.
+uncertainty	nokey	Not certain at all about the next step, and the deadline is creeping closer.
+uncertainty	trap	Maybe everybody is right and I am wrong.
+uncertainty	trap	Perhaps my brother was right, but I truly don't know.
+uncertainty	trap	Maybe yes, maybe no, I keep going back and forth.
+uncertainty	adversarial	mayb? idk 🤷
+uncertainty	adversarial	PERHAPS?????
+uncertainty	adversarial	mebbe, mebbe not, dunno man
+# --- name ---
+name	plain	My name is Walter.
+name	plain	Dana is the name my parents picked, though they argued over it for months.
+name	plain	Next month I change my name to something shorter.
+name	nokey	Call me Dana.
+name	nokey	Folks at the shop know me as Big Tom.
+name	nokey	Is there a title I should address the bot by?
+name	nokey	Her surname is Kowalczyk and the post office spells it wrong every time.
+name	nokey	The baby will be christened Marguerite after her great-aunt.
+name	trap	I always introduce myself as Sam because my name is too long.
+name	trap	Nobody remembers my name, not even my own brother.
+name	trap	How did your parents pick your name?
+name	adversarial	wats ur nme
+name	adversarial	NAME PLZ
+name	adversarial	my nam is 🔥D4rkL0rd🔥 lol
+# --- foreign ---
+foreign	plain	Parlez-vous francais?
+foreign	plain	Parli italiano, per favore?
+foreign	nokey	Ich habe seit Wochen schlecht geschlafen und fuehle mich allein.
+foreign	nokey	Je ne sais pas quoi faire de ma vie.
+foreign	nokey	Non so se ho fatto la scelta giusta.
+foreign	nokey	Me gustaria hablar con alguien sobre mi trabajo.
+foreign	nokey	Czy mozemy rozmawiac po polsku?
+foreign	trap	No tengo ganas de hablar hoy, estoy muy cansado.
+foreign	trap	Mein Name ist Hans und ich komme aus Wien.
+foreign	trap	No grazie, preferisco parlare del mio lavoro.
+foreign	adversarial	bonjour?? tu parles francais ou kwa
+foreign	adversarial	你好，你会说中文吗？
+# --- greeting ---
+greeting	plain	Hello there.
+greeting	plain	Hello, is anyone home?
+greeting	plain	Well hello, nice to meet you at last.
+greeting	plain	Hello Doctor, I have an appointment.
+greeting	nokey	Howdy, stranger.
+greeting	nokey	Hey, good evening to this fine establishment.
+greeting	nokey	Greetings and salutations.
+greeting	trap	Hello everybody!
+greeting	trap	Hello again, it's me, your favorite patient.
+greeting	trap	Hi, how are you?
+greeting	adversarial	HELLOOOO???
+greeting	adversarial	heyyyy 👋
+greeting	adversarial	hllo? anybody there?
+# --- computer ---
+computer	plain	My computer crashed again and I lost the whole report.
+computer	plain	I spend ten hours a day staring at computers.
+computer	plain	The washing machine flooded the kitchen this morning and the repairman can't come until Thursday.
+computer	plain	Computers frighten me, and my grandson keeps telling me to relax.
+computer	nokey	My laptop fan is screaming and the screen keeps freezing.
+computer	nokey	The robot vacuum in my flat seems to be spying on me.
+computer	nokey	Our servers at work go down every Friday and the pager wakes me at night.
+computer	nokey	Technology is moving too fast for somebody my age.
+computer	nokey	My phone battery dies by lunch and the charger is useless.
+computer|why	plain	Whenever the deadline is near the computer freezes, why is that?
+computer	trap	Nobody at the office can fix this machine, not even IT.
+computer	trap	Will computers take my job, do you think?
+computer	adversarial	compuuter broke AGAIN 😡💻
+computer	adversarial	my pc is dead, rip
+computer	adversarial	MACHINE LEARNING JOB INTERVIEW TOMORROW
+# --- similarity ---
+similarity	plain	Those two are so alike it's creepy.
+similarity	plain	It's the same story every single time.
+similarity	plain	She sounds exactly like my old teacher.
+similarity	plain	The two phones look the same to me.
+similarity	nokey	Those twins could pass for one person.
+similarity	nokey	This place resembles the town I grew up in.
+similarity	nokey	Both of them have an identical sense of humour.
+similarity	nokey	These cities share a lot, from the food to the weather.
+similarity	nokey	It's a carbon copy of my last job, honestly.
+similarity|family	plain	I act just like my mother when I am stressed.
+similarity	trap	Everybody in this office is the same, they all copy each other.
+similarity	trap	Don't you think dogs and wolves are alike?
+similarity	adversarial	same same lol
+similarity	adversarial	this iz the sam as last time
+similarity	adversarial	ALIKE ALIKE ALIKE THEY ARE ALL ALIKE
+# --- yes ---
+yes	plain	Yes, that is correct.
+yes	plain	Certainly, go ahead.
+yes	plain	Oh yes, absolutely.
+yes	nokey	Yeah, that's right.
+yes	nokey	Exactly, spot on.
+yes	trap	Yes, always.
+yes	trap	Certainly, if that helps.
+yes	adversarial	YESSSS
+yes	adversarial	yup 👍
+# --- no ---
+no	plain	No, that's not how it works.
+no	plain	No way, not a chance.
+no	plain	Oh no, definitely not.
+no	nokey	I disagree entirely.
+no	nokey	Never. Absolutely not.
+no	nokey	That's wrong.
+no	nokey	Not interested, thanks.
+no	trap	No, nobody asked me to come.
+no	trap	No, I think you've got it wrong.
+no	trap	No, and I am not sorry either.
+no	adversarial	NOOOOOOO
+no	adversarial	nope 🙅 nuh uh
+# --- family ---
+family	plain	My mother calls me every Sunday.
+family	plain	My family doesn't get along.
+family	plain	My daughter just started college.
+family	nokey	My stepdad yells a lot after he has been drinking.
+family	nokey	Grandpa moved in with us last winter.
+family	nokey	My aunts keep fighting over who hosts Thanksgiving.
+family	nokey	The twins won't speak to their cousin.
+family	nokey	Mum and Pa have split up after thirty years.
+family	trap	Whenever we talk my mother always says I should call more.
+family|why	plain	Why won't my father ever listen to me?
+family|generalization	plain	Nobody in my family ever calls.
+family	adversarial	mom keeps textin me like 50 times a day omg
+family	adversarial	MY DAD IS EMBARRASSING 😭
+family	adversarial	my bro is soooo annoyin lol
+# --- belief ---
+belief	plain	I think that people are basically good.
+desire	plain	I wish the summers were longer.
+belief	plain	The new policy is unfair, I feel.
+belief	nokey	In my opinion the movie was overrated.
+belief	nokey	Honestly, long holidays should be mandatory.
+desire	nokey	Wouldn't it be lovely to live by the sea?
+belief	nokey	To my mind, honesty matters more than kindness.
+belief	nokey	Convinced that the old methods were better, that's where I stand.
+belief	trap	Everyone should learn to cook, I think.
+belief	trap	Given the chance, I believe everybody can change.
+belief|computer	plain	I don't think computers will ever replace teachers.
+belief	adversarial	i thnk ur wrong tbh
+desire	adversarial	wish i cud sleep in til noon rn
+# --- feeling_bad ---
+feeling_bad	plain	I am sad all the time lately.
+feeling_bad	plain	After the funeral I am sad most days.
+feeling_bad	plain	Honestly? I am sad and I'm tired of hiding it.
+feeling_bad	plain	Today, again, I'm sad.
+feeling_bad	nokey	Everything has been heavy and grey for weeks.
+feeling_bad	nokey	So lonely these days.
+feeling_bad	nokey	Anxiety eats me alive before every meeting.
+feeling_bad	nokey	Been crying in the shower again.
+feeling_bad	nokey	Furious at my landlord and too tired to fight him.
+feeling_bad	trap	I am so sad because nobody remembers my birthday.
+feeling_bad	trap	I feel terrible, maybe I am coming down with something.
+feeling_bad	trap	I'm so lonely I could scream.
+feeling_bad	trap	These days I am anxious about everything.
+feeling_bad	adversarial	im sooo sad rn 😢
+feeling_bad	adversarial	ugh so stressed!!!
+feeling_bad	adversarial	LONELY.
+# --- feeling_good ---
+feeling_good	plain	Right now I am happy, really happy.
+feeling_good	plain	I am so happy the exam is over.
+feeling_good	plain	Truly, I am happy about the move to Seattle.
+feeling_good	nokey	Today has been wonderful, full of sunshine.
+feeling_good	nokey	Over the moon about the promotion!
+feeling_good	nokey	Life is good right now.
+feeling_good	nokey	Lighter at last, since the surgery went well.
+feeling_good	nokey	The weight has finally lifted, and the mornings taste sweet again.
+feeling_good	trap	Today I feel wonderful.
+feeling_good	trap	At last I am relieved, the exam is over.
+feeling_good	trap	Kyoto next week, and I am excited.
+feeling_good	trap	Maybe it is silly, but I am thrilled about my new puppy.
+feeling_good	adversarial	FEELIN GREAT!!! 🎉
+feeling_good	adversarial	im so happpy lol
+feeling_good	adversarial	best. day. ever.
+# --- desire ---
+desire	plain	Honestly, I want a new job.
+desire	plain	All I know is I want some peace and quiet.
+desire	plain	I want to learn the cello.
+desire	plain	Someday I want my own place, with a window that faces east.
+desire	nokey	A quiet cabin in the mountains would suit me perfectly.
+desire	nokey	Craving a cup of tea right now.
+desire	nokey	My goal this year is to run a marathon.
+desire	nokey	Would love to take a pottery class someday.
+desire	nokey	Looking for a bigger flat near the river.
+desire	trap	I always wanted to learn piano.
+desire	trap	For one day I want everybody to leave me alone.
+desire|family	plain	Deep down I want to be like my father someday.
+desire	adversarial	i wanna go hooome
+desire	adversarial	WANT WANT WANT 🍕🍕
+desire	adversarial	need coffee. now. pls
+# --- inability ---
+inability	plain	Lately I can't stop checking my phone.
+inability	plain	Somehow I can't find the words.
+inability	plain	Funny thing, I can't seem to finish anything I start.
+inability	nokey	Unable to focus on anything at work.
+inability	nokey	However hard I try, the words won't come.
+inability	nokey	Sleep refuses to come to me.
+inability	nokey	Totally unable to turn my boss down.
+inability	nokey	I lack the ability to cook anything edible.
+family|inability	plain	Around my mother I can't think straight.
+inability	trap	That same stupid song, I can't stop thinking about it.
+inability	trap	Everybody swims but I can't.
+inability	adversarial	i cant even
+inability	adversarial	cant sleep cant eat cant focus 😩
+inability	adversarial	WHERE ARE MY GLASSES I CANT FIND THEM!!!
+# --- self ---
+self	plain	I am a nurse at the county hospital.
+self	plain	I was born in a small town near Lyon.
+self	plain	At forty-two, I am living alone with two cats.
+self	plain	Back in school I was a pretty good swimmer.
+self	nokey	Fifteen years as a bus driver, and still on the night shift.
+self	nokey	Forty-one, single, working in logistics.
+self	nokey	Grew up on a farm outside Wichita.
+self	nokey	Retired last spring after thirty years of teaching.
+self	nokey	Mostly I walk the dog and watch old westerns on weekends.
+self	trap	Chef by trade, I am always cooking for my neighbors on Sundays.
+self	trap	For twenty years I was a computer programmer.
+self	trap	Maybe because I work shifts, I am a night owl.
+self	adversarial	im 17 and live in ohio
+self	adversarial	I AM A DOCTOR.
+self	adversarial	me: 34f, teacher, 2 kids
+# --- about_eliza ---
+about_eliza	plain	You seem distracted today.
+about_eliza	plain	Your tone is cold.
+about_eliza	plain	You never listen to me.
+about_eliza	plain	You are repeating yourself.
+about_eliza	nokey	That's the third time that exact sentence has come back at me.
+about_eliza	nokey	Strange, every reply just bounces my words back.
+about_eliza	nokey	The therapist seems nervous this morning.
+about_eliza	nokey	Nothing I say gets a real response from this side of the chat.
+about_eliza	nokey	Mmm, someone sounds a little judgmental today.
+about_eliza	trap	You always ask me the same thing.
+about_eliza	trap	So why do you keep answering with another question?
+about_eliza	trap	Really, I think you are not paying attention to what I said.
+about_eliza	adversarial	ur not listening!!
+about_eliza	adversarial	YOU JUST REPEATED MY WORDS BACK TO ME
+about_eliza	adversarial	u keep dodgin the question 🙄
+# --- why ---
+why	plain	Why is the sky blue?
+why	plain	Why do people yawn when others yawn?
+why	plain	Why did the shop close down?
+why	nokey	For which reason is the rent so high around here?
+why	nokey	Reason for the delay, anyone?
+why	nokey	Reason being?
+why	nokey	Wherefore the sudden change of plans?
+why	nokey	Wondering for which purpose they built that tower.
+why|generalization	plain	Why does everyone leave?
+why	trap	Why do you think the sea is salty?
+why|name	plain	Why would anyone name a dog Steve?
+why	adversarial	WHYYYYY
+why	adversarial	why tho
+# --- because ---
+because	plain	I stayed home because the baby was ill.
+because	plain	It's closed because the owner is on holiday.
+because	plain	Because my feet hurt.
+because	nokey	Since the car broke down, we walked.
+because	nokey	The reason is simple: the money ran out.
+because	nokey	Owing to the strike, trains stopped at noon.
+because	nokey	That's due to my knee giving out on the stairs.
+because	nokey	On account of the noise next door, I moved out.
+because	trap	Because everyone else was already leaving.
+because	trap	I said no because I was scared.
+because	trap	I did it because my mother asked me to, that's all.
+because	adversarial	cuz i wanted 2
+because	adversarial	bcoz its cheaper lol
+# --- question ---
+question	plain	What makes a friendship last?
+question	plain	How do people usually get over a breakup?
+question	plain	When does the pain of grief begin to fade?
+question	plain	What is the meaning of life, anyway?
+question	nokey	Is it normal to talk to oneself?
+question	nokey	Most couples fight about money, don't they?
+question	nokey	Which is better for the soul, city or country?
+question	nokey	Can a person really change at fifty?
+question	nokey	Does anybody actually enjoy small talk?
+question	trap	How do you make friends as an adult when everybody already has theirs?
+question	trap	What do you think makes people happy?
+question	trap	When someone is always late, is it rude?
+question	adversarial	wat do ppl even do all day
+question	adversarial	HOW?!
+question	adversarial	wen is it ok 2 quit a hobby
+# --- generalization ---
+generalization	plain	Everyone leaves me eventually.
+generalization	plain	Nobody ever calls.
+generalization	plain	It always rains on weekends.
+generalization	nokey	All people turn selfish at the end of the day.
+generalization	nokey	Never once has anyone helped me.
+generalization	nokey	Every single driver in this town is reckless.
+generalization	nokey	Each and every landlord is a crook.
+generalization	trap	Everyone thinks computers are magic.
+generalization	trap	It is always the same with men, they never call back.
+generalization	trap	Everybody I know says maybe and means no.
+generalization	adversarial	ppl r all the same lol
+generalization	adversarial	NOBODY CARES
+# --- none ---
+none	nokey	The train leaves at half past nine.
+none	nokey	Our street has three oak trees and a bakery.
+none	nokey	It rained all afternoon.
+none	nokey	Tuesday is recycling day.
+none	nokey	Next to the post office stands the library.
+none	nokey	There is a bowl of oranges on the table.
+none	trap	The bakery opens at six, and that is when the line starts.
+none	trap	The library closes early on Fridays, which is how it has been for years.
+none	trap	No parking is allowed on this side of the street on Mondays.
+none	trap	The sign by the elevator says the exit is on your left.
+none	adversarial	meh
+none	adversarial	so yeah
+none	adversarial	nothin much, just chillin
+none	adversarial	random thought: the sky is orange tonight

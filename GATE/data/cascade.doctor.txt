@@ -1,0 +1,7 @@
+# Cascade thresholds for script doctor, written by probe cascadetune.
+# Chosen by 5-fold cross-validation on the training set only: among the settings whose
+# held-out accuracy is within 0.5 points of the best, the one that runs the fewest models.
+# A model is confident when its top probability is at least confidence and the gap to its
+# second choice is at least margin.
+confidence 0.90
+margin 0.00

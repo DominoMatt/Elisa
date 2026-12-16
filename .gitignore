@@ -21,6 +21,11 @@
 # Training-mode logs (turns typed by a person)
 /PROBE/logs/
 
+# GATE: the same (cache seeded from PROBE/cache, heads rebuilt by `gate heads`, reports by `gate headroom`)
+/GATE/cache/
+/GATE/heads/
+/GATE/results/
+
 # Shared lock: every command that loads a model runs under
 #   flock .model.lock <command>
 # so only one model is ever in memory, across all processes
