@@ -22,6 +22,7 @@
 #include "model_profile.h"
 #include "model_session.h"
 #include "safetensors.h"
+#include "sensebench.h"
 #include "tensor_ops.h"
 #include "utf8.h"
 
@@ -702,6 +703,136 @@ static void test_model_config(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Word senses and stand-ins                                            */
+/* ------------------------------------------------------------------ */
+
+#define AUC_TOLERANCE 1e-12
+
+static const char TINY_VOCAB[] = "[UNK]\n[CLS]\n[SEP]\nquery\n:\nmy\nmum\n##my\nbank\nthe\nmu\n##m\n";
+
+static WordPiece *load_tiny_tokenizer(void)
+{
+    char error_text[ERROR_SIZE];
+
+    return wordpiece_load_from_string(TINY_VOCAB, strlen(TINY_VOCAB), "tiny vocab", error_text, ERROR_SIZE);
+}
+
+static void check_located(const char *test_name, const WordPiece *tokenizer, const char *prefix,
+                          const char *word, const char *sentence,
+                          size_t expected_position, size_t expected_pieces)
+{
+    char error_text[ERROR_SIZE];
+    size_t position = 0;
+    size_t pieces = 0;
+    int found = sensebench_locate_word(tokenizer, prefix, word, sentence, &position, &pieces,
+                                       error_text, ERROR_SIZE);
+
+    check_true(test_name, found && position == expected_position && pieces == expected_pieces);
+}
+
+static void test_locate_word(void)
+{
+    WordPiece *tokenizer = load_tiny_tokenizer();
+    char error_text[ERROR_SIZE];
+    size_t position = 0;
+    size_t pieces = 0;
+    int found;
+
+    check_true("tiny tokenizer loads", tokenizer != NULL);
+    if (tokenizer == NULL) {
+        return;
+    }
+    check_located("locate: a single-piece word", tokenizer, "", "bank", "The bank, my bank.", 2, 1);
+    check_located("locate: the match is case-insensitive", tokenizer, "", "bank", "The BANK", 2, 1);
+    check_located("locate: a word split into several pieces", tokenizer, "", "mummy", "My mummy", 2, 2);
+    check_located("locate: the e5 prefix shifts the position", tokenizer, "query: ", "mum", "My mum", 4, 1);
+    check_located("locate: a word that also occurs in the prefix", tokenizer, "query: ", "query", "my query", 4, 1);
+
+    found = sensebench_locate_word(tokenizer, "", "mum", "My mummy", &position, &pieces, error_text, ERROR_SIZE);
+    check_true("locate: a word must not match the start of a longer word", !found);
+    check_contains("locate: the not-found error names the word", error_text, "\"mum\"");
+    check_contains("locate: the not-found error shows the sentence", error_text, "My mummy");
+    found = sensebench_locate_word(tokenizer, "query: ", "bank", "query bank", &position, &pieces,
+                                   error_text, ERROR_SIZE);
+    check_true("locate: a match inside the prefix does not count", found && position == 4);
+    wordpiece_free(tokenizer);
+}
+
+static void test_data_parsing(void)
+{
+    static const char GOOD_SENSES[] = "# comment\n\nbank\triver\tThe river bank.\r\nbank\tmoney\tThe bank.\n";
+    static const char GOOD_STANDINS[] = "MOTHER\tstandin\tmum\tMy mum.\n/FAMILY\tnot\tuncle\tAn uncle.";
+    DataTable table;
+    char error_text[ERROR_SIZE];
+
+    check_true("senses parse", senses_parse(GOOD_SENSES, strlen(GOOD_SENSES), "s.txt", &table, error_text, ERROR_SIZE));
+    check_whole("senses: comments and blank lines are skipped", 2, (unsigned long)table.count);
+    check_whole("senses: line numbers are kept", 4, table.rows[1].line_number);
+    check_text("senses: the sentence field", "The river bank.", table.rows[0].fields[SENSES_FIELD_SENTENCE]);
+    data_table_free(&table);
+
+    check_true("standins parse (no final newline)",
+               standins_parse(GOOD_STANDINS, strlen(GOOD_STANDINS), "t.txt", &table, error_text, ERROR_SIZE));
+    check_text("standins: keyword and tag", "/FAMILY", table.rows[1].fields[STANDINS_FIELD_KEYWORD]);
+    check_text("standins: the word field", "mum", table.rows[0].fields[STANDINS_FIELD_WORD]);
+    data_table_free(&table);
+
+    check_true("a senses line with two fields is refused",
+               !senses_parse("bank\tmoney\n", 11, "s.txt", &table, error_text, ERROR_SIZE));
+    check_contains("bad line message has file and line", error_text, "s.txt:1: expected");
+    check_true("a senses line with four fields is refused",
+               !senses_parse("# c\nbank\tmoney\tx\ty\n", 19, "s.txt", &table, error_text, ERROR_SIZE));
+    check_contains("bad line number counts comments", error_text, "s.txt:2:");
+    check_true("an empty field is refused",
+               !senses_parse("bank\t\tx\n", 9, "s.txt", &table, error_text, ERROR_SIZE));
+    check_contains("empty field message", error_text, "no empty field");
+    check_true("an unknown role is refused",
+               !standins_parse("MOTHER\tmaybe\tmum\tMy mum.\n", 26, "t.txt", &table, error_text, ERROR_SIZE));
+    check_contains("role message", error_text, "t.txt:1: expected the role");
+}
+
+static void test_auc_and_threshold(void)
+{
+    static const double SCORES[] = {0.9, 0.8, 0.7, 0.6, 0.5, 0.4};
+    static const int LABELS[] = {1, 1, 0, 1, 0, 0};
+    static const double TIED_SCORES[] = {0.5, 0.5, 0.5, 0.5};
+    static const int TIED_LABELS[] = {1, 0, 1, 0};
+    static const double SEPARATED_SCORES[] = {0.1, 0.2, 0.8, 0.9};
+    static const int SEPARATED_LABELS[] = {0, 0, 1, 1};
+    double accuracy = 0.0;
+    double threshold;
+    size_t indices[5];
+    size_t other_indices[5];
+    size_t seen_mask = 0;
+    size_t index;
+
+    /* Positives 0.9 0.8 0.6, negatives 0.7 0.5 0.4: 8 of the 9 pairs are won. */
+    check_close("AUC of a hand-made list", 8.0 / 9.0, sensebench_auc(SCORES, LABELS, 6), AUC_TOLERANCE);
+    check_close("AUC with every score tied is one half", 0.5, sensebench_auc(TIED_SCORES, TIED_LABELS, 4), AUC_TOLERANCE);
+    check_close("AUC of a perfect ranking", 1.0, sensebench_auc(SEPARATED_SCORES, SEPARATED_LABELS, 4), AUC_TOLERANCE);
+    check_close("AUC with one class missing is -1", -1.0, sensebench_auc(SEPARATED_SCORES, SEPARATED_LABELS, 2), AUC_TOLERANCE);
+
+    threshold = sensebench_best_threshold(SEPARATED_SCORES, SEPARATED_LABELS, 4, &accuracy);
+    check_close("best threshold separates the classes", 0.5, threshold, AUC_TOLERANCE);
+    check_close("best threshold accuracy", 1.0, accuracy, AUC_TOLERANCE);
+
+    sensebench_shuffled_indices(5, 1966UL, indices);
+    sensebench_shuffled_indices(5, 1966UL, other_indices);
+    check_true("shuffle is repeatable", memcmp(indices, other_indices, sizeof(indices)) == 0);
+    for (index = 0; index < 5; index++) {
+        seen_mask = seen_mask | ((size_t)1 << indices[index]);
+    }
+    check_whole("shuffle is a permutation", 31, (unsigned long)seen_mask);
+}
+
+static void test_sensebench(void)
+{
+    test_locate_word();
+    test_data_parsing();
+    test_auc_and_threshold();
+}
+
+/* ------------------------------------------------------------------ */
 /* Reference files                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1213,6 +1344,7 @@ int main(int argument_count, char **arguments)
     test_memory_gate();
     test_profiles();
     test_model_config();
+    test_sensebench();
 
     printf("== Reference checks against PyTorch (one model at a time)\n");
     test_reference_checks();

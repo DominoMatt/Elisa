@@ -11,12 +11,17 @@
 
 #include "memory_gate.h"
 #include "model_session.h"
+#include "sensebench.h"
 #include "tensor_ops.h"
 
 #define DEFAULT_PROFILE_PATH "models.txt"
 #define DEFAULT_MODEL_NAME "minilm"
 #define DEFAULT_SHOWN_DIMENSIONS 8
 #define MAX_MIN_FREE_MB 100000UL
+#define DEFAULT_SENSES_PATH "data/senses.txt"
+#define DEFAULT_STANDINS_PATH "data/standins.txt"
+#define DEFAULT_TEMPLATES_PATH "data/templates.txt"
+#define ALL_MODELS_NAME "all"
 #define MS_PER_SECOND 1000.0
 
 #define SENSE_DISTILBERT_NAME "distilbert"
@@ -37,9 +42,13 @@ typedef struct {
     const char *profile_path;
     const char *model_name;
     const char *prefix_override;      /* NULL: use the profile's prefix */
+    int model_given;                  /* 1 when --model was on the command line */
+    const char *senses_path;
+    const char *standins_path;
+    const char *templates_path;
     unsigned long min_free_mb;        /* 0: default threshold */
     int similar_mode;
-    const char *command;              /* NULL, "sense" or "bench" */
+    const char *command;              /* NULL, "sense", "sensebench" or "bench" */
     const char *bench_child_name;     /* hidden flag, set by bench */
     const char **texts;
     size_t text_count;
@@ -51,6 +60,7 @@ static void print_usage(const char *program_name)
     printf("Usage: %s --model NAME \"text\"\n", program_name);
     printf("       %s --model NAME --similar \"text A\" \"text B\" ...\n", program_name);
     printf("       %s sense\n", program_name);
+    printf("       %s sensebench [--model NAME|all] [--senses PATH] [--standins PATH] [--templates PATH]\n", program_name);
     printf("       %s bench\n", program_name);
     printf("\n");
     printf("A transformer encoder run straight from safetensors files.\n");
@@ -67,6 +77,7 @@ static void print_usage(const char *program_name)
     printf("\n");
     printf("Commands:\n");
     printf("  sense              Firth's \"company it keeps\": contextual vs static vectors for \"bank\" and \"bat\"\n");
+    printf("  sensebench         word-sense and stand-in benchmark (data/senses.txt, data/standins.txt), all models or one\n");
     printf("  bench              load time, encode time and peak memory of each model\n");
 }
 
@@ -95,6 +106,9 @@ static int option_needs_value(const char *argument)
     return strcmp(argument, "--model") == 0
            || strcmp(argument, "--models") == 0
            || strcmp(argument, "--prefix") == 0
+           || strcmp(argument, "--senses") == 0
+           || strcmp(argument, "--standins") == 0
+           || strcmp(argument, "--templates") == 0
            || strcmp(argument, "--min-free-mb") == 0
            || strcmp(argument, BENCH_CHILD_FLAG) == 0;
 }
@@ -103,10 +117,17 @@ static int apply_option_value(Options *options, const char *argument, const char
 {
     if (strcmp(argument, "--model") == 0) {
         options->model_name = value;
+        options->model_given = 1;
     } else if (strcmp(argument, "--models") == 0) {
         options->profile_path = value;
     } else if (strcmp(argument, "--prefix") == 0) {
         options->prefix_override = value;
+    } else if (strcmp(argument, "--senses") == 0) {
+        options->senses_path = value;
+    } else if (strcmp(argument, "--standins") == 0) {
+        options->standins_path = value;
+    } else if (strcmp(argument, "--templates") == 0) {
+        options->templates_path = value;
     } else if (strcmp(argument, BENCH_CHILD_FLAG) == 0) {
         options->bench_child_name = value;
     } else if (!parse_whole_number(value, MAX_MIN_FREE_MB, &options->min_free_mb)) {
@@ -125,6 +146,9 @@ static int parse_arguments(int argument_count, char **arguments, Options *option
     memset(options, 0, sizeof(*options));
     options->profile_path = DEFAULT_PROFILE_PATH;
     options->model_name = DEFAULT_MODEL_NAME;
+    options->senses_path = DEFAULT_SENSES_PATH;
+    options->standins_path = DEFAULT_STANDINS_PATH;
+    options->templates_path = DEFAULT_TEMPLATES_PATH;
     options->program_name = arguments[0];
     options->texts = (const char **)calloc((size_t)argument_count + 1, sizeof(const char *));
     if (options->texts == NULL) {
@@ -154,7 +178,8 @@ static int parse_arguments(int argument_count, char **arguments, Options *option
             fprintf(stderr, "unknown option: %s\n", argument);
             return -1;
         } else if (options->command == NULL && options->text_count == 0
-                   && (strcmp(argument, "sense") == 0 || strcmp(argument, "bench") == 0)) {
+                   && (strcmp(argument, "sense") == 0 || strcmp(argument, "sensebench") == 0
+                       || strcmp(argument, "bench") == 0)) {
             options->command = argument;
         } else {
             options->texts[options->text_count] = argument;
@@ -681,6 +706,20 @@ static int run_bench(const Options *options, const ProfileTable *table)
 /* Main                                                                 */
 /* ------------------------------------------------------------------ */
 
+static int run_sensebench_command(const Options *options, const ProfileTable *table)
+{
+    SenseBenchConfig config;
+    int all_models = !options->model_given || strcmp(options->model_name, ALL_MODELS_NAME) == 0;
+
+    memset(&config, 0, sizeof(config));
+    config.model_name = all_models ? NULL : options->model_name;
+    config.senses_path = options->senses_path;
+    config.standins_path = options->standins_path;
+    config.templates_path = options->templates_path;
+    config.min_free_mb = options->min_free_mb;
+    return sensebench_run(&config, table);
+}
+
 static int run_with_options(const Options *options)
 {
     ProfileTable table;
@@ -694,6 +733,9 @@ static int run_with_options(const Options *options)
     }
     if (options->command != NULL && strcmp(options->command, "sense") == 0) {
         return run_sense(options, &table);
+    }
+    if (options->command != NULL && strcmp(options->command, "sensebench") == 0) {
+        return run_sensebench_command(options, &table);
     }
     if (options->command != NULL && strcmp(options->command, "bench") == 0) {
         return run_bench(options, &table);

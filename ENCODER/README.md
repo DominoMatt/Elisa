@@ -155,6 +155,148 @@ embedding is a single vector per word, so it gives 1.00 everywhere: that is
 exactly what ELIZA-style whole-word handling, and the pre-2013 word vectors,
 could not get past.
 
+## Word senses and stand-ins
+
+`./encoder sensebench` is the larger version of the `sense` demo. It tests
+ROADMAP.md assumption 1 and decides whether "soft keyword spotting" can
+work: using a word's context vector to decide that "mum" plays DOCTOR's
+MOTHER role.
+
+    ./encoder sensebench [--model NAME|all] [--senses PATH] [--standins PATH] [--templates PATH]
+
+It reads three TAB-separated files in `data/` (`#` lines and blank lines are
+ignored; a bad line is refused with `file:line: expected ...`):
+
+- `senses.txt`: `word`, `sense`, `sentence`. 568 lines, 28 words with 2 or 3
+  senses and 8 sentences per sense, including DOCTOR keywords ("mother",
+  "dream", "remember", "brother", ...).
+- `standins.txt`: `keyword`, `role`, `word`, `sentence`. 320 lines. The
+  role is `standin` (the word plays that keyword's role: "My mum never
+  listens to me" for MOTHER) or `not` (it does not: "Keep mum about the
+  party", or the keyword itself in another sense: "Necessity is the mother
+  of invention"). A keyword may be a tag such as `/FAMILY` or `/BELIEF`.
+- `templates.txt`: `KEYWORD`, `sentence`. Three plain sentences per
+  keyword, used to build reference vectors (below).
+
+**The word vector.** The sentence is tokenized, the word is tokenized alone,
+and its WordPiece pieces are looked up in the sentence's token list (so
+matching happens after the tokenizer's normalization, lowercasing included,
+and a word split into several pieces is found as a run). A match must not be
+followed by a `##` continuation piece, so "mum" is not found inside
+"mummy" when that splits as `mum ##my`. For e5 the profile prefix `query: `
+shifts every position, so the search starts after the prefix's own pieces. A
+word that cannot be found is an error naming the file and line. The word
+vector is the mean of the last-layer vectors of its pieces. The static
+baseline is the mean of the same pieces' rows of the input embedding table.
+
+**Sense test.** For each occurrence of a word, is its most similar *other*
+occurrence of the same word (by cosine) of the same sense? Also the average
+cosine of same-sense pairs and of different-sense pairs, and the gap
+between them. The static vector gives the same vector to every occurrence,
+so every other occurrence ties; ties are scored as the share of tied
+neighbours with the same sense (the expected result of a random pick), which
+is chance for the data: 30.4% for 3-sense words and 46.7% for 2-sense words,
+36.4% overall. That the static baseline lands exactly there is the check that
+the test measures what it claims to.
+
+**Stand-in test.** Each line is scored by the cosine between the word's
+vector in its sentence and the keyword's reference vector. The reference is
+the average of the keyword's own context vectors in `standin` sentences
+where the word is the keyword itself; if there are none it is the average
+over the keyword's three template sentences. The answer key has no such
+lines (the keyword itself never appears as a stand-in), so **every
+reference here comes from `templates.txt`**. A tag uses the pooled vectors of
+its member keywords in the DOCTOR script (`/FAMILY`: MOTHER, MOM, FATHER, DAD,
+SISTER, BROTHER, WIFE, HUSBAND, CHILDREN, SON, DAUGHTER; `/BELIEF`: FEELING,
+THINK, BELIEVE, WISH). Reported: ROC AUC of standin against not, the best
+accuracy over all thresholds (chosen on the same lines, so optimistic), and
+precision and recall on held-out lines. For the held-out numbers the lines are
+shuffled with a fixed seed (1966), a threshold is chosen on the first half
+and then applied unchanged to the second half. Nothing is tuned on the
+lines that are reported. The ten worst errors are listed with their
+sentences.
+
+**Memory.** Like `sense`, it loads one model, collects all its word vectors,
+frees the model, and only then analyses and loads the next. Run it under the
+shared lock when another job may be loading models:
+`flock ../.model.lock ./encoder sensebench`.
+
+### Results
+
+Run on this machine with `./encoder sensebench` (fixed data, deterministic).
+Times are CPU seconds for loading the model and embedding 984 sentences, one
+sentence at a time.
+
+| model | NN accuracy | same-sense cos | different-sense cos | gap | static NN | time |
+|---|---|---|---|---|---|---|
+| minilm | 87.9% | 0.785 | 0.673 | 0.112 | 36.4% | 98 s |
+| e5 | 89.4% | 0.869 | 0.804 | 0.065 | 36.4% | 227 s |
+| distilbert | **94.7%** | 0.772 | 0.623 | **0.149** | 36.4% | 363 s |
+
+| model | AUC | best accuracy | held-out precision | held-out recall |
+|---|---|---|---|---|
+| minilm | 0.517 | 63.4% | 64.4% | 100.0% |
+| e5 | 0.602 | 67.2% | 66.4% | 92.2% |
+| distilbert | **0.745** | 73.4% | 81.0% | 78.6% |
+
+Always answering "stand-in" scores 62.5% on this data (200 of 320 lines),
+which is the accuracy to beat; MiniLM's 63.4% is barely above it, and its
+held-out threshold (-1.03) is degenerate: it accepts everything, hence
+recall 100.0% and precision just the base rate.
+
+Hardest words for the sense test: ring, crane, bow, brother (MiniLM, e5);
+sorry, pitch, brother, ring, mother (DistilBERT). The easiest are words whose
+senses sit in different kinds of sentence (can, think, watch, bank, bat).
+
+Telling stand-in errors (DistilBERT; cosine to the keyword reference):
+
+    IF     not  if       0.82  I wonder if the store is open.
+    PERHAPS not perhaps  0.87  Perhaps you would like some tea?
+    CHILDREN not kids    0.80  The goat gave birth to two kids on the farm last night.
+    HELLO  not  hello    0.83  Tell Anna I said hello when you see her.
+
+In e5, "My pop taught me how to fish" (FATHER, a real stand-in) scores only
+0.46.
+
+### What the numbers show, and what they do not
+
+- **Context vectors do tell senses apart, and static ones cannot.** All three
+  models are far above the 36.4% chance level of the static baseline, and
+  DistilBERT is clearly best (94.7%), with the largest gap between same-sense and
+  different-sense cosines. This supports the working assumption that
+  DistilBERT is the model for a word's sense in its sentence. e5 has the
+  highest raw cosines because its vectors are squeezed into a narrow cone, so
+  its gap is small even though its nearest-neighbour accuracy is good; raw
+  cosine values are not comparable between models, only each model against
+  itself.
+- **Telling senses of one word apart is easy compared with the stand-in
+  task.** Here a single global threshold must work across 28 keywords and
+  a mixed bag of words, and the cosines of different keywords sit at very
+  different levels. AUC is 0.52 (MiniLM), 0.60 (e5) and 0.75 (DistilBERT).
+  Only DistilBERT is clearly informative, and even it is wrong on roughly one
+  line in four (best accuracy 73.4% against a 62.5% majority baseline).
+- **The main failure is the keyword itself in a non-role use**, and function
+  words in general: "if" in "I wonder if the store is open", "hello" as a
+  greeting reported in speech, "perhaps" in a question. The context vector
+  carries a lot of the word's identity, so a word that is the keyword
+  scores high whatever it is doing, which is exactly the case the test is
+  built to catch. The word-in-sentence signal is not by itself enough to
+  separate the role from the word.
+- **Limits.** The reference vectors come from only three template sentences
+  per keyword, written by us, so the test measures a particular choice of
+  references as well as the models. The sentences were written for this
+  test, are in a similar register and were not checked by anyone else. One
+  split and one seed: the held-out figures have a sampling error of several
+  points on 160 lines. Per-keyword thresholds, better references (more
+  sentences, or the keyword's stand-in sentences themselves) and a trained
+  classifier on the vectors were not tried; they may do much better, and
+  this benchmark would measure them.
+- **Verdict.** Soft keyword spotting with a single cosine threshold against a
+  small reference is not reliable enough to replace ELIZA's exact match, but
+  DistilBERT is the only model with a usable signal and is worth
+  carrying forward to the next step (per-keyword thresholds or a small
+  trained head, as in ROUTER/).
+
 ## The serial memory gate
 
 The machine has 4 GB of RAM (about 1.8 GB free). The rule everywhere, in
@@ -206,6 +348,7 @@ Run from the `ENCODER/` folder so `models.txt` and its relative model paths reso
     ./encoder --model e5 --similar "how much protein should a female eat" "As a general guideline, the CDC's average requirement of protein for women is 46 grams per day." "Definition of summit for English Language Learners"
     ./encoder --model e5 --prefix "passage: " "A document to be searched."
     ./encoder sense
+    ./encoder sensebench
     ./encoder bench
 
 Options: `--model NAME` (default `minilm`), `--similar`, `--prefix TEXT`,
