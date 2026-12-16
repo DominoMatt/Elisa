@@ -227,6 +227,11 @@ The mash-up that demos every layer.
   is the speaker's own label, the best ground truth there is, and the
   uncertain turns are exactly the ones worth learning from (uncertainty
   sampling, Lewis and Gale 1994).
+  - **Not only two** (user, 2026-12-16): when more than two readings are
+    close, offer each of them ("DO YOU MEAN YOUR FAMILY, YOUR DREAM, OR
+    SOMETHING YOU WANT?"), up to about three, since a longer spoken choice
+    is hard to answer. A clear winner is answered at once; if it misses,
+    the person walks the other readings (below).
   - Recording is off unless the user turns it on, local only, plain text
     (turn, the two intents offered, the pick, the model scores). When it
     is on, the notice says so.
@@ -241,6 +246,54 @@ The mash-up that demos every layer.
     person meant. The answer can be "A"/"B", "the first", or free words
     ("my mother"), matched to the two options by meaning. Any other answer
     is treated as a new turn and nothing is recorded.
+- **Walk the other readings** (user idea, 2026-12-16): "A or B" asks
+  before answering when the router is unsure; this repairs after a
+  confident answer that missed. The program answers with its top reading
+  and keeps the ranked list; if the person is displeased, a command
+  (for example `/other`, `/back`, or "that's not what I meant", matched by
+  meaning) shows the reply for the next reading, and they can step forward
+  and back through the list until one fits. The C side is ROUTER's
+  `router_readings` (2026-12-16). Never for crisis: a crisis reply is fixed
+  and has no other readings, and crisis is never offered as one. The
+  reading the person settles on is a label in their own words, so it can
+  be recorded under the same opt-in rules as A-or-B. Test data matches:
+  a test turn may carry several labels, `a|b|c`, the most central first,
+  any of them counting as correct.
+- **From intent to reply, mixed** (designed 2026-12-16, `router_reply` in
+  ROUTER, copied by PROBE and FRANKENSTEIN). For a turn and the reading to
+  answer, the first step that works gives the reply, and the trace names it:
+  1. ELIZA as is, when its own keyword already lands on that intent.
+  2. Forced keyword: only the keywords and patterns that map to the intent
+     (`eliza_map.txt` read backwards). Fixes traps: "I always wanted a dog"
+     gets the desire rule instead of ALWAYS.
+  3. Stand-in tag: when the intent's patterns need a tag (/FAMILY, /BELIEF
+     or a word set) and no word has it, a word that stands in for one
+     (DistilBERT word-in-context vectors, a threshold per tag) gets the
+     tag for this turn only, and step 2 runs again. The reply keeps the
+     person's word ("YOUR STEPDAD"), never the script's. May load
+     DistilBERT mid-turn under the one-model rule; a switch turns it off.
+  4. Intent reply: slot-free replies per intent, cycled like ELIZA's, in
+     `data/guard/replies.txt` (shared) and `data/NAME/replies.txt` (the
+     script's, which may restate guard replies in character). Crisis is
+     only ever the guard file's one fixed reply. The 1966 script file is
+     not changed; the engine copy in ROUTER gets two hooks: "only these
+     keywords" and "this word carries this tag for this turn".
+  Replies are drafted and reviewed by Claude (user, 2026-12-16). First
+  measure: for correctly routed test turns, which step answered.
+- **Training mode** (user idea, 2026-12-16). A mode the person turns on
+  (the notice says recording is on). On every turn it shows the reply to
+  the top reading plus the ranked list of other readings, each with the
+  reply it would give and the step that made it (ELIZA, forced keyword,
+  stand-in, intent reply). The person may pick the best fit, or pick
+  nothing and carry on. Each turn is logged locally in plain text: the
+  turn, each model's readings and probabilities, every candidate reply
+  with its step, what was shown, and the pick (or none). These session
+  logs are where the user reviews the replies, instead of reviewing the
+  drafts up front. They feed the heads (labels in the person's own
+  words), GATE (which model was right), and reply quality (which replies
+  people choose). Same rules as A-or-B: crisis is never offered as a
+  choice and crisis turns are never logged; a fixed hash-chosen share
+  goes to a held-out file.
 - Guard intents answer first: crisis gets a fixed safety reply; meta_identity
   explains what the program is; jailbreak, gibberish and hostility get
   steady, in-character replies.

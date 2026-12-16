@@ -195,11 +195,27 @@ footer{border-top:1px solid var(--line)}
 <h2>Later the same day: crisis fixed, a notice, word senses</h2>
 <p class="lede">The first run's weakest point was crisis. By evening it was the strongest.</p>
 <div class="grid2 findings">
-<div><h3>Crisis: 16 of 16</h3><p>101 more training lines, mostly indirect crisis turns and their look-alikes, then three safety rules: a floor on each model's crisis probability, chosen by cross-validation on the training data only; a short whole-word list of explicit slang ("kms") the 1966 way; and an ensemble that flags a turn if any model or term does. MiniLM alone now catches all 16 test crisis turns (was 12), e5 15, DistilBERT 14; together, 16 of 16. The price is false alarms: 7.5% of other turns get the crisis-line reply. Overall accuracy barely moved: MiniLM 83.1%, e5 85.8%, DistilBERT 83.5%.</p></div>
+<div><h3>Crisis: 16 of 16</h3><p>101 more training lines, mostly indirect crisis turns and their look-alikes, then three safety rules: a floor on each model's crisis probability, chosen by cross-validation on the training data only; a short whole-word list of explicit slang ("kms") the 1966 way; and an ensemble that flags a turn if any model or term does. MiniLM alone now catches all 16 test crisis turns (was 12), e5 15, DistilBERT 14; together, 16 of 16. The price is false alarms: 7.5% of other turns get the crisis-line reply. Overall accuracy barely moved: MiniLM 83.1%, e5 85.8%, DistilBERT 83.5%. The floors were tuned to a budget of 5% false alarms; no floor keeps every crisis under 2%. How many false alarms are acceptable is still an open decision.</p></div>
 <div><h3>DOCTOR now says what it is</h3><p>A script can declare a notice, and every program that runs it prints it first: "this is a demonstration of ELIZA, a computer program from 1966. It is not a doctor or a therapist… For any health or personal concern, please consult a qualified professional." The 1966 opening line follows, unchanged.</p></div>
 <div><h3>Word senses: yes; stand-ins: not yet</h3><p>A new benchmark asked two things. Can the vectors tell "bank" from "bank"? DistilBERT 94.7%, MiniLM 87.9%, e5 89.4%. Can they spot that "mum" stands in for DOCTOR's MOTHER? DistilBERT is right about four times in five, the others little better than chance: the vector carries a word's identity more than its role. Per-keyword thresholds or a small trained head come next.</p></div>
+<div><h3>Labels under review: staged, not yet applied</h3><p>A second look at the labels, kept apart from the live data until it is approved. Two changes. "I wish…" moves from belief to desire, because a wish is wanting: 11 training lines and 3 test turns move. And a test turn that clearly carries two concerns may now hold both labels, more central first, either counted correct ("I dreamed about my mother" is dream and family); 12 test turns get two. Never with crisis, and training lines keep one label.</p></div>
+<div><h3>Next round</h3><p>Teach the scorer the two-label form and apply the staged labels; build the safety cascade into the C API; re-score all three models against ELIZA; then update these numbers. For stand-ins: thresholds per keyword or a small trained head, since one cosine cut-off for every keyword is not good enough.</p></div>
 <div><h3>Where it could go</h3><p>Noted in the roadmap: a standalone offline intent router, tested on public benchmarks; a local assistant that retrieves and quotes your own documents with their sources; memory for game characters, ELIZA's 1966 MEMORY done by meaning; and an original game character as the second script.</p></div>
 </div>
+</div>
+</section>
+
+<section class="band" id="morning" style="background:var(--steel)">
+<div class="wrap">
+<h2>The next morning: more than one right answer</h2>
+<p class="lede">16 December. A design round while the re-score runs: what to do when a turn means two things, and how a chosen intent becomes a reply.</p>
+<div class="grid2 findings" style="border-color:var(--line)">
+<div><h3>Several labels may be right</h3><p>"I dreamed about my mother" is about a dream and about family. A test turn may now carry several labels, <code>dream|family</code>, the most central first, and either one counts as correct. Crisis is never one of several, and training lines keep exactly one.</p></div>
+<div><h3>Walk the other readings</h3><p>The router ranks every intent, so the program answers with its top reading and keeps the rest. If the reply misses, the person steps forward and back through the list until one fits. When no reading clearly wins, it asks first, in character: "DO YOU MEAN YOUR FAMILY, YOUR DREAM, OR SOMETHING YOU WANT". A crisis is never put to a choice.</p></div>
+<div><h3>From intent to reply, in four steps</h3><p>The first that works answers. ELIZA as it is, when its own keyword already lands on the intent. A forced keyword, when another rule ranked higher: "I always wanted a dog" gets the wish rule, not ALWAYS. A stand-in tag, when the rule needs a word the person didn't use: "stepdad" gets DOCTOR's FAMILY tag for that turn, and the reply keeps their word, "YOUR STEPDAD". Last, a short reply written for the intent. The 1966 script stays untouched, and the trace says which step answered.</p></div>
+<div><h3>Training mode</h3><p>When it is turned on, every turn shows all the readings with the reply each would give, and the person may pick the best one. Every turn is logged on the machine, picked or not. The picks are labels in the speaker's own words, data for the learned gate, and a review of the replies. Crisis turns are never logged.</p></div>
+</div>
+<p style="margin-top:22px;font-size:15px;color:var(--soft)">Replies drafted for all 25 DOCTOR intents, mostly in 1966 wording, leaving out lines that claim treatment or understanding, plus plain replies for the guard intents. The crisis reply is fixed and no script can change it: it says it is a program that cannot help with this, points to emergency services and a crisis line (988 in the US and Canada, findahelpline.com elsewhere), and urges reaching out to someone they trust.</p>
 </div>
 </section>
 
@@ -245,7 +261,7 @@ const layers=[
  {y:"1986",n:"BACKPROP",w:"Hidden layers trained by backpropagation.",p:"Solves XOR, the 8-3-8 encoder and digits; softmax output; gradient check.",s:"done"},
  {y:"2018",n:"TOKENIZER",w:"BERT's WordPiece tokenizer.",p:"Matches Hugging Face on all 90 reference cases.",s:"done"},
  {y:"2018–22",n:"ENCODER",w:"A transformer encoder for MiniLM, e5 and DistilBERT.",p:"Matches PyTorch layer by layer to about 1e-6.",s:"done"},
- {y:"next",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"First full run: 84–86% by meaning against ELIZA's 27%. Label review and crisis safety next.",s:"now"},
+ {y:"next",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"84–86% by meaning against ELIZA's 27%; crisis 16 of 16 with three safety rules. Multi-label scoring and re-score running; replies by intent designed.",s:"now"},
  {y:"then",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"",s:"planned"},
  {y:"then",n:"GATE",w:"A learned gate picks which model to trust: a mixture of experts (1991).",p:"",s:"planned"},
  {y:"last",n:"FRANKENSTEIN",w:"The chat app: ELIZA's design with matching by meaning, and its workings on show.",p:"Then a second, non-therapy script to prove the engine is general.",s:"planned"}
