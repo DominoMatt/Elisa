@@ -159,7 +159,13 @@ small generative model)? Not yet decided.
 
 Turn ELIZA's keywords into intents and route by meaning.
 
-- **In progress (2026-12-15).** 32 intents: 7 guard + 25 DOCTOR. About
+- **Status (2026-12-16): routing, crisis safety, multi-label scoring,
+  ranked readings, replies by intent and the cascade are built** (see
+  ROUTER/README.md for numbers). Held-out accuracy: ELIZA 1966 29.1%,
+  MiniLM 84.4%, e5 86.2%, DistilBERT 83.7%; the cascade 84.9% with crisis
+  rules applied, at 1.28 models per turn. Next: the stand-in reply step
+  (calibration in ENCODER/), then PROBE.
+- **Started 2026-12-15.** 32 intents: 7 guard + 25 DOCTOR. About
   1,300 training and 440 held-out test phrasings, written by two separate
   writers, the test set with no view of the training set (lines that
   happened to match were removed from test). Each example is tagged
@@ -173,7 +179,9 @@ Turn ELIZA's keywords into intents and route by meaning.
   (BACKPROP's softmax output, no hidden layer) on the cached vectors.
 - **Experiment:** does e5 route better than MiniLM on a logistic head?
   Measure accuracy on held-out phrasings.
-- Fall back to the 1966 keyword match when no intent is confident enough.
+- ~~Fall back to the 1966 keyword match when no intent is confident
+  enough.~~ Measured and dropped: the fallback made every model worse.
+  Replaced by asking when unsure (A or B, below).
 
 ### 8. PROBE/: the thought probe
 
@@ -220,14 +228,19 @@ The mash-up that demos every layer.
   agree. Crisis stops it at once. A first simulation on the test set
   (thresholds not yet cross-validated) matched the three-model vote
   (87.8%) at about a quarter of the encoding time. It is GATE's baseline.
+  **Built 2026-12-16** (`router_cascade`): thresholds chosen by 5-fold CV
+  on the training set (stop when MiniLM's top pick is at least 0.80, or two
+  models agree). On the 443 test turns, with crisis rules applied: 84.9%
+  against 84.0% for the vote, crisis 16 of 16, false alarms 28 against 39,
+  1.28 models per turn (about a quarter of the vote's encoding time); 1.6%
+  of turns end undecided, the ones to ask A or B. (The 87.8% above counted
+  top picks without the crisis rules, so it is not comparable.)
   - **Development exception to the serial rule** (user, 2026-12-16): the
-    default is one model at a time everywhere, development included.
-    Only when a session explicitly asks for it, `--resident` keeps all
-    three encoders loaded
-    (about 480 MB), and only when the memory gate finds room for all of
-    them plus headroom; otherwise it falls back to serial and says so.
-    Models still encode one after another (no threads), and results must
-    match the serial run exactly. Built with the cascade.
+    default is one model at a time everywhere, development included. When a
+    session explicitly asks for it, the embedding step may run as separate
+    processes side by side, one per model (no threads in our code), started
+    a few seconds apart so each memory check sees the previous load. Each
+    model writes its own store, and the vectors must match a serial run.
 - **Ask when unsure, A or B** (user idea, 2026-12-15): when the cascade
   ends undecided between two intents, ask the user in character ("DO YOU
   MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"). This replaces the
@@ -372,7 +385,11 @@ meaning.
 Nothing below is settled until it is measured on our own data, with a
 held-out test set and the ELIZA 1966 match as the baseline.
 
-1. **DistilBERT tells word senses apart.** So far: 2 words, 10 sentences.
+1. **DistilBERT tells word senses apart.** Measured (ENCODER sensebench,
+   2026-12-15): yes, 94.7% nearest-neighbour sense accuracy (MiniLM 87.9%,
+   e5 89.4%). Spotting stand-ins ("mum" for MOTHER) is harder: AUC 0.75
+   for DistilBERT with one global threshold; calibration per keyword is
+   under way. The original plan: so far 2 words, 10 sentences.
    Test on many ambiguous words (bank, bat, spring, light, ...) and on
    ELIZA's own keywords ("mother", "dream", "computer", "remember"), in many
    sentences each. Measure how often a word's nearest neighbour has the same
@@ -383,7 +400,9 @@ held-out test set and the ELIZA 1966 match as the baseline.
    expected to be worse, but this has not been measured. Test all three on
    paraphrase pairs and on intent routing.
 3. **e5 routes intents better than MiniLM** on a logistic-regression head
-   (ROUTER/).
+   (ROUTER/). Measured: slightly, 86.2% against 84.4% on 443 held-out
+   turns, for two to three times the encoding time. DistilBERT's mean
+   vector reaches 83.7%, so assumption 2 holds only weakly.
 4. **Matching by meaning beats ELIZA's keywords** on what the user judges to
    be the better reply (PROBE/ and GATE/).
 5. **ENCODER/ is fast and small enough for the app,** so llama.cpp can stay
@@ -391,7 +410,7 @@ held-out test set and the ELIZA 1966 match as the baseline.
 
 ## Order of work
 
-1. ROUTER/ (next)
+1. ROUTER/ (in progress: the stand-in reply step remains)
 2. PROBE/
 3. GATE/
 4. FRANKENSTEIN/

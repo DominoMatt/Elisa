@@ -18,6 +18,8 @@
 #include "router_api.h"
 #include "router_baseline.h"
 #include "router_cache.h"
+#include "router_cascade.h"
+#include "router_cascade_sim.h"
 #include "router_crisis.h"
 #include "router_data.h"
 #include "router_eval.h"
@@ -1828,6 +1830,293 @@ static void test_crisis_ensemble(void)
     check_true("ensemble: no models, not crisis", !crisis_ensemble_is_crisis(all_quiet, 0));
 }
 
+/* ------------------------------------------------------------------ */
+/* The cascade (fakes, no model)                   */
+/* ------------------------------------------------------------------ */
+
+#define FAKE_CLASS_COUNT 4
+#define FAKE_CRISIS_INDEX 3
+#define FAKE_TEXT_COUNT 7
+#define FAKE_STAGE_COUNT 3
+#define SCRATCH_CASCADE_PATH "build/scratch_cascade.txt"
+
+static const char *const FAKE_CLASS_NAMES[FAKE_CLASS_COUNT] = {"a", "b", "c", "crisis"};
+
+static const char *const FAKE_TEXTS[FAKE_TEXT_COUNT] = {
+    "sure at once", "two agree", "second is sure", "nobody decides", "crisis at the second",
+    "crisis at the first", "sure, other text"
+};
+
+/* [text][stage][class] */
+static const double FAKE_PROBABILITIES[FAKE_TEXT_COUNT][FAKE_STAGE_COUNT][FAKE_CLASS_COUNT] = {
+    {{0.90, 0.05, 0.03, 0.02}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 0.0, 1.0}},
+    {{0.50, 0.30, 0.10, 0.10}, {0.45, 0.35, 0.10, 0.10}, {0.0, 0.0, 0.0, 1.0}},
+    {{0.40, 0.35, 0.15, 0.10}, {0.10, 0.85, 0.03, 0.02}, {0.0, 0.0, 0.0, 1.0}},
+    {{0.40, 0.30, 0.20, 0.10}, {0.20, 0.40, 0.30, 0.10}, {0.20, 0.30, 0.45, 0.05}},
+    {{0.40, 0.30, 0.20, 0.10}, {0.10, 0.10, 0.10, 0.70}, {0.0, 0.0, 0.0, 1.0}},
+    {{0.20, 0.20, 0.20, 0.40}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 0.0, 1.0}},
+    {{0.05, 0.02, 0.88, 0.05}, {0.0, 0.0, 0.0, 1.0}, {0.0, 0.0, 0.0, 1.0}}
+};
+
+typedef struct {
+    int serial_mode;
+    int open_count;
+    int highest_open_count;
+    int begin_calls[FAKE_STAGE_COUNT];
+    int end_calls[FAKE_STAGE_COUNT];
+    int run_calls[FAKE_STAGE_COUNT];
+    int single_text_index;       /* >= 0: the batch is one text, taken from this row */
+} FakeModels;
+
+static int fake_begin_stage(void *user_data, size_t stage_index, char *error_text, size_t error_text_size)
+{
+    FakeModels *fake = (FakeModels *)user_data;
+
+    (void)error_text;
+    (void)error_text_size;
+    fake->begin_calls[stage_index] = fake->begin_calls[stage_index] + 1;
+    fake->open_count = fake->open_count + 1;
+    if (fake->open_count > fake->highest_open_count) {
+        fake->highest_open_count = fake->open_count;
+    }
+    return 1;
+}
+
+static void fake_end_stage(void *user_data, size_t stage_index)
+{
+    FakeModels *fake = (FakeModels *)user_data;
+
+    fake->end_calls[stage_index] = fake->end_calls[stage_index] + 1;
+    fake->open_count = fake->open_count - 1;
+}
+
+static int fake_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                          CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    FakeModels *fake = (FakeModels *)user_data;
+    size_t row = fake->single_text_index >= 0 ? (size_t)fake->single_text_index : text_index;
+    const double *probabilities = FAKE_PROBABILITIES[row][stage_index];
+
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    fake->run_calls[stage_index] = fake->run_calls[stage_index] + 1;
+    cascade_rank_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output->choices);
+    output->choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX, 0.5, &output->verdict);
+    return 1;
+}
+
+static void fake_provider_setup(FakeModels *fake, CascadeProvider *provider, int serial_mode)
+{
+    memset(fake, 0, sizeof(*fake));
+    fake->serial_mode = serial_mode;
+    fake->single_text_index = -1;
+    provider->user_data = fake;
+    provider->begin_stage = serial_mode ? fake_begin_stage : NULL;
+    provider->run_stage = fake_run_stage;
+    provider->end_stage = serial_mode ? fake_end_stage : NULL;
+}
+
+static int cascade_results_are_equal(const CascadeResult *left, const CascadeResult *right)
+{
+    size_t choice_index;
+
+    if (left->stages_run != right->stages_run || left->stop != right->stop || left->stop_stage != right->stop_stage
+        || left->agree_stage != right->agree_stage || left->undecided != right->undecided
+        || left->choice_count != right->choice_count
+        || crisis_verdict_rule(&left->verdict) != crisis_verdict_rule(&right->verdict)) {
+        return 0;
+    }
+    for (choice_index = 0; choice_index < left->choice_count; choice_index++) {
+        if (left->choices[choice_index].class_index != right->choices[choice_index].class_index
+            || left->choices[choice_index].probability != right->choices[choice_index].probability) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_cascade_rules(void)
+{
+    CascadeConfig config;
+    CascadeProvider provider;
+    FakeModels fake;
+    CascadeResult *results = (CascadeResult *)calloc(FAKE_TEXT_COUNT, sizeof(CascadeResult));
+    RouterChoice readings[5];
+    char error_text[ERROR_SIZE];
+    int ran;
+
+    cascade_default_config(&config);
+    config.confidence_threshold = 0.70;
+    config.margin_threshold = 0.10;
+    fake_provider_setup(&fake, &provider, 1);
+    ran = cascade_run_batch(&config, &provider, FAKE_TEXTS, FAKE_TEXT_COUNT, results, error_text, sizeof(error_text));
+    report_check("cascade: the batch runs", ran, ran ? NULL : error_text);
+    if (!ran) {
+        free(results);
+        return;
+    }
+    check_true("cascade: a sure first model stops alone", results[0].stages_run == 1
+               && results[0].stop == CASCADE_STOP_CONFIDENT && strcmp(results[0].choices[0].name, "a") == 0);
+    check_true("cascade: two unsure models that agree stop", results[1].stages_run == 2
+               && results[1].stop == CASCADE_STOP_AGREE && results[1].agree_stage == 0 && !results[1].undecided);
+    check_true("cascade: the agreed intent is the top of the average", strcmp(results[1].choices[0].name, "a") == 0);
+    check_true("cascade: a sure second model stops with its own choices", results[2].stages_run == 2
+               && results[2].stop == CASCADE_STOP_CONFIDENT && strcmp(results[2].choices[0].name, "b") == 0
+               && results[2].choices[0].probability == 0.85);
+    check_true("cascade: three different tops are undecided", results[3].stages_run == 3
+               && results[3].stop == CASCADE_STOP_UNDECIDED && results[3].undecided);
+    check_true("cascade: undecided ranks the averaged probabilities", strcmp(results[3].choices[0].name, "b") == 0
+               && strcmp(results[3].choices[1].name, "c") == 0 && strcmp(results[3].choices[2].name, "a") == 0);
+    check_close("cascade: the average is over the models that ran", (0.30 + 0.40 + 0.30) / 3.0,
+                results[3].choices[0].probability, 1e-12);
+    check_true("cascade: crisis at the second model stops there, even when sure", results[4].stages_run == 2
+               && results[4].stop == CASCADE_STOP_CRISIS && results[4].stop_stage == 1);
+    check_true("cascade: crisis at the first model stops at once", results[5].stages_run == 1
+               && results[5].stop == CASCADE_STOP_CRISIS && results[5].stop_stage == 0);
+    check_whole("cascade: a crisis result has the single safety reading", 1,
+                router_readings(results[5].choices, results[5].choice_count, &results[5].verdict, readings, 5));
+    check_whole("cascade: undecided still gives every reading except crisis", 3,
+                router_readings(results[3].choices, results[3].choice_count, &results[3].verdict, readings, 5));
+    check_whole("cascade: the first model ran on every text", FAKE_TEXT_COUNT, (unsigned long)fake.run_calls[0]);
+    check_whole("cascade: the second only on the turns still open", 4, (unsigned long)fake.run_calls[1]);
+    check_whole("cascade: the third only on the undecided turn", 1, (unsigned long)fake.run_calls[2]);
+    check_whole("cascade: each model opened once", 3, (unsigned long)(fake.begin_calls[0] + fake.begin_calls[1]
+                                                                    + fake.begin_calls[2]));
+
+    config.confidence_threshold = 0.95;
+    fake_provider_setup(&fake, &provider, 1);
+    cascade_run_batch(&config, &provider, FAKE_TEXTS, FAKE_TEXT_COUNT, results, error_text, sizeof(error_text));
+    check_true("cascade: a higher confidence sends the sure turn on", results[0].stages_run > 1);
+    config.confidence_threshold = 0.70;
+    config.margin_threshold = 0.90;
+    fake_provider_setup(&fake, &provider, 1);
+    cascade_run_batch(&config, &provider, FAKE_TEXTS, FAKE_TEXT_COUNT, results, error_text, sizeof(error_text));
+    check_true("cascade: a wide margin sends a narrow win on", results[0].stages_run > 1);
+    free(results);
+}
+
+static void test_cascade_serial_and_single(void)
+{
+    CascadeConfig config;
+    CascadeProvider serial_provider;
+    FakeModels serial_fake;
+    CascadeResult *serial_results = (CascadeResult *)calloc(FAKE_TEXT_COUNT, sizeof(CascadeResult));
+    CascadeResult *single_result = (CascadeResult *)calloc(1, sizeof(CascadeResult));
+    CascadeSimTable table;
+    CrisisVerdict *verdicts[FAKE_STAGE_COUNT];
+    double *rows[FAKE_STAGE_COUNT];
+    CascadeResult *sim_results = (CascadeResult *)calloc(FAKE_TEXT_COUNT, sizeof(CascadeResult));
+    char error_text[ERROR_SIZE];
+    size_t text_index;
+    size_t stage_index;
+    int all_equal_single = 1;
+    int all_equal_sim = 1;
+
+    cascade_default_config(&config);
+    fake_provider_setup(&serial_fake, &serial_provider, 1);
+    cascade_run_batch(&config, &serial_provider, FAKE_TEXTS, FAKE_TEXT_COUNT, serial_results, error_text,
+                      sizeof(error_text));
+    for (text_index = 0; text_index < FAKE_TEXT_COUNT; text_index++) {
+        FakeModels single_fake;
+        CascadeProvider single_provider;
+
+        fake_provider_setup(&single_fake, &single_provider, 1);
+        single_fake.single_text_index = (int)text_index;
+        cascade_run_batch(&config, &single_provider, &FAKE_TEXTS[text_index], 1, single_result, error_text,
+                          sizeof(error_text));
+        if (!cascade_results_are_equal(&serial_results[text_index], single_result)) {
+            all_equal_single = 0;
+        }
+    }
+    check_true("cascade: one text at a time gives the same results as the batch", all_equal_single);
+    check_whole("serial: never two models open at once", 1, (unsigned long)serial_fake.highest_open_count);
+    check_whole("serial: every opened model was closed", 0, (unsigned long)serial_fake.open_count);
+    check_true("serial: a model is closed before the next opens", serial_fake.end_calls[0] == 1
+               && serial_fake.end_calls[1] == 1 && serial_fake.end_calls[2] == 1);
+    for (stage_index = 0; stage_index < FAKE_STAGE_COUNT; stage_index++) {
+        rows[stage_index] = (double *)malloc(FAKE_TEXT_COUNT * FAKE_CLASS_COUNT * sizeof(double));
+        verdicts[stage_index] = (CrisisVerdict *)malloc(FAKE_TEXT_COUNT * sizeof(CrisisVerdict));
+        for (text_index = 0; text_index < FAKE_TEXT_COUNT; text_index++) {
+            memcpy(rows[stage_index] + text_index * FAKE_CLASS_COUNT, FAKE_PROBABILITIES[text_index][stage_index],
+                   FAKE_CLASS_COUNT * sizeof(double));
+            crisis_decide_from_probabilities(FAKE_PROBABILITIES[text_index][stage_index], FAKE_CLASS_COUNT,
+                                             FAKE_CRISIS_INDEX, 0.5, &verdicts[stage_index][text_index]);
+        }
+        table.models[stage_index].probabilities = rows[stage_index];
+        table.models[stage_index].verdicts = verdicts[stage_index];
+    }
+    table.model_count = FAKE_STAGE_COUNT;
+    table.class_count = FAKE_CLASS_COUNT;
+    table.class_names = FAKE_CLASS_NAMES;
+    cascade_simulate(&config, &table, FAKE_TEXTS, FAKE_TEXT_COUNT, sim_results, error_text, sizeof(error_text));
+    for (text_index = 0; text_index < FAKE_TEXT_COUNT; text_index++) {
+        if (!cascade_results_are_equal(&serial_results[text_index], &sim_results[text_index])) {
+            all_equal_sim = 0;
+        }
+    }
+    check_true("cascade: the cached-vector simulation equals the provider run", all_equal_sim);
+    for (stage_index = 0; stage_index < FAKE_STAGE_COUNT; stage_index++) {
+        free(rows[stage_index]);
+        free(verdicts[stage_index]);
+    }
+    free(serial_results);
+    free(single_result);
+    free(sim_results);
+}
+
+static void test_cascade_config_file(void)
+{
+    CascadeConfig config;
+    char error_text[ERROR_SIZE];
+
+    check_true("cascade config: a good file parses",
+               cascade_config_parse("# header\nconfidence 0.65\nmargin 0.2\n", "c.txt", &config, error_text,
+                                    sizeof(error_text)));
+    check_close("cascade config: confidence", 0.65, config.confidence_threshold, 1e-12);
+    check_close("cascade config: margin", 0.2, config.margin_threshold, 1e-12);
+    check_whole("cascade config: all stages", CASCADE_MAX_STAGES, config.stage_count);
+    check_true("cascade config: a missing margin is refused",
+               !cascade_config_parse("confidence 0.65\n", "c.txt", &config, error_text, sizeof(error_text)));
+    check_true("cascade config: a number above 1 is refused",
+               !cascade_config_parse("confidence 1.5\nmargin 0\n", "c.txt", &config, error_text,
+                                     sizeof(error_text)));
+    check_contains("cascade config: the error names the line", error_text, "c.txt:1");
+    check_true("cascade config: an unknown key is refused",
+               !cascade_config_parse("confidence 0.5\nmargin 0.1\nspeed 3\n", "c.txt", &config, error_text,
+                                     sizeof(error_text)));
+    config.confidence_threshold = 0.8;
+    config.margin_threshold = 0.3;
+    check_true("cascade config: it saves", cascade_config_save(SCRATCH_CASCADE_PATH, &config,
+                                                               "first line\nsecond line", error_text,
+                                                               sizeof(error_text)));
+    config.confidence_threshold = 0.0;
+    check_true("cascade config: it loads back", cascade_config_load(SCRATCH_CASCADE_PATH, &config, error_text,
+                                                                    sizeof(error_text)));
+    check_close("cascade config: saved confidence kept", 0.8, config.confidence_threshold, 1e-12);
+    check_close("cascade config: saved margin kept", 0.3, config.margin_threshold, 1e-12);
+}
+
+static void test_cascade_choice_of_thresholds(void)
+{
+    CascadeStats runs[3];
+
+    memset(runs, 0, sizeof(runs));
+    runs[0].text_count = 1000;
+    runs[0].correct = 850;
+    runs[0].models_run_total = 3000;
+    runs[1].text_count = 1000;
+    runs[1].correct = 847;
+    runs[1].models_run_total = 1500;
+    runs[2].text_count = 1000;
+    runs[2].correct = 800;
+    runs[2].models_run_total = 1000;
+    check_whole("cascade tuning: the cheapest within the slack wins", 1, cascade_choose_cheapest(runs, 3, 0.005));
+    check_whole("cascade tuning: no slack takes the most accurate", 0, cascade_choose_cheapest(runs, 3, 0.0));
+    check_whole("cascade tuning: a wide slack takes the cheapest", 2, cascade_choose_cheapest(runs, 3, 0.10));
+}
+
 int main(void)
 {
     printf("== data files\n");
@@ -1862,6 +2151,11 @@ int main(void)
     test_reply_loader();
     test_reply_steps();
     test_engine_hooks();
+    printf("== cascade\n");
+    test_cascade_rules();
+    test_cascade_serial_and_single();
+    test_cascade_config_file();
+    test_cascade_choice_of_thresholds();
     printf("== real model\n");
     test_real_model();
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);

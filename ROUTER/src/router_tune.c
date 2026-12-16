@@ -221,6 +221,58 @@ int tune_cross_validate(const IntentTable *table,
     return succeeded;
 }
 
+int tune_out_of_fold_probabilities(const IntentTable *table,
+                                   const ExampleSet *set,
+                                   const float *vectors,
+                                   size_t dimension,
+                                   size_t epochs,
+                                   double *probabilities_out,
+                                   char *error_text,
+                                   size_t error_text_size)
+{
+    size_t *fold_of = (size_t *)malloc((set->count + 1) * sizeof(size_t));
+    size_t fold;
+    int succeeded = 1;
+
+    if (fold_of == NULL) {
+        file_util_set_error(error_text, error_text_size, "tune", 0, "out of memory");
+        return 0;
+    }
+    tune_assign_folds(set, TUNE_FOLD_COUNT, TUNE_FOLD_SEED, fold_of);
+    for (fold = 0; fold < TUNE_FOLD_COUNT && succeeded; fold++) {
+        Subset training;
+        Head head;
+        HeadTrainSettings settings;
+        HeadTrainOutcome outcome;
+
+        if (!subset_build(set, vectors, dimension, fold_of, fold, 0, &training)) {
+            file_util_set_error(error_text, error_text_size, "tune", 0, "out of memory");
+            succeeded = 0;
+            break;
+        }
+        head_default_train_settings(&settings);
+        settings.epochs = epochs;
+        settings.progress_every = 0;
+        if (head_train(&head, "tune", table, &training.set, training.vectors, dimension, &settings, NULL, NULL,
+                       &outcome, error_text, error_text_size)) {
+            size_t example_index;
+
+            for (example_index = 0; example_index < set->count; example_index++) {
+                if (fold_of[example_index] == fold) {
+                    head_probabilities(&head, vectors + example_index * dimension,
+                                       probabilities_out + example_index * table->count);
+                }
+            }
+            head_free(&head);
+        } else {
+            succeeded = 0;
+        }
+        subset_free(&training);
+    }
+    free(fold_of);
+    return succeeded;
+}
+
 double tune_choose_floor(const TuneResult *result,
                          const double *floors,
                          size_t floor_count,

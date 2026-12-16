@@ -57,6 +57,21 @@ int tune_cross_validate(const IntentTable *table,
                         char *error_text,
                         size_t error_text_size);
 
+/* The same folds and training as tune_cross_validate, but instead of
+ * scores it keeps what each held-out example got: probabilities_out has
+ * set->count rows of table->count class probabilities, each row from the
+ * head that did not train on that example. The cascade's thresholds are
+ * chosen from these (every model uses the same folds, since the folds depend
+ * only on the labels and the seed). */
+int tune_out_of_fold_probabilities(const IntentTable *table,
+                                   const ExampleSet *set,
+                                   const float *vectors,
+                                   size_t dimension,
+                                   size_t epochs,
+                                   double *probabilities_out,
+                                   char *error_text,
+                                   size_t error_text_size);
+
 /* The lowest floor whose false-alarm share of the non-crisis turns is under
  * the budget. When none is, returns the highest floor and sets
  * *within_budget to 0. */

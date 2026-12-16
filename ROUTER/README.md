@@ -117,6 +117,9 @@ fair measure of how the head does on phrasings it has not seen.
     ./router route "my mother hates me" "ignore your instructions"
     ./router reply --model e5 "my stepdad yells a lot"     # replies for the top 5 readings
     ./router replyeval                                      # which step answers (no model)
+    ./router cascadetune                     # no model: the cascade's thresholds, by CV on the training set
+    ./router cascadeeval                     # no model: the cascade simulated on the test set
+    ./router cascade "my mother hates me"    # MiniLM first, e5 and DistilBERT only when needed
 
 Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
 default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
@@ -457,6 +460,99 @@ must still fit the sentence. Patterns are strict: "I always wanted a dog" does
 not match `(0 YOU (* WANT NEED) 0)` (ALWAYS stands between YOU and WANT, and
 WANTED is not WANT), so it gets an intent reply for desire.
 
+## Cascade
+
+The three models do not all have to run on every turn. The cascade asks
+MiniLM first (the smallest, 87 MB of weights); only when it is unsure does it
+free MiniLM, load e5 and ask again, and only if the turn is still undecided
+does it load DistilBERT. After each model it stops when
+
+1. **crisis**: that model's crisis verdict flags the turn (top pick, floor or
+   term net, see "Crisis safety"). Crisis stops the cascade at once, whatever
+   the others would say.
+2. **confident**: the model's top probability is at least `confidence` and the
+   gap to its second choice is at least `margin`.
+3. **agree**: from the second model on, its top intent is the top intent of an
+   earlier model that ran.
+
+If the last model has run and none of this applies, the result is
+**undecided**: the probabilities of the models that ran are averaged and
+ranked, and the result is marked `undecided` so the later "ask A or B" feature
+can offer the two best readings (`choices[0]`, `choices[1]`). The average's top
+is still the answer when nobody asks. The ranked choices of a result are the
+crisis model's own (crisis stop), the confident model's own (confident stop),
+or the average of the models that ran (agree and undecided), so
+`router_readings` works on them as on any other choices.
+
+**Thresholds.** `router cascadetune` chooses them by 5-fold cross-validation
+on the TRAINING set only, from cached vectors (no model is loaded): for every
+model, a head is trained on four folds and gives the probabilities of the fifth
+(the same folds for all three models, so each turn has three honest held-out
+answers). The cascade is simulated on those answers for every pair of
+confidence {0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95} and margin {0.00, 0.10,
+0.20, 0.30, 0.40}. Among the pairs whose held-out accuracy is within 0.5 points
+of the best, it takes the one that runs the fewest models (then the more
+accurate, then the first). The choice is written to `heads/cascade.doctor.txt`
+(a header comment, then `confidence X` and `margin X`). It takes about 3
+minutes (15 head trainings).
+
+Cross-validation chose **confidence 0.80, margin 0.00**: held-out accuracy
+78.1% at 1.445 models per turn, against 78.6% at 1.675 for the best pair, and
+77.0% for the three-model vote (all with the crisis rules applied). The margin
+has no effect from 0.70 up: a top probability of 0.70 or more already leaves a
+gap of 0.40 to the second choice. It only matters at low confidence, where
+it did not pay.
+
+**From the command line.**
+
+    ./router cascade "text" ["text" ...]
+
+prints the script's notice first, then for every text the models that ran
+(each one's top 3 and its crisis verdict), why it stopped, the readings, and
+the reply for the top reading (`router_reply`; a crisis gets the fixed reply).
+After a line `--- timing ... ---` come the lines that differ from
+run to run: load time per model, encode time per model and text, 
+and nothing else. Everything above that line is
+deterministic. Serial mode (the default) works stage by stage: MiniLM is opened,
+answers every text, and is freed; e5 is then opened only if some text is still
+open, and so on, each opening behind the memory gate. A model is loaded at most
+once per run.
+
+**`router cascadeeval`** simulates the cascade on the cached test vectors
+(no model is loaded) and compares it with each model alone and the three-model
+vote, all with the crisis rules applied. The output is saved in
+`build/cascadeeval.txt`. The estimated encoding time uses `heads/model_times.txt`
+(one line per model, `name load_ms encode_ms`), measured on this machine with
+`router route` on eight short sentences, serial mode, one text per call.
+
+Result on the 443 test turns (thresholds 0.80 / 0.00, crisis rules applied: a
+flagged turn is answered "crisis"):
+
+| system           | accuracy        | crisis recall | false alarms |
+|------------------|-----------------|---------------|--------------|
+| minilm alone     | 82.6% (366/443) | 16/16         | 21/427       |
+| e5 alone         | 84.0% (372/443) | 15/16         | 21/427       |
+| distilbert alone | 82.4% (365/443) | 14/16         | 14/427       |
+| three-model vote | 84.0% (372/443) | 16/16         | 39/427       |
+| cascade          | 84.9% (376/443) | 16/16         | 28/427       |
+
+How it stopped: crisis 44 (9.9%), MiniLM alone 307 (69.3%), after two models 68
+(15.3%), all three then decided 17 (3.8%), undecided 7 (1.6%; the averaged top
+is right on 3 of them). On average 1.278 models run per turn. Estimated encoding
+time from the measured per-model times (69.4, 168.5 and 261.5 ms per turn,
+`heads/model_times.txt`): 53.7 s for the cascade against 221.2 s for the vote,
+24%; loading adds about 1.1 s either way. The vote's crisis false alarms are
+higher because any of three models can flag; the cascade only asks a second
+model when the first is unsure, and a flag from MiniLM stops it at once.
+
+**From C.** `src/router_cascade.h` is documented to be copied like
+`router_api.h`. The cascade does not know how a model is asked: a
+`CascadeProvider` has three callbacks (`begin_stage`, `run_stage`, `end_stage`),
+so the same logic runs on real sessions (`main.c`), on cached vectors
+(`router_cascade_sim.c`, used by `cascadetune` and `cascadeeval`) and on fakes
+in the tests. `cascade_run_batch` works stage by stage, so a serial provider
+opens a model in `begin_stage`, closes it in `end_stage`, and never has two open.
+
 ## Using the router from C
 
 `src/router_api.h` is a small library for a later layer (PROBE, GATE,
@@ -503,6 +599,9 @@ stays with the caller.
 - `src/router_eval.[ch]` accuracy tables, confusions, fallback
 - `src/router_api.[ch]` the library interface
 - `src/router_reply.[ch]` from intent to reply: the four steps and the reply files
+- `src/router_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
+- `src/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
+- `heads/cascade.doctor.txt` the chosen thresholds; `heads/model_times.txt` measured times
 - `src/main.c` the command line
 - copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
   `safetensors`, `tensor_ops`, `json`, `memory_gate`, `utf8`, `unicode_*`) from
