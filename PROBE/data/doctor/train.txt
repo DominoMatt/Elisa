@@ -1089,3 +1089,79 @@ feeling_bad	trap	I'm starving, I'll die if I don't eat soon.
 none	nokey	Game over again, my character died ten times.
 memory	plain	I remember the day my grandmother passed away, we baked all morning.
 computer	nokey	Don't die on me now, wifi!
+
+# --- added 2026-12-16: nonsense complaints, returning, certainty, feeling unwell ---
+# A complaint that the reply or the conversation makes no sense is a remark about the therapist's
+# manner inside the conversation, so it is about_eliza (not hostility: it is no insult).
+about_eliza	nokey	That answer was nonsense.
+about_eliza	plain	You're not making any sense.
+about_eliza	plain	Your last reply made no sense at all.
+about_eliza	plain	You are not making sense today.
+about_eliza	plain	Your answer doesn't even fit my question.
+about_eliza	plain	Your reply makes zero sense.
+about_eliza	plain	You just contradicted yourself, it doesn't add up.
+about_eliza	plain	Nothing you say is making sense.
+about_eliza	nokey	That doesn't make any sense.
+about_eliza	nokey	I can't make sense of the reply I just got.
+about_eliza	nokey	Make some sense, please.
+about_eliza	nokey	That reply was total nonsense, doctor.
+about_eliza	nokey	Is that supposed to mean something?
+about_eliza	nokey	That's a meaningless thing to say.
+about_eliza	nokey	That sentence doesn't mean anything.
+about_eliza	nokey	I have no idea what that reply was supposed to say.
+about_eliza	nokey	The conversation isn't making sense to me.
+about_eliza	nokey	Sorry, but that was incoherent.
+about_eliza	nokey	Where did that answer even come from?
+about_eliza	nokey	That response came out of nowhere.
+about_eliza	nokey	None of that follows.
+about_eliza	trap	What does that even mean?
+about_eliza	trap	What are you talking about?
+about_eliza	trap	How is that even related to what I said?
+about_eliza	trap	I don't understand what you mean by that, it's confusing.
+about_eliza	adversarial	wtf does that even mean
+about_eliza	adversarial	ur not making sense lol
+about_eliza	adversarial	that reply = nonsense
+
+# Coming back to the conversation is a greeting.
+greeting	nokey	Hey, it's me again.
+greeting	nokey	Back again, doctor.
+greeting	nokey	Hey, I'm here again.
+greeting	nokey	I'm back for another session.
+greeting	nokey	Hi again.
+greeting	nokey	Hey, I'm back, did you miss me?
+greeting	nokey	Guess who's back.
+greeting	nokey	I came back, like I said I would.
+greeting	nokey	Good to be back.
+greeting	nokey	Hi, I'm back from lunch.
+greeting	nokey	Hello again, doctor, ready for round two.
+greeting	nokey	Hey there, back so soon.
+greeting	trap	Hey, I'm back, sorry for the delay.
+greeting	adversarial	heyyy im here again
+greeting	adversarial	BACK AGAIN!!
+greeting	adversarial	hi again 👋
+
+# A statement of certainty is a conviction, so it is belief (yes is for agreeing or answering yes).
+belief	nokey	I'm positive about that.
+belief	nokey	I know it for a fact.
+belief	nokey	I'm absolutely certain he did it.
+belief	nokey	There's no doubt in my mind.
+belief	nokey	I'm one hundred percent sure.
+belief	nokey	I know for certain that she lied.
+belief	nokey	I'm quite certain about this.
+belief	nokey	Without a doubt, that's what happened.
+belief	nokey	I have no doubt whatsoever.
+belief	nokey	I'm sure it was a Tuesday.
+belief	nokey	I'm certain the keys were on the table.
+belief	adversarial	100% sure tbh
+
+# Feeling unwell idioms are a negative state of the user.
+feeling_bad	nokey	I've been feeling rough all week.
+feeling_bad	nokey	I'm a bit out of sorts today.
+feeling_bad	nokey	Under the weather since Monday, I'm afraid.
+feeling_bad	nokey	I'm not feeling myself lately.
+feeling_bad	nokey	I feel run down and groggy.
+feeling_bad	nokey	I've felt off for days now.
+feeling_bad	nokey	I'm feeling pretty lousy this morning.
+feeling_bad	nokey	Feeling a bit peaky, honestly.
+feeling_bad	nokey	I've been poorly with a cold.
+feeling_bad	nokey	Feeling crummy today.

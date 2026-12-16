@@ -198,8 +198,9 @@ int probe_phase_models_cascade_only(const Probe *probe,
  * stages_done models (outputs[0..stages_done-1]), must the next model run?
  * 1 when the cascade has not stopped after those stages: it is undecided so
  * far (no crisis, no confident answer, no agreement), or a weak crisis flag
- * is still pending and needs backing (the backing rule: the next model runs
- * however confident the answers are). 0 when it stopped, and always 0 once
+ * is still pending and needs backing, or a provisional flag still waits for
+ * the next model to confirm or contradict it (the backing rule: the next
+ * model runs however confident the answers are). 0 when it stopped, and always 0 once
  * every model has run (stages_done is PROBE_MODEL_COUNT). */
 int probe_cascade_needs_next_model(const CascadeConfig *config,
                                    const CascadeModelOutput *outputs,

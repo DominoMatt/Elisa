@@ -22,7 +22,17 @@
  * model runs, however confident the answers are; at the last model with no
  * backing the turn is not crisis (it then ends by the other rules). A bar of
  * 0 gives the older rule (any flag counts at once). The result says how the
- * crisis was decided (crisis_basis). Single models used alone (probe reply
+ * crisis was decided (crisis_basis).
+ *
+ * The disagreement refinement (the user's decision of 2026-12-16, measured by
+ * probe crisistune): a lone flag at or above config.crisis_sure_bar
+ * (CASCADE_DEFAULT_CRISIS_SURE_BAR) counts at once. A flag from the alone bar
+ * up to the sure bar is PROVISIONAL: it asks the next model, and it stands
+ * (a crisis) unless EVERY later model consulted contradicts it, that is has no
+ * flag of its own and p(crisis) below config.crisis_contradict_bar. A later
+ * flag backs it; a later model that neither flags nor contradicts lets it
+ * stand; with no later model left it stands. A sure bar of 0 turns this off.
+ * Single models used alone (probe reply
  * --model, the model columns) keep their own floor and never go through this.
  *
  * When the last stage has run and none of this applies, the cascade is
@@ -95,12 +105,21 @@
  * gets, so the git-ignored heads/cascade.*.txt cannot silently change it. */
 #define CASCADE_DEFAULT_CRISIS_ALONE_BAR 0.30
 #define CASCADE_CONFIG_CRISIS_BAR_KEY "crisis_alone_bar"
+/* From this p(crisis) a lone flag counts at once; between the alone bar and
+ * this it stands unless every later model consulted contradicts it. 0: off. */
+#define CASCADE_DEFAULT_CRISIS_SURE_BAR 0.80
+#define CASCADE_CONFIG_CRISIS_SURE_BAR_KEY "crisis_sure_bar"
+/* A later model with no crisis flag and p(crisis) below this contradicts a provisional flag. */
+#define CASCADE_DEFAULT_CRISIS_CONTRADICT_BAR 0.05
+#define CASCADE_CONFIG_CRISIS_CONTRADICT_BAR_KEY "crisis_contradict_bar"
 
 typedef struct {
     size_t stage_count;            /* 1 to CASCADE_MAX_STAGES */
     double confidence_threshold;   /* top probability at or above this: confident */
     double margin_threshold;       /* top minus second at least this; 0 turns the margin off */
     double crisis_alone_bar;       /* a model's crisis flag alone counts from this p(crisis); 0: any flag counts */
+    double crisis_sure_bar;        /* from this p(crisis) a flag counts at once, below it (down to the alone bar) it is provisional; 0: off */
+    double crisis_contradict_bar;  /* a later model with no flag and p(crisis) below this contradicts a provisional flag */
 } CascadeConfig;
 
 typedef enum {
@@ -116,7 +135,9 @@ typedef enum {
     CASCADE_CRISIS_TERM,          /* crisis: the term net hit */
     CASCADE_CRISIS_ALONE,         /* crisis: a model's flag at or above the bar */
     CASCADE_CRISIS_BACKED,        /* crisis: a weak flag (weak_stage) backed by the flag of stop_stage */
-    CASCADE_CRISIS_NOT_BACKED     /* NOT crisis: a weak flag (weak_stage) no later model backed */
+    CASCADE_CRISIS_NOT_BACKED,    /* NOT crisis: a weak flag (weak_stage) no later model backed */
+    CASCADE_CRISIS_UNCONTRADICTED, /* crisis: a provisional flag (weak_stage = stop_stage) a later model did not contradict */
+    CASCADE_CRISIS_DROPPED        /* NOT crisis: a provisional flag (weak_stage) every later model consulted contradicted */
 } CascadeCrisisBasis;
 
 /* One model's answer for one text. */
@@ -134,7 +155,8 @@ typedef struct {
     size_t agree_stage;    /* AGREE only: the earlier stage whose top intent it shares */
     int undecided;         /* 1 when stop is CASCADE_STOP_UNDECIDED */
     CascadeCrisisBasis crisis_basis;
-    size_t weak_stage;     /* BACKED and NOT_BACKED: the stage whose flag was below the alone bar */
+    size_t weak_stage;     /* BACKED and NOT_BACKED: the stage whose flag was below the alone bar; UNCONTRADICTED, DROPPED
+                              and a BACKED provisional flag: the stage whose flag was provisional (below the sure bar) */
     RouterChoice choices[ROUTER_MAX_INTENTS];   /* the final ranking, see above */
     size_t choice_count;
     CrisisVerdict verdict;
@@ -162,9 +184,10 @@ typedef struct {
 void cascade_default_config(CascadeConfig *config);
 
 /* The thresholds file: "#" comment lines, then "confidence X" and
- * "margin X" (numbers from 0 to 1), and optionally "crisis_alone_bar X" (the
- * default, CASCADE_DEFAULT_CRISIS_ALONE_BAR, applies when the line is absent;
- * cascade_config_save does not write it). The stage count is not stored; the
+ * "margin X" (numbers from 0 to 1), and optionally "crisis_alone_bar X",
+ * "crisis_sure_bar X" and "crisis_contradict_bar X" (the defaults,
+ * CASCADE_DEFAULT_CRISIS_*, apply when a line is absent; cascade_config_save
+ * does not write them). The stage count is not stored; the
  * parsed config has CASCADE_MAX_STAGES. Errors read "file:LINE: message". */
 int cascade_config_parse(const char *text,
                          const char *file_name,

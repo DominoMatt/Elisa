@@ -264,11 +264,12 @@ static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnRes
     print_cascade_crisis_lines(out, probe, result);
 }
 
-void report_print_turn(FILE *out,
-                       const Probe *probe,
-                       const BatchTurn *turn,
-                       const ProbeTurnResult *result,
-                       size_t turn_number)
+void report_print_turn_echo(FILE *out,
+                            const Probe *probe,
+                            const BatchTurn *turn,
+                            const ProbeTurnResult *result,
+                            size_t turn_number,
+                            int echo_text)
 {
     size_t column_index;
 
@@ -282,7 +283,11 @@ void report_print_turn(FILE *out,
     if (turn->tag[0] != '\0') {
         fprintf(out, "  tag: %s", turn->tag);
     }
-    fprintf(out, "\n> %s\n", turn->text);
+    if (echo_text) {
+        fprintf(out, "\n> %s\n", turn->text);
+    } else {
+        fprintf(out, "\n");
+    }
     for (column_index = 0; column_index < PROBE_COLUMN_COUNT; column_index++) {
         const ProbeColumn *column = &result->columns[column_index];
         int is_model_column = column_index >= PROBE_COLUMN_FIRST_MODEL && column_index < PROBE_COLUMN_CASCADE;
@@ -309,6 +314,15 @@ void report_print_turn(FILE *out,
         }
     }
     fprintf(out, "\n");
+}
+
+void report_print_turn(FILE *out,
+                       const Probe *probe,
+                       const BatchTurn *turn,
+                       const ProbeTurnResult *result,
+                       size_t turn_number)
+{
+    report_print_turn_echo(out, probe, turn, result, turn_number, 1);
 }
 
 void report_print_turn_timing(FILE *out, const ProbeStats *stats, int use_standin)

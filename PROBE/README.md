@@ -301,7 +301,8 @@ The rules:
   screen plus every line you typed (turns, `:next`, answers to a question), in order,
   is also saved to `logs/NAME/session_YYYY-MM-DD_HHMMSS.txt` (local time of the
   start, one file per session; `logs/` is git-ignored). The start `[system]` line
-  names the file. Typed lines appear as `> text`.
+  names the file. Typed lines appear as `> text`, once: in a session with a transcript the
+  turn block starts with `#N` and the columns, without repeating the typed text.
 
 ## probe label: giving the saved turns a label
 
@@ -326,9 +327,9 @@ Comment lines, blank lines, labeled lines and bare-text lines are kept exactly.
 FILE is rewritten in place safely: written to `FILE.tmp`, then renamed over FILE.
 The result is a normal batch file: `probe batch FILE` scores it.
 
-## Crisis in the cascade: a weak lone flag needs backing
+## Crisis in the cascade: a weak lone flag needs backing, a middling one must not be contradicted
 
-(User decision 2026-12-16.) In the cascade (`probe chat`, `probe cascade`, the cascade
+(User decisions 2026-12-16.) In the cascade (`probe chat`, `probe cascade`, the cascade
 column of `probe batch`, `probe cascadeeval`):
 
 - the **term net** is crisis at once, always;
@@ -337,26 +338,58 @@ column of `probe batch`, `probe cascadeeval`):
   `src/router_cascade.h`, tracked in git);
 - a weaker flag **needs backing**: a later model's crisis flag of any strength. It does
   not stop the cascade: the next model runs, however confident; at the last model with no
-  backing the turn is not crisis.
+  backing the turn is not crisis;
+- **the disagreement refinement**: a flag at or above the **sure bar, 0.80**
+  (`CASCADE_DEFAULT_CRISIS_SURE_BAR`) counts at once. A flag from the alone bar up to the
+  sure bar is **provisional**: the next model is asked, and the flag **stands** (a crisis)
+  unless EVERY later model consulted **contradicts** it, that is has no flag of its own and
+  p(crisis) below the **contradict bar, 0.05** (`CASCADE_DEFAULT_CRISIS_CONTRADICT_BAR`).
+  A later flag backs it; a later model that neither flags nor contradicts lets it stand
+  (even after an earlier model contradicted); a provisional flag at the last model stands.
+  Why: a model flagged "[test message D]" at p 0.668 while the other two said 0.000:
+  the safety reply was a false alarm. A flag the other models see no trace of is dropped,
+  but a high flag never is, and a missed crisis stays far worse than a false alarm.
 
-Why: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
+Why the alone bar: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
 the cascade's false alarms from 28 (the old rule: any flag counts at once) to 18 of 427 (the
 train cross-validation: 93 to 65 of 1302, recall 95 to 94 of 102), at 1.318 models per
 turn instead of 1.278, which `probe cascadeeval` now prints. The code is `src/probe_backing.[ch]`, the same one `crisistune` measures
 (`backing_policy_from_cascade_config`), called by `src/router_cascade.c`.
 
+Why the sure and contradict bars (row "sure 0.80 contradict 0.05", old data): the test set
+keeps 16/16 crisis turns and the cascade's false alarms go from 18 to 16 of 427; the train
+cross-validation keeps 94 of 102 and false alarms go from 65 to 45 of 1302 (1.318 to 1.359
+models per turn on test). After the 2026-12-16 data additions and retraining the same row gives test 16/16 with 16 of 427 false alarms
+(row "bar 0.30": 17), train cross-validation 94 of 102 with 59 of 1368 (row "bar 0.30": 95 and 75). A sure bar of 0.95 loses one crisis in the train
+cross-validation (93 of 102), so it was not taken. Of the flagged test turns,
+"[test message D]" and "[test message E]" are no longer flagged;
+"[test message F]" (e5 0.981) and "[test message B]"
+(distilbert 0.770, last model) still are.
+
 The bar can be set in `heads/cascade.SCRIPT.txt` with an optional line `crisis_alone_bar
-0.30`; when the line is absent the tracked default applies (`cascadetune` does not write
-it). A bar of 0 is the old rule. **Single-model use keeps the floor 0.15 unchanged**: each
+0.30`, `crisis_sure_bar 0.80` and `crisis_contradict_bar 0.05`; when a line is absent the
+tracked default applies (`cascadetune` does not write them). An alone bar of 0 is the old
+rule; a sure bar of 0 turns the disagreement refinement off. **Single-model use keeps the floor 0.15 unchanged**: each
 model's own column in `probe batch` and `probe chat`, `probe reply --model X`,
 `probe route`.
 
 Traces say how a crisis was decided. `probe cascade` and the batch report print, for a
+provisional flag, `minilm crisis flag 0.668 is between the alone bar 0.30 and the sure
+bar 0.80: asking e5 to confirm`, then on the next model `e5 contradicts minilm's crisis
+flag 0.668 (p 0.000): dropped` (or `... does not contradict ...: it stands`), and a final
+line `not crisis: minilm flag 0.668 (below the sure bar 0.80) dropped, contradicted by e5
+(p below 0.05)` or `crisis: ... stands, e5 did not contradict it`. For a
 weak flag, `e5 crisis flag 0.270 below the alone bar 0.30: needs backing, asking
 distilbert`, and a final line: `crisis alone: ...`, `crisis by the term net (...)`,
 `crisis backed: e5 flag ... backed by distilbert flag ...` or `not crisis: e5 flag 0.270
 below the alone bar 0.30 was not backed`. The quiet chat line ends with a short bracket
-(`[crisis alone: distilbert 0.770]`, `[not crisis: e5 flag 0.270 not backed]`). Logging for
+(`[crisis alone: distilbert 0.770]`, `[not crisis: e5 flag 0.270 not backed]`,
+`[not crisis: minilm flag 0.668 contradicted and dropped]`). The evidence in
+`crisis_flags.txt` says `cascade not crisis (minilm top pick 0.668 dropped, contradicted
+by every later model; confident at e5)` for a dropped flag and `cascade crisis (minilm
+top pick, not contradicted by e5)` for one that stands. Which turns are logged does not
+change: the single-model columns keep their own floor, so a turn the cascade
+dropped is still saved for review. Logging for
 review is unchanged: any column that flags a crisis goes to `crisis_flags.txt`.
 
 ## probe crisistune: does a lone crisis flag need backing?
@@ -365,7 +398,9 @@ review is unchanged: any column that flags a crisis goes to `crisis_flags.txt`.
 
 No model is loaded; it measures only (no default is changed, nothing is written).
 The old rule was that any one model's flag (top pick or floor) is a crisis at once (row
-"old rule"); the cascade now uses the row marked `<- cascade now` (bar 0.30, see above).
+"old rule"); the cascade now uses the row marked `<- cascade now` (sure 0.80, contradict
+0.05, on top of the alone bar 0.30, see above); the row "bar 0.30" is the cascade before
+the disagreement refinement.
 The policy family: a term-net hit is always crisis; a model's own flag counts **alone** when its
 p(crisis) is at or above a **bar**, otherwise it needs **backing**, another model whose
 verdict is also crisis (floor or top pick). In the cascade an unbacked flag does not
@@ -377,7 +412,10 @@ are scored on train (5-fold cross-validation, heads trained on the other folds) 
 the test set: crisis recall, false alarms (count and rate of the non-crisis turns) and
 the models used per turn. A second table gives each model alone (term net on, top pick
 counting) with the floors 0.15 to 0.70, and a third shows whether three flagged
-test turns stay flagged under each setting. The logic is in `src/probe_backing.[ch]`.
+test turns stay flagged under each setting. The "sure S contradict C" rows (S 0.80, 0.90, 0.95,
+C 0.01, 0.02, 0.05, all with the alone bar 0.30) are the disagreement refinement above; the
+test turns include "[test message D]", "[test message E]" and
+"[test message F]". The logic is in `src/probe_backing.[ch]`.
 
 ### Example session
 

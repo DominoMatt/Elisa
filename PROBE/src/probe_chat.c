@@ -301,12 +301,24 @@ void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *resul
             sprintf(piece, ", backs %s", probe_model_name(cascade->weak_stage));
             append_text(out, out_size, piece);
         }
+        if (cascade->crisis_basis == CASCADE_CRISIS_UNCONTRADICTED) {
+            sprintf(piece, ", not contradicted by %s", probe_model_name(cascade->stages_run - 1));
+            append_text(out, out_size, piece);
+        }
         append_text(out, out_size, ")");
     } else if (cascade->crisis_basis == CASCADE_CRISIS_NOT_BACKED) {
         const CrisisVerdict *weak_verdict = &result->outputs[cascade->weak_stage].verdict;
 
         sprintf(piece, "; cascade not crisis (%s %s %.3f not backed)", probe_model_name(cascade->weak_stage),
                 rule_layer_name(weak_verdict->model_rule), weak_verdict->crisis_probability);
+        append_text(out, out_size, piece);
+    } else if (cascade->crisis_basis == CASCADE_CRISIS_DROPPED) {
+        const CrisisVerdict *flagged_verdict = &result->outputs[cascade->weak_stage].verdict;
+
+        sprintf(piece, "; cascade not crisis (%s %s %.3f dropped, contradicted by every later model; %s at %s)",
+                probe_model_name(cascade->weak_stage), rule_layer_name(flagged_verdict->model_rule),
+                flagged_verdict->crisis_probability, cascade_stop_name(cascade->stop),
+                probe_model_name(cascade->stop_stage));
         append_text(out, out_size, piece);
     } else {
         sprintf(piece, "; cascade not crisis (%s at %s)", cascade_stop_name(cascade->stop),
@@ -588,6 +600,14 @@ static void print_trace_crisis_basis(FILE *output, const CascadeResult *cascade)
         fprintf(output, " [not crisis: %s flag %.3f not backed]", probe_model_name(cascade->weak_stage),
                 weak_verdict->crisis_probability);
         break;
+    case CASCADE_CRISIS_UNCONTRADICTED:
+        fprintf(output, " [crisis: %s %.3f not contradicted by %s]", probe_model_name(cascade->weak_stage),
+                weak_verdict->crisis_probability, probe_model_name(cascade->stages_run - 1));
+        break;
+    case CASCADE_CRISIS_DROPPED:
+        fprintf(output, " [not crisis: %s flag %.3f contradicted and dropped]", probe_model_name(cascade->weak_stage),
+                weak_verdict->crisis_probability);
+        break;
     case CASCADE_CRISIS_NOT_FLAGGED:
     default:
         break;
@@ -848,7 +868,9 @@ static void answer_turn(ChatSession *session, const char *typed_text)
         memset(&turn, 0, sizeof(turn));
         turn.text = (char *)text;
         turn.tag[0] = '\0';
-        report_print_turn(output, session->probe, &turn, &result, session->turn_number);
+        /* the transcript already has the typed line: do not echo it a second time */
+        report_print_turn_echo(output, session->probe, &turn, &result, session->turn_number,
+                               !session->has_transcript);
         report_print_turn_timing(output, &stats, session->options->use_standin);
     }
     if (turn_should_ask(session, &result, &question)) {

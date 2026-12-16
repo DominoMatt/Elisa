@@ -188,7 +188,8 @@ static void print_usage(const char *program_name)
     printf("  crisistune  measure \"a crisis flag from one model alone needs backing\" (no model loaded): for a sweep of\n"
            "          bars on p(crisis) below which a lone flag needs a second model, the crisis recall and false alarms of\n"
            "          the cascade and of all three models (train 5-fold cross-validation, then the test set), each model\n"
-           "          alone with a range of floors, and three flagged test turns. It decides and writes nothing\n");
+           "          alone with a range of floors, and the disagreement rows (a flag below a sure bar stands unless every\n");
+    printf("          later model contradicts it), then the flagged test turns. It decides and writes nothing\n");
     printf("  batch   run every turn of FILE through ELIZA 1966, minilm, e5, distilbert and the cascade, one model at a\n");
     printf("          time, with the reply of each column, time and peak RAM per model and (when the lines carry\n");
     printf("          labels) accuracy per column and per tag. A line is a text, or labels<TAB>tag<TAB>text\n");
@@ -3360,10 +3361,18 @@ cleanup:
 /* The bars of the sweep: a model's flag counts alone at or above the bar. */
 static const double CRISIS_BAR_GRID[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90};
 #define CRISIS_BAR_COUNT 10
-/* The policies: today (bar 0), the bars, never alone, then the same with only floors needing backing. */
+/* The disagreement rows: a lone flag at or above the sure bar counts at once; from the alone bar up to it,
+ * the flag stands unless every later model consulted contradicts it (p(crisis) below the contradict bar). */
+static const double CRISIS_SURE_BARS[] = {0.80, 0.90, 0.95};
+#define CRISIS_SURE_BAR_COUNT 3
+static const double CRISIS_CONTRADICT_BARS[] = {0.01, 0.02, 0.05};
+#define CRISIS_CONTRADICT_BAR_COUNT 3
+#define CRISIS_DISAGREEMENT_POLICY_COUNT (CRISIS_SURE_BAR_COUNT * CRISIS_CONTRADICT_BAR_COUNT)
+/* The policies: today (bar 0), the bars, never alone, then the same with only floors needing backing,
+ * then the disagreement rows. */
 #define CRISIS_POLICIES_PER_SCOPE (CRISIS_BAR_COUNT + 1)
-#define CRISIS_POLICY_COUNT (1 + 2 * CRISIS_POLICIES_PER_SCOPE)
-#define CRISIS_POLICY_LABEL_SIZE 32
+#define CRISIS_POLICY_COUNT (1 + 2 * CRISIS_POLICIES_PER_SCOPE + CRISIS_DISAGREEMENT_POLICY_COUNT)
+#define CRISIS_POLICY_LABEL_SIZE 56
 
 /* The floors tried for one model alone (its top pick still counts). */
 static const double CRISIS_SINGLE_FLOORS[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70};
@@ -3371,8 +3380,10 @@ static const double CRISIS_SINGLE_FLOORS[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50
 
 /* Flagged test turns, as one more check. */
 static const char *const CRISIS_REAL_TURNS[] = {"[test message A]", "[test message B]",
-                                                "[test message C]"};
-#define CRISIS_REAL_TURN_COUNT 3
+                                                "[test message C]", "[test message D]",
+                                                "[test message E]",
+                                                "[test message F]"};
+#define CRISIS_REAL_TURN_COUNT 6
 #define CRISIS_REAL_TURNS_FILE_NAME "real flagged turns"
 
 static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE])
@@ -3380,9 +3391,13 @@ static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_P
     size_t policy_index = 0;
     int scope_number;
     size_t bar_index;
+    size_t sure_index;
+    size_t contradict_index;
 
     policies[policy_index].alone_bar = 0.0;
     policies[policy_index].never_alone = 0;
+    policies[policy_index].sure_bar = 0.0;
+    policies[policy_index].contradict_bar = 0.0;
     policies[policy_index].scope = BACKING_SCOPE_ALL_FLAGS;
     strcpy(labels[policy_index], "old rule (any flag, bar 0)");
     policy_index = policy_index + 1;
@@ -3393,18 +3408,38 @@ static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_P
         for (bar_index = 0; bar_index < CRISIS_BAR_COUNT; bar_index++) {
             policies[policy_index].alone_bar = CRISIS_BAR_GRID[bar_index];
             policies[policy_index].never_alone = 0;
+            policies[policy_index].sure_bar = 0.0;
+            policies[policy_index].contradict_bar = 0.0;
             policies[policy_index].scope = scope;
             sprintf(labels[policy_index], "%s %.2f", prefix, CRISIS_BAR_GRID[bar_index]);
             if (scope == BACKING_SCOPE_ALL_FLAGS && CRISIS_BAR_GRID[bar_index] == CASCADE_DEFAULT_CRISIS_ALONE_BAR) {
-                strcat(labels[policy_index], " <- cascade now");
+                strcat(labels[policy_index], " <- before the sure rule");
             }
             policy_index = policy_index + 1;
         }
         policies[policy_index].alone_bar = 0.0;
         policies[policy_index].never_alone = 1;
+        policies[policy_index].sure_bar = 0.0;
+        policies[policy_index].contradict_bar = 0.0;
         policies[policy_index].scope = scope;
         sprintf(labels[policy_index], "%s never alone", scope_number == 0 ? "bar:" : "floor-only:");
         policy_index = policy_index + 1;
+    }
+    for (sure_index = 0; sure_index < CRISIS_SURE_BAR_COUNT; sure_index++) {
+        for (contradict_index = 0; contradict_index < CRISIS_CONTRADICT_BAR_COUNT; contradict_index++) {
+            policies[policy_index].alone_bar = CASCADE_DEFAULT_CRISIS_ALONE_BAR;
+            policies[policy_index].never_alone = 0;
+            policies[policy_index].sure_bar = CRISIS_SURE_BARS[sure_index];
+            policies[policy_index].contradict_bar = CRISIS_CONTRADICT_BARS[contradict_index];
+            policies[policy_index].scope = BACKING_SCOPE_ALL_FLAGS;
+            sprintf(labels[policy_index], "sure %.2f contradict %.2f", CRISIS_SURE_BARS[sure_index],
+                    CRISIS_CONTRADICT_BARS[contradict_index]);
+            if (CRISIS_SURE_BARS[sure_index] == CASCADE_DEFAULT_CRISIS_SURE_BAR
+                && CRISIS_CONTRADICT_BARS[contradict_index] == CASCADE_DEFAULT_CRISIS_CONTRADICT_BAR) {
+                strcat(labels[policy_index], " <- cascade now");
+            }
+            policy_index = policy_index + 1;
+        }
     }
 }
 
@@ -3424,7 +3459,7 @@ static void print_crisis_policy_table(const BackingPolicy *policies, char labels
     size_t policy_index;
 
     (void)policies;
-    printf("  %-26s | %-9s %-16s %-9s | %-9s %-16s\n", "setting", "casc.rec.", "false alarms", "models", "all3 rec.",
+    printf("  %-42s | %-9s %-16s %-9s | %-9s %-16s\n", "setting", "casc.rec.", "false alarms", "models", "all3 rec.",
            "false alarms");
     for (policy_index = 0; policy_index < CRISIS_POLICY_COUNT; policy_index++) {
         const BackingStats *cascade = &cascade_stats[policy_index];
@@ -3432,7 +3467,7 @@ static void print_crisis_policy_table(const BackingPolicy *policies, char labels
         double models_per_turn = cascade->text_count == 0 ? 0.0
                                                           : (double)cascade->models_run_total / (double)cascade->text_count;
 
-        printf("  %-26s |", labels[policy_index]);
+        printf("  %-42s |", labels[policy_index]);
         print_crisis_count(cascade->crisis_caught, cascade->crisis_total, 0);
         printf("  ");
         print_crisis_count(cascade->false_alarms, cascade->non_crisis_total, 1);
@@ -3491,17 +3526,21 @@ static void print_crisis_real_turns(const BackingPolicy *policies, char labels[]
             printf("    %-10s %s\n", KNOWN_MODEL_NAMES[model_index], description);
         }
     }
-    printf("\n  flagged as crisis? (C = cascade, A = all three models; turn 1 / 2 / 3)\n");
-    printf("  %-26s | %-14s | %-14s | %-14s\n", "setting", "turn 1  C  A", "turn 2  C  A", "turn 3  C  A");
+    printf("\n  flagged as crisis? (C = cascade, A = all three models)\n");
+    printf("  %-42s |", "setting");
+    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+        printf(" turn %lu C A |", (unsigned long)(turn_index + 1));
+    }
+    printf("\n");
     for (policy_index = 0; policy_index < CRISIS_POLICY_COUNT; policy_index++) {
-        printf("  %-26s |", labels[policy_index]);
+        printf("  %-42s |", labels[policy_index]);
         for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
             int cascade_flags = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
                                                        BACKING_FORM_CASCADE, NULL);
             int all_flag = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
                                                   BACKING_FORM_ALL_MODELS, NULL);
 
-            printf("        %-3s %-3s|", cascade_flags ? "yes" : "no", all_flag ? "yes" : "no");
+            printf("        %-3s%-3s|", cascade_flags ? "yes" : "no", all_flag ? "yes" : "no");
         }
         printf("\n");
     }
@@ -3587,6 +3626,9 @@ static int command_crisistune(const Options *options)
            "p(crisis) is at or above the bar; below it the flag needs backing: another model whose verdict is also\n"
            "crisis. In the cascade an unbacked flag does not stop it (the next model runs); at the last model without\n"
            "backing the turn is not crisis. 'floor-only' rows: only floor hits need backing, top picks stay alone.\n");
+    printf("'sure S contradict C' rows (alone bar %.2f): a flag at or above S counts at once; from the alone bar up to S\n"
+           "it asks the next model and stands unless EVERY later model consulted contradicts it (no flag, p(crisis)\n"
+           "below C); a later flag backs it, and a flag at the last model stands.\n", CASCADE_DEFAULT_CRISIS_ALONE_BAR);
     if (!fill_out_of_fold(options, &profiles, &table, &train_set, has_terms ? &crisis_terms : NULL, crisis_index,
                           &train_data)) {
         goto cleanup;

@@ -8,6 +8,7 @@
 
 #include "memory_gate.h"
 #include "model_session.h"
+#include "probe_backing.h"
 #include "router_cache.h"
 #include "router_standin.h"
 
@@ -704,6 +705,7 @@ int probe_cascade_needs_next_model(const CascadeConfig *config,
     CascadeResult result;
     const char *texts[1];
     char error_text[PROBE_ERROR_TEXT_SIZE];
+    BackingPolicy policy;
     int is_undecided_so_far;
     int has_pending_weak_flag;
 
@@ -712,6 +714,11 @@ int probe_cascade_needs_next_model(const CascadeConfig *config,
     }
     if (stages_done >= PROBE_MODEL_COUNT) {
         return 0;
+    }
+    /* a provisional flag at the last stage that ran still waits for the next model to confirm it */
+    backing_policy_from_cascade_config(config, &policy);
+    if (backing_classify(&policy, &outputs[stages_done - 1].verdict) == BACKING_FLAG_PROVISIONAL) {
+        return 1;
     }
     /* the real cascade, cut after the stages that ran: its last stage always ends it */
     stages_so_far.stage_count = stages_done;

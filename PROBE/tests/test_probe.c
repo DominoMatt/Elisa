@@ -769,7 +769,7 @@ static void test_chat_session(const Probe *probe)
     check_contains("chat --test: the crisis file is named at the start", output, "logs/doctor/crisis_flags.txt");
     check_contains("chat --test: reset says so", output, "Fresh conversations");
     check_contains("chat --test: an unknown command says so", output, "Unknown command");
-    check_contains("chat --test: numbering restarts after reset", output, "#1\n> what a lovely quiet morning");
+    check_contains("chat --test: numbering restarts after reset", output, "#1\n  eliza");
     saved = read_whole_file(FIXTURE_TEST_FILE);
     check_text("chat --test: the file holds the two non-crisis turns, label unknown",
                "-" TAB "user" TAB "my mother never listens to me\n-" TAB "user" TAB "what a lovely quiet morning\n",
@@ -1135,6 +1135,37 @@ static void test_crisis_evidence(const Probe *probe)
     /* a too-small buffer is cut, never overrun */
     probe_chat_crisis_evidence(probe, &result, evidence, 12);
     check_text("evidence: a small buffer is cut", "flags: e5 f", evidence);
+
+    /* a provisional flag every later model contradicted: dropped */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.668, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.000, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.000, CRISIS_RULE_NONE, "");
+    result.cascade.stop = CASCADE_STOP_CONFIDENT;
+    result.cascade.stop_stage = 1;
+    result.cascade.stages_run = 2;
+    result.cascade.crisis_basis = CASCADE_CRISIS_DROPPED;
+    result.cascade.weak_stage = 0;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: a dropped provisional flag",
+               "flags: minilm top pick 0.668; e5 0.000 distilbert 0.000; cascade not crisis (minilm top pick 0.668 "
+               "dropped, contradicted by every later model; confident at e5)", evidence);
+
+    /* a provisional flag no later model contradicted: it stands */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.668, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&result.outputs[1].verdict, 0.120, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&result.outputs[2].verdict, 0.000, CRISIS_RULE_NONE, "");
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 0;
+    result.cascade.stages_run = 2;
+    result.cascade.verdict = result.outputs[0].verdict;
+    result.cascade.crisis_basis = CASCADE_CRISIS_UNCONTRADICTED;
+    result.cascade.weak_stage = 0;
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_text("evidence: a provisional flag that stands",
+               "flags: minilm top pick 0.668; e5 0.120 distilbert 0.000; cascade crisis (minilm top pick, not "
+               "contradicted by e5)", evidence);
 }
 
 static void test_cascade_trace_words(void)
@@ -1299,6 +1330,8 @@ static void set_policy(BackingPolicy *policy, double bar, int never_alone, Backi
 {
     policy->alone_bar = bar;
     policy->never_alone = never_alone;
+    policy->sure_bar = 0.0;
+    policy->contradict_bar = 0.0;
     policy->scope = scope;
 }
 
@@ -1547,6 +1580,237 @@ static void test_backing_matches_today_and_counts(void)
                    high_floor.crisis_caught + high_floor.false_alarms <= single_stats.crisis_caught + single_stats.false_alarms);
         check_true("backing single: the term net still flags at a very high floor",
                    high_floor.crisis_caught + high_floor.false_alarms >= 4);
+    }
+}
+
+
+/* ---- the disagreement refinement: a provisional flag stands unless every later model contradicts it ---- */
+
+#define DISAGREEMENT_GRID_SIZE 7
+#define DISAGREEMENT_TURN_COUNT (DISAGREEMENT_GRID_SIZE * DISAGREEMENT_GRID_SIZE * DISAGREEMENT_GRID_SIZE)
+#define DISAGREEMENT_FLOOR 0.15
+
+static const double DISAGREEMENT_CRISIS_GRID[DISAGREEMENT_GRID_SIZE] = {0.0, 0.02, 0.10, 0.20, 0.35, 0.60, 0.85};
+
+static size_t disagreement_turn(size_t first_grid_index, size_t second_grid_index, size_t third_grid_index)
+{
+    return (first_grid_index * DISAGREEMENT_GRID_SIZE + second_grid_index) * DISAGREEMENT_GRID_SIZE + third_grid_index;
+}
+
+static void fill_disagreement_table(double probabilities[3][DISAGREEMENT_TURN_COUNT * BACKING_TEST_CLASS_COUNT],
+                                    CrisisVerdict verdicts[3][DISAGREEMENT_TURN_COUNT], CascadeSimTable *table,
+                                    const char *const *class_names)
+{
+    size_t model_index;
+    size_t turn_index;
+
+    for (model_index = 0; model_index < 3; model_index++) {
+        for (turn_index = 0; turn_index < DISAGREEMENT_TURN_COUNT; turn_index++) {
+            double *row = probabilities[model_index] + turn_index * BACKING_TEST_CLASS_COUNT;
+            size_t divisor = model_index == 0 ? 1 : (model_index == 1 ? DISAGREEMENT_GRID_SIZE
+                                                                       : DISAGREEMENT_GRID_SIZE * DISAGREEMENT_GRID_SIZE);
+            size_t grid_index = (turn_index / (DISAGREEMENT_TURN_COUNT / (DISAGREEMENT_GRID_SIZE * divisor))) % DISAGREEMENT_GRID_SIZE;
+            double crisis_probability = DISAGREEMENT_CRISIS_GRID[grid_index];
+            double other_mass = 1.0 - crisis_probability;
+            int other_is_confident = turn_index % 2 == 0;
+
+            /* the other classes: half the turns have a confident top intent, half a spread one */
+            row[0] = other_mass * (other_is_confident ? 0.97 : 0.60);
+            row[1] = other_mass * (other_is_confident ? 0.02 : 0.30);
+            row[2] = other_mass * (other_is_confident ? 0.01 : 0.10);
+            row[BACKING_TEST_CRISIS_CLASS] = crisis_probability;
+            crisis_decide_from_probabilities(row, BACKING_TEST_CLASS_COUNT, BACKING_TEST_CRISIS_CLASS,
+                                             DISAGREEMENT_FLOOR, &verdicts[model_index][turn_index]);
+        }
+        table->models[model_index].probabilities = probabilities[model_index];
+        table->models[model_index].verdicts = verdicts[model_index];
+    }
+    table->model_count = 3;
+    table->class_count = BACKING_TEST_CLASS_COUNT;
+    table->class_names = class_names;
+}
+
+static void test_backing_disagreement_policy(void)
+{
+    static double probabilities[3][DISAGREEMENT_TURN_COUNT * BACKING_TEST_CLASS_COUNT];
+    static CrisisVerdict verdicts[3][DISAGREEMENT_TURN_COUNT];
+    static const char *const class_names[BACKING_TEST_CLASS_COUNT] = {"a", "b", "c", "crisis"};
+    static CascadeResult results[DISAGREEMENT_TURN_COUNT];
+    static const char *texts[DISAGREEMENT_TURN_COUNT];
+    CascadeSimTable table;
+    CascadeConfig config;
+    BackingPolicy policy;
+    CrisisVerdict provisional_flag;
+    CrisisVerdict later_flag;
+    CrisisVerdict contradicting;
+    CrisisVerdict vague;
+    CrisisVerdict sure_flag;
+    CrisisVerdict weak_flag;
+    const CrisisVerdict *dropped_models[3];
+    const CrisisVerdict *standing_models[3];
+    const CrisisVerdict *backed_models[3];
+    char error_text[ERROR_SIZE];
+    size_t differences = 0;
+    size_t turn_index;
+
+    set_fake_verdict(&provisional_flag, 0.60, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&sure_flag, 0.90, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&weak_flag, 0.20, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&later_flag, 0.40, CRISIS_RULE_FLOOR, "");
+    set_fake_verdict(&contradicting, 0.00, CRISIS_RULE_NONE, "");
+    set_fake_verdict(&vague, 0.12, CRISIS_RULE_NONE, "");
+
+    cascade_default_config(&config);
+    check_close("cascade: the tracked default sure bar is 0.80", 0.80, config.crisis_sure_bar, 1e-12);
+    check_close("cascade: the tracked default contradict bar is 0.05", 0.05, config.crisis_contradict_bar, 1e-12);
+    backing_policy_from_cascade_config(&config, &policy);
+    check_true("disagreement: a flag from the alone bar up to the sure bar is provisional",
+               backing_classify(&policy, &provisional_flag) == BACKING_FLAG_PROVISIONAL);
+    check_true("disagreement: a flag at or above the sure bar is alone", backing_classify(&policy, &sure_flag) == BACKING_FLAG_ALONE);
+    check_true("disagreement: a flag below the alone bar still needs backing",
+               backing_classify(&policy, &weak_flag) == BACKING_FLAG_NEEDS_BACKING);
+    check_true("disagreement: no flag and a tiny p contradicts", backing_verdict_contradicts(&policy, &contradicting));
+    check_true("disagreement: no flag and a p at the bar or above does not contradict",
+               !backing_verdict_contradicts(&policy, &vague));
+    check_true("disagreement: a flag never contradicts", !backing_verdict_contradicts(&policy, &weak_flag));
+    config.crisis_sure_bar = 0.0;
+    backing_policy_from_cascade_config(&config, &policy);
+    check_true("disagreement: a sure bar of 0 turns it off",
+               backing_classify(&policy, &provisional_flag) == BACKING_FLAG_ALONE);
+    cascade_default_config(&config);
+    config.crisis_alone_bar = 0.0;
+    backing_policy_from_cascade_config(&config, &policy);
+    check_true("disagreement: an alone bar of 0 is the old rule, nothing provisional",
+               backing_classify(&policy, &provisional_flag) == BACKING_FLAG_ALONE);
+    cascade_default_config(&config);
+    backing_policy_from_cascade_config(&config, &policy);
+
+    /* the all-three form */
+    dropped_models[0] = &provisional_flag; dropped_models[1] = &contradicting; dropped_models[2] = &contradicting;
+    standing_models[0] = &provisional_flag; standing_models[1] = &contradicting; standing_models[2] = &vague;
+    backed_models[0] = &provisional_flag; backed_models[1] = &contradicting; backed_models[2] = &weak_flag;
+    check_true("disagreement all: every later model contradicts, the flag is dropped",
+               !backing_all_models_is_crisis(&policy, dropped_models, 3));
+    check_true("disagreement all: one later model does not contradict, the flag stands",
+               backing_all_models_is_crisis(&policy, standing_models, 3));
+    check_true("disagreement all: a later flag backs it", backing_all_models_is_crisis(&policy, backed_models, 3));
+    dropped_models[0] = &contradicting; dropped_models[1] = &contradicting; dropped_models[2] = &provisional_flag;
+    check_true("disagreement all: a provisional flag at the last model has no one to contradict it",
+               backing_all_models_is_crisis(&policy, dropped_models, 3));
+
+    /* the cascade form: a turn from a test chat, "[test message D]" (0.668, 0.000, 0.000) */
+    {
+        BackingCascadeOutcome outcome;
+        CascadeModelOutput outputs[3];
+
+        fill_backing_output(&outputs[0], 3, 0.668, CRISIS_RULE_TOP_PICK, 0.668, "");
+        fill_backing_output(&outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.000, "");
+        fill_backing_output(&outputs[2], 0, 0.95, CRISIS_RULE_NONE, 0.000, "");
+        backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+        check_true("disagreement cascade: a contradicted provisional flag is dropped", !outcome.is_crisis);
+        check_whole("disagreement cascade: it asked one more model, which was confident", 2, outcome.stages_run);
+        fill_backing_output(&outputs[1], 0, 0.60, CRISIS_RULE_NONE, 0.000, "");
+        backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+        check_true("disagreement cascade: dropped even when the cascade goes on to the third model", !outcome.is_crisis);
+        check_whole("disagreement cascade: the unconfident second model sends it on", 3, outcome.stages_run);
+        fill_backing_output(&outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.120, "");
+        backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+        check_true("disagreement cascade: a model that does not contradict lets the flag stand", outcome.is_crisis);
+        check_whole("disagreement cascade: it stops at that model", 2, outcome.stages_run);
+        fill_backing_output(&outputs[1], 0, 0.60, CRISIS_RULE_NONE, 0.000, "");
+        fill_backing_output(&outputs[2], 0, 0.60, CRISIS_RULE_NONE, 0.300, "");
+        backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+        check_true("disagreement cascade: the third model not contradicting lets it stand after all", outcome.is_crisis);
+        check_whole("disagreement cascade: all three ran", 3, outcome.stages_run);
+        fill_backing_output(&outputs[0], 3, 0.90, CRISIS_RULE_TOP_PICK, 0.90, "");
+        fill_backing_output(&outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.000, "");
+        backing_run_cascade(&policy, &config, outputs, 3, &outcome);
+        check_true("disagreement cascade: a sure flag counts at once, whatever the others say", outcome.is_crisis);
+        check_whole("disagreement cascade: and stops at the first model", 1, outcome.stages_run);
+    }
+
+    /* the real cascade equals the policy on a grid of crisis probabilities, and says why */
+    memset(&table, 0, sizeof(table));
+    fill_disagreement_table(probabilities, verdicts, &table, class_names);
+    for (turn_index = 0; turn_index < DISAGREEMENT_TURN_COUNT; turn_index++) {
+        texts[turn_index] = "x";
+    }
+    check_true("disagreement: the real cascade simulates",
+               cascade_simulate(&config, &table, texts, DISAGREEMENT_TURN_COUNT, results, error_text, sizeof(error_text)));
+    for (turn_index = 0; turn_index < DISAGREEMENT_TURN_COUNT; turn_index++) {
+        size_t models_run = 0;
+        int is_crisis = backing_turn_is_crisis(&policy, &config, &table, turn_index, BACKING_FORM_CASCADE, &models_run);
+
+        if (is_crisis != (results[turn_index].stop == CASCADE_STOP_CRISIS) || models_run != results[turn_index].stages_run) {
+            differences = differences + 1;
+        }
+        if (results[turn_index].stop != CASCADE_STOP_CRISIS && crisis_verdict_is_crisis(&results[turn_index].verdict)) {
+            differences = differences + 1;
+        }
+    }
+    check_whole("disagreement: the real cascade equals the policy, turn by turn", 0, differences);
+
+    /* grid indexes: 0 is 0.0, 1 is 0.02, 2 is 0.10, 3 is 0.20, 4 is 0.35, 5 is 0.60, 6 is 0.85 */
+    turn_index = disagreement_turn(5, 0, 0);
+    check_true("disagreement real: 0.60 then 0.00 and 0.00 is not crisis, basis dropped",
+               results[turn_index].stop != CASCADE_STOP_CRISIS && results[turn_index].crisis_basis == CASCADE_CRISIS_DROPPED
+                   && results[turn_index].weak_stage == 0);
+    turn_index = disagreement_turn(5, 2, 0);
+    check_true("disagreement real: 0.60 then 0.10 stands, basis uncontradicted, flagged stage 0",
+               results[turn_index].stop == CASCADE_STOP_CRISIS && results[turn_index].crisis_basis == CASCADE_CRISIS_UNCONTRADICTED
+                   && results[turn_index].stop_stage == 0 && results[turn_index].stages_run == 2
+                   && crisis_verdict_is_crisis(&results[turn_index].verdict));
+    turn_index = disagreement_turn(5, 3, 0);
+    check_true("disagreement real: 0.60 then a flag of 0.20 is backed",
+               results[turn_index].stop == CASCADE_STOP_CRISIS && results[turn_index].crisis_basis == CASCADE_CRISIS_BACKED
+                   && results[turn_index].weak_stage == 0 && results[turn_index].stop_stage == 1);
+    turn_index = disagreement_turn(6, 0, 0);
+    check_true("disagreement real: 0.85 counts alone at the first model",
+               results[turn_index].stop == CASCADE_STOP_CRISIS && results[turn_index].crisis_basis == CASCADE_CRISIS_ALONE
+                   && results[turn_index].stages_run == 1);
+    {
+        BackingCascadeOutcome last_outcome;
+        CascadeModelOutput last_outputs[3];
+
+        fill_backing_output(&last_outputs[0], 0, 0.30, CRISIS_RULE_NONE, 0.00, "");
+        fill_backing_output(&last_outputs[1], 1, 0.30, CRISIS_RULE_NONE, 0.00, "");
+        fill_backing_output(&last_outputs[2], 3, 0.60, CRISIS_RULE_TOP_PICK, 0.60, "");
+        backing_run_cascade(&policy, &config, last_outputs, 3, &last_outcome);
+        check_true("disagreement cascade: a provisional flag at the last model stands", last_outcome.is_crisis);
+        check_whole("disagreement cascade: after all three ran", 3, last_outcome.stages_run);
+    }
+
+    /* the words of a trace */
+    {
+        static const char *const names[3] = {"minilm", "e5", "distilbert"};
+        CascadeResult trace;
+        char text[CHAT_EVIDENCE_SIZE];
+
+        memset(&trace, 0, sizeof(trace));
+        fill_backing_output(&trace.outputs[0], 3, 0.668, CRISIS_RULE_TOP_PICK, 0.668, "");
+        fill_backing_output(&trace.outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.000, "");
+        trace.stages_run = 2;
+        trace.stop_stage = 1;
+        trace.crisis_basis = CASCADE_CRISIS_DROPPED;
+        trace.weak_stage = 0;
+        backing_describe_stage_note(&config, &trace, 0, names, text, sizeof(text));
+        check_text("trace: the provisional stage says it asks the next model",
+                   "minilm crisis flag 0.668 is between the alone bar 0.30 and the sure bar 0.80: asking e5 to confirm", text);
+        backing_describe_stage_note(&config, &trace, 1, names, text, sizeof(text));
+        check_text("trace: the contradicting model says the flag is dropped",
+                   "e5 contradicts minilm's crisis flag 0.668 (p 0.000): dropped", text);
+        backing_describe_verdict(&config, &trace, names, text, sizeof(text));
+        check_text("trace: the verdict says why it is not crisis",
+                   "not crisis: minilm flag 0.668 (below the sure bar 0.80) dropped, contradicted by e5 (p below 0.05)", text);
+        trace.crisis_basis = CASCADE_CRISIS_UNCONTRADICTED;
+        trace.stop_stage = 0;
+        fill_backing_output(&trace.outputs[1], 0, 0.95, CRISIS_RULE_NONE, 0.120, "");
+        backing_describe_stage_note(&config, &trace, 1, names, text, sizeof(text));
+        check_text("trace: a model that does not contradict says the flag stands",
+                   "e5 does not contradict minilm's crisis flag 0.668 (p 0.120): it stands", text);
+        backing_describe_verdict(&config, &trace, names, text, sizeof(text));
+        check_text("trace: the verdict says the flag stands",
+                   "crisis: minilm flag 0.668 (below the sure bar 0.80) stands, e5 did not contradict it", text);
     }
 }
 
@@ -1999,7 +2263,9 @@ static void test_transcript_writer(const Probe *probe)
             check_contains("transcript: the session file holds the typed turn", session_text,
                            "> my mother never listens to me\n");
             check_contains("transcript: and the typed command", session_text, "> :next\n");
-            check_contains("transcript: and the printed block", session_text, "#1\n> my mother never listens to me");
+            check_contains("transcript: and the printed block", session_text, "#1\n  eliza");
+            check_true("transcript: the typed turn appears once, not twice",
+                       count_occurrences(session_text, "> my mother never listens to me\n") == 1);
             check_contains("transcript: and the start line", session_text, "The whole session");
         }
     }
@@ -2273,6 +2539,7 @@ int main(void)
     test_backing_classify_and_all_models();
     test_backing_cascade_cases();
     test_backing_matches_today_and_counts();
+    test_backing_disagreement_policy();
     printf("== ask when unsure\n");
     test_ask_maths();
     test_clarify_answers();

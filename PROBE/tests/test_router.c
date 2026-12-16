@@ -2048,6 +2048,7 @@ static void test_cascade_rules(void)
     cascade_default_config(&config);
     config.confidence_threshold = 0.70;
     config.margin_threshold = 0.10;
+    config.crisis_sure_bar = 0.0;   /* these cases are about the stopping rules; the disagreement rule has its own tests */
     fake_provider_setup(&fake, &provider, 1);
     ran = cascade_run_batch(&config, &provider, FAKE_TEXTS, FAKE_TEXT_COUNT, results, error_text, sizeof(error_text));
     report_check("cascade: the batch runs", ran, ran ? NULL : error_text);

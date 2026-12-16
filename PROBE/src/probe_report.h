@@ -70,6 +70,16 @@ void report_print_turn(FILE *out,
                        const ProbeTurnResult *result,
                        size_t turn_number);
 
+/* The same, with the choice of printing the turn's text line ("> text").
+ * A chat with a session transcript passes 0: the transcript already holds the
+ * typed line, so the text would appear twice. */
+void report_print_turn_echo(FILE *out,
+                            const Probe *probe,
+                            const BatchTurn *turn,
+                            const ProbeTurnResult *result,
+                            size_t turn_number,
+                            int echo_text);
+
 /* One line after an interactive turn: the time of each model's phase and
  * whether it had to load ("cached" = every vector was in the store), then
  * the replies phase. */

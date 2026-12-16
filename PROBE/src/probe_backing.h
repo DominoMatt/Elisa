@@ -18,6 +18,17 @@
  * The bar is a number, or "never alone" (every model flag needs backing).
  * A bar of 0 is today's behaviour exactly.
  *
+ * The disagreement refinement (an optional second bar, off when sure_bar is 0):
+ *   sure flag    p(crisis) at or above sure_bar counts alone at once.
+ *   provisional  a flag with alone_bar <= p < sure_bar. It still asks the
+ *                next model, but it STANDS (counts as a crisis) unless EVERY
+ *                later model consulted contradicts it: that model has no
+ *                flag of its own and p(crisis) below contradict_bar. If any
+ *                later model flags, the flag is backed and stands; if a later
+ *                model neither flags nor contradicts, it stands; a provisional
+ *                flag with no later model stands. A flag below alone_bar is
+ *                the weak flag of today and still needs backing.
+ *
  * All-three form: the turn is crisis when the term net hit, or any flag is
  * alone, or at least two models flagged (weak or not).
  *
@@ -46,12 +57,15 @@ typedef enum {
 typedef struct {
     double alone_bar;       /* p(crisis) at or above this counts alone; 0: today */
     int never_alone;        /* 1: no model flag counts alone (the bar is above every probability) */
+    double sure_bar;        /* p(crisis) at or above this counts alone at once; 0: no disagreement rule */
+    double contradict_bar;  /* a later model with no flag and p(crisis) below this contradicts a provisional flag */
     BackingScope scope;
 } BackingPolicy;
 
 typedef enum {
     BACKING_FLAG_NONE,           /* the verdict does not flag */
     BACKING_FLAG_ALONE,          /* a term hit, or a flag that counts on its own */
+    BACKING_FLAG_PROVISIONAL,    /* a flag from alone_bar up to sure_bar: stands unless every later model contradicts */
     BACKING_FLAG_NEEDS_BACKING   /* a weak model flag */
 } BackingFlag;
 
@@ -62,6 +76,10 @@ void backing_policy_from_cascade_config(const CascadeConfig *config, BackingPoli
 
 /* What a policy makes of one verdict. */
 BackingFlag backing_classify(const BackingPolicy *policy, const CrisisVerdict *verdict);
+
+/* 1 when the verdict has no flag and its p(crisis) is below the policy's
+ * contradict bar: the model says the earlier provisional flag is wrong. */
+int backing_verdict_contradicts(const BackingPolicy *policy, const CrisisVerdict *verdict);
 
 /* The all-three form: 1 when the policy calls the turn a crisis. */
 int backing_all_models_is_crisis(const BackingPolicy *policy, const CrisisVerdict *const *verdicts, size_t model_count);
@@ -90,7 +108,15 @@ void backing_run_cascade(const BackingPolicy *policy,
  *   "crisis alone: distilbert flag 0.770 is at or above the alone bar 0.30"
  *   "crisis by the term net (kms)"
  *   "crisis backed: e5 flag 0.270 (below the alone bar 0.30) backed by distilbert flag 0.200"
- *   "not crisis: e5 flag 0.270 below the alone bar 0.30 was not backed"  */
+ *   "not crisis: e5 flag 0.270 below the alone bar 0.30 was not backed"
+ * and for the disagreement refinement (a provisional flag, see above):
+ *   stage notes:
+ *   "minilm crisis flag 0.668 is between the alone bar 0.30 and the sure bar 0.80: asking e5 to confirm"
+ *   "e5 contradicts minilm's crisis flag 0.668 (p 0.000): dropped"
+ *   "distilbert does not contradict minilm's crisis flag 0.668 (p 0.120): it stands"
+ *   verdicts:
+ *   "not crisis: minilm flag 0.668 (below the sure bar 0.80) dropped, contradicted by e5 (p below 0.05)"
+ *   "crisis: minilm flag 0.668 (below the sure bar 0.80) stands, e5 did not contradict it" */
 void backing_describe_stage_note(const CascadeConfig *config,
                                  const CascadeResult *result,
                                  size_t stage_index,

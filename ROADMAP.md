@@ -223,6 +223,19 @@ what's best where.
   **0.30** (2026-12-16): in the cascade a lone model's flag counts alone at
   p(crisis) >= 0.30, below that it needs backing. Test: 16/16 crises, false
   alarms 28 -> 18. Single-model floors stay 0.15.
+- **Disagreement refinement** (2026-12-16, measured by `probe crisistune`):
+  a lone flag at p(crisis) >= 0.80 counts at once; from 0.30 to 0.80 it asks
+  the next model and is dropped only if every later model consulted has no
+  flag and p(crisis) < 0.05. Test 16/16, false alarms 18 -> 16; train CV
+  94/102, false alarms 65 -> 45. "[test message D]" is no longer a crisis.
+- **Training data added 2026-12-16** (66 written lines, never the user's
+  turns): nonsense complaints -> about_eliza, returning ("I'm back") ->
+  greeting, certainty -> belief, unwell idioms -> feeling_bad. Cascade
+  88.0%, crisis 16/16.
+- **TODO at the next tune (user, 2026-12-16): reverse the "I'm back"
+  decision.** The 16 "returning" lines filed under greeting pulled
+  "see you tomoorow" from goodbye to greeting; undo that labelling and
+  re-check both turns.
 
 ### 9. GATE/: the learned gate
 
