@@ -16,6 +16,7 @@
 #define ELIZA_MAX_TOKENS 128             /* words plus delimiters */
 #define ELIZA_MAX_KEYSTACK ELIZA_MAX_WORDS
 #define ELIZA_MAX_OPENING_LENGTH 256
+#define ELIZA_MAX_NOTICE_LENGTH 1024
 #define ELIZA_MAX_TRACE_LINE 1024
 #define ELIZA_MAX_LINK_DEPTH 8           /* =links and PRE nesting */
 
@@ -129,6 +130,7 @@ typedef struct MemoryRule {
 
 struct ElizaEngine {
     char opening_line[ELIZA_MAX_OPENING_LENGTH];
+    char notice[ELIZA_MAX_NOTICE_LENGTH];  /* empty when the script has none */
     Keyword **keywords;
     int keyword_count;
     Keyword *none_keyword;     /* rules used when nothing else applies */

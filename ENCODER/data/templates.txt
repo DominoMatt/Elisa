@@ -1,0 +1,106 @@
+# templates.txt -- reference sentences for the stand-in test.
+#
+# Format, one example per line, two TAB-separated fields:
+#   KEYWORD <TAB> sentence
+# The keyword, in lowercase, appears exactly once in the sentence as a whole
+# word. These sentences show the keyword in its ordinary DOCTOR role; their
+# average context vector is the keyword's reference vector. They are
+# deliberately separate from standins.txt, so nothing that is scored is also
+# used to build a reference. Lines starting with # are comments.
+
+ALIKE	Men are all alike.
+ALIKE	My brothers are alike in many ways.
+ALIKE	The two houses look alike from the street.
+ALWAYS	He is always complaining about something.
+ALWAYS	My friends are always late.
+ALWAYS	She always forgets her keys.
+BECAUSE	I stayed home because I was tired.
+BECAUSE	He left early because he felt sick.
+BECAUSE	She cried because the news was sad.
+BELIEVE	I believe that she meant well.
+BELIEVE	Do you believe what he told us?
+BELIEVE	They believe the trouble is over.
+BROTHER	I talked to my brother yesterday.
+BROTHER	My brother never listens to me.
+BROTHER	I was thinking about my brother again.
+CHILDREN	I worry about my children all the time.
+CHILDREN	My children are growing up so fast.
+CHILDREN	I talked to my children yesterday.
+COMPUTER	I spend all day at my computer.
+COMPUTER	The computer crashed again this morning.
+COMPUTER	I bought a new computer last week.
+DAD	I talked to my dad yesterday.
+DAD	My dad never listens to me.
+DAD	I was thinking about my dad again.
+DAUGHTER	I talked to my daughter yesterday.
+DAUGHTER	My daughter never listens to me.
+DAUGHTER	I was thinking about my daughter again.
+DREAM	I had a strange dream last night.
+DREAM	In my dream I was falling from a tall building.
+DREAM	I keep having the same dream.
+EVERYONE	Everyone at work seems to dislike me.
+EVERYONE	Everyone I know has left town.
+EVERYONE	I feel that everyone is watching me.
+FATHER	I talked to my father yesterday.
+FATHER	My father never listens to me.
+FATHER	I was thinking about my father again.
+FEELING	I have a bad feeling about this.
+FEELING	There is a feeling of sadness that will not leave me.
+FEELING	I have this feeling all the time.
+HELLO	Hello, how are you today?
+HELLO	Hello, I would like to talk to someone.
+HELLO	She said hello and sat down.
+HUSBAND	I talked to my husband yesterday.
+HUSBAND	My husband never listens to me.
+HUSBAND	I was thinking about my husband again.
+IF	I would be happier if I could sleep.
+IF	Tell me if you are worried.
+IF	I do not know if he will come.
+MACHINE	I do not trust the machine at work.
+MACHINE	The machine made a strange noise.
+MACHINE	I feel like a machine sometimes.
+MOM	I talked to my mom yesterday.
+MOM	My mom never listens to me.
+MOM	I was thinking about my mom again.
+MOTHER	I talked to my mother yesterday.
+MOTHER	My mother never listens to me.
+MOTHER	I was thinking about my mother again.
+NAME	My name is not important.
+NAME	I forgot his name again.
+NAME	What is your name?
+NO	No, I do not want to talk about it.
+NO	No, that is not what I meant.
+NO	She asked and he said no.
+NOBODY	Nobody understands me.
+NOBODY	Nobody ever calls me anymore.
+NOBODY	I feel that nobody cares.
+PERHAPS	Perhaps I should talk to someone.
+PERHAPS	Perhaps he is right about me.
+PERHAPS	I could go home, perhaps.
+REMEMBER	I remember my childhood very well.
+REMEMBER	I cannot remember what he said.
+REMEMBER	Do you remember the house we lived in?
+SAME	It is always the same story.
+SAME	I keep making the same mistake.
+SAME	We went to the same school.
+SISTER	I talked to my sister yesterday.
+SISTER	My sister never listens to me.
+SISTER	I was thinking about my sister again.
+SON	I talked to my son yesterday.
+SON	My son never listens to me.
+SON	I was thinking about my son again.
+SORRY	I am sorry about what I said.
+SORRY	I feel sorry for him.
+SORRY	She said she was sorry.
+THINK	I think that he is angry with me.
+THINK	Do you think she will come back?
+THINK	I think about it every night.
+WIFE	I talked to my wife yesterday.
+WIFE	My wife never listens to me.
+WIFE	I was thinking about my wife again.
+WISH	I wish I could be happy.
+WISH	I wish my life were different.
+WISH	I wish she had stayed.
+YES	Yes, I think that is true.
+YES	Yes, that is exactly what happened.
+YES	He asked if I was ready and I said yes.

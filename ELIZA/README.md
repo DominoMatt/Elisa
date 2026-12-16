@@ -26,6 +26,17 @@ January 1966.
 Type `bye`, `goodbye` or `quit` (or press Ctrl-D) to leave. Run it from the
 project root so the default script path resolves.
 
+A script can declare a notice (see "Script file format"). `scripts/doctor.txt`
+does: this is a 1966 demonstration program, not a doctor or a therapist;
+nothing it says is advice; consult a qualified professional; and, if you
+are in danger, contact your local emergency number or find a crisis line at
+findahelpline.com. `src/main.c` prints it before the opening line as a
+system message (`[system] ...`, word-wrapped at 72 columns, in the case it
+was written, so it cannot be mistaken for ELIZA's voice), also with
+`--trace`. A script without a notice shows nothing extra. The notice lives
+in the script, so it travels with `doctor.txt` into every program that
+runs it.
+
 ## --trace
 
 Before each reply, lines starting with `  [trace]` show: the input, the
@@ -73,7 +84,8 @@ the extra delimiters) are named constants at the top of `src/eliza.c` and
 A script is parenthesized text. A `;` starts a comment that runs to the end
 of the line. Case does not matter.
 
-    (HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM)   first list: the opening line
+    (NOTICE Not a doctor. Please consult a professional.)   optional, before the opening line
+    (HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM)   first other list: the opening line
     START                                            optional marker, ignored
 
     (WORD = SUBST RANK rule ...)    keyword entry; "= SUBST" and RANK are optional
@@ -94,6 +106,18 @@ of the line. Case does not matter.
 
 Details:
 
+- `(NOTICE text ...)` is an optional message that programs show first, as a
+  system message, read with `eliza_notice()`. It must come before the
+  opening line (keyword entries always come after it, so a keyword named
+  `NOTICE` is still possible). The text is copied from the script as
+  written, so case and punctuation survive; runs of spaces and line breaks
+  become one space, so it can be wrapped over several lines. Only one is
+  allowed, it holds plain text (no nested lists), and it is limited to
+  `ELIZA_MAX_NOTICE_LENGTH` characters. A misplaced, second, nested or
+  over-long NOTICE is a load error. It is kept apart from the opening line
+  on purpose: the opening line stays word for word as Weizenbaum printed it
+  (the 1966 transcript test checks it), and the notice is modern text that
+  must not be taken for ELIZA's own voice.
 - Patterns match the text *after* substitution, so the rules of the entry
   `I = YOU` talk about `YOU`.
 - Reply rules: plain words are copied, `(n)` copies part n. Rules may be

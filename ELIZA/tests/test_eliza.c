@@ -494,6 +494,10 @@ static void test_paper_transcript(void)
         failed_check_count = failed_check_count + 1;
         return;
     }
+    check_true("DOCTOR has a notice", strlen(eliza_notice(engine)) > 0);
+    check_true("DOCTOR notice starts as written", strncmp(eliza_notice(engine), "Notice: this is a demonstration of ELIZA, a computer program from 1966.", 70) == 0);
+    check_true("DOCTOR notice mentions a qualified professional", text_contains(eliza_notice(engine), "consult a qualified professional."));
+    check_true("DOCTOR notice ends with the crisis line site", text_contains(eliza_notice(engine), "findahelpline.com."));
     check_text("DOCTOR opening line", "HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM", eliza_opening_line(engine));
     for (line_index = 0; line_index < PAPER_TRANSCRIPT_LENGTH; line_index++) {
         const ExchangeLine *exchange = &PAPER_TRANSCRIPT[line_index];
@@ -510,6 +514,71 @@ static void test_paper_transcript(void)
         report_check(test_name, replies_match, exchange->expected_reply, actual_reply);
     }
     eliza_free(engine);
+}
+
+/* ------------------------------------------------------------------ */
+/* NOTICE                                                               */
+/* ------------------------------------------------------------------ */
+
+#define LONG_NOTICE_WORD_COUNT 400
+#define LONG_NOTICE_SCRIPT_SIZE 4096
+
+static void test_notice(void)
+{
+    const char *notice_script =
+        "; the notice comes first\n"
+        "(NOTICE Notice: this is a Demo,\n"
+        "      not   advice.  Ask Dr. O'Neil!)\n"
+        "(HELLO THERE)\n"
+        "(NONE ((0) (PLEASE GO ON)))\n";
+    const char *keyword_named_notice_script =
+        "(HELLO THERE)\n"
+        "(NOTICE ((0) (YOU NOTICE A LOT)))\n"
+        "(NONE ((0) (PLEASE GO ON)))\n";
+    char long_script[LONG_NOTICE_SCRIPT_SIZE];
+    int word_index;
+    ElizaEngine *engine = load_test_script(notice_script);
+
+    if (engine != NULL) {
+        check_text("notice keeps case and punctuation, collapses spaces",
+                   "Notice: this is a Demo, not advice. Ask Dr. O'Neil!",
+                   eliza_notice(engine));
+        check_text("opening line still follows the notice", "HELLO THERE", eliza_opening_line(engine));
+        eliza_free(engine);
+    }
+
+    engine = load_test_script("(HELLO THERE)\n(NONE ((0) (PLEASE GO ON)))\n");
+    if (engine != NULL) {
+        check_text("no notice gives an empty string", "", eliza_notice(engine));
+        eliza_free(engine);
+    }
+
+    expect_load_error("NOTICE after the opening line",
+                      "(HELLO THERE)\n(NOTICE Not a doctor)\n",
+                      "bad.txt:2: NOTICE must come before the opening line");
+    expect_load_error("second NOTICE",
+                      "(NOTICE One)\n(NOTICE Two)\n(HELLO THERE)\n",
+                      "bad.txt:2: only one NOTICE");
+    expect_load_error("NOTICE with a nested list",
+                      "(NOTICE Look (here) now)\n(HELLO THERE)\n",
+                      "bad.txt:1: NOTICE must hold plain text");
+    expect_load_error("NOTICE without text",
+                      "(NOTICE)\n(HELLO THERE)\n",
+                      "NOTICE needs some text");
+
+    strcpy(long_script, "(NOTICE");
+    for (word_index = 0; word_index < LONG_NOTICE_WORD_COUNT; word_index++) {
+        strcat(long_script, " word");
+    }
+    strcat(long_script, ")\n(HELLO THERE)\n");
+    expect_load_error("over-long NOTICE", long_script, "NOTICE text is too long");
+
+    engine = load_test_script(keyword_named_notice_script);
+    if (engine != NULL) {
+        check_text("keyword named NOTICE has no notice text", "", eliza_notice(engine));
+        expect_reply("keyword named NOTICE still works", engine, "I notice it", "YOU NOTICE A LOT");
+        eliza_free(engine);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,6 +600,7 @@ int main(void)
     test_malformed_scripts();
     test_missing_script_file();
     test_trace();
+    test_notice();
     test_paper_transcript();
 
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);

@@ -12,5 +12,9 @@ chat app may tie them together to demo each one.
 | `TOKENIZER/`  | BERT's WordPiece tokenizer: splits words into subword pieces, matching Hugging Face ID for ID                 | C89      |
 | `BACKPROP/`   | Rumelhart, Hinton and Williams' 1986 backpropagation: a hidden layer solves XOR, invents a code, reads digits | C89      |
 | `ENCODER/`    | Transformer encoder (Vaswani et al. 2017, BERT): runs MiniLM, e5 and DistilBERT straight from safetensors     | C89      |
+| `ROUTER/`     | Routes a turn to an intent by meaning (encoder + logistic head) instead of keyword; ELIZA 1966 is the baseline  | C89      |
 
 See each folder's README for how to build and run it.
+
+See `ROADMAP.md` for where the project is heading, and `docs/build-story.html`
+for the story so far as a web page.

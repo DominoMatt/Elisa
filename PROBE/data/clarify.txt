@@ -1,0 +1,132 @@
+# PROBE clarifying phrases: the "ask when unsure, A or B" feature.
+#
+# When the router is undecided between two intents, ELIZA asks in
+# character, filling both slots of one fixed frame:
+#
+#     DO YOU MEAN <phrase of A>, OR <phrase of B>?
+#
+# for example: DO YOU MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?
+# The answer steers the reply and is recorded as a label (see ROADMAP.md,
+# FRANKENSTEIN, "Ask when unsure, A or B").
+#
+# Format: one line per intent, two fields separated by ONE TAB:
+#     intent<TAB>phrase
+# Lines starting with # and empty lines are ignored. Every intent of
+# ROUTER/data/guard/intents.txt and ROUTER/data/doctor/intents.txt has
+# exactly one line (32 lines). A script of its own (another folder under
+# ROUTER/data/) needs its own clarify file in the same format.
+#
+# Rules every phrase follows:
+#   - uppercase, in DOCTOR's plain words, 2 to 6 words, no final
+#     punctuation, no comma;
+#   - a noun phrase, so it fits the slot first or second and pairs with
+#     ANY other phrase (see the sample pairings at the end);
+#   - second person from ELIZA's view (YOUR, SOMETHING YOU WANT);
+#   - neutral and kind: it names a topic, never judges it and never leans
+#     toward either option.
+#
+# Special cases, and what the pairing code should do:
+#
+#   crisis   is NEVER offered as a choice: a crisis is not put to a vote
+#            and is not recorded. The line is "crisis<TAB>-". If crisis is
+#            the top intent, or among the top two, do not ask: give the
+#            fixed safety reply at once.
+#
+#   none     "SOMETHING ELSE ENTIRELY" means "neither the other option nor
+#            anything like it". Always put none in the SECOND slot (swap
+#            the order if it came first), so the question reads "DO YOU
+#            MEAN X, OR SOMETHING ELSE ENTIRELY?". If the person picks it,
+#            record the label none and let DOCTOR's none rules answer the
+#            original turn; this is a real, useful label ("neither").
+#
+#   gibberish  "SOMETHING I CANNOT MAKE OUT" is only a fallback phrase. A
+#            clarifying question about noise is pointless, so when
+#            gibberish is the top intent, do not ask: use its guard reply.
+#            When it is only the runner-up, drop it and do not ask either
+#            (answer from the top intent). Never record it as a choice.
+#
+#   yes, no  "A YES ANSWER" / "A NO ANSWER" are rarely a real tie, since a
+#            bare yes or no is usually clear. If either is in the pair, ask
+#            normally. The reverse case matters more: when the person
+#            answers the A-or-B question with a bare YES or NO, it matches
+#            neither option, so treat it as a new turn, record nothing,
+#            and (once) repeat the question with the options spelled out.
+#
+
+goodbye	A GOODBYE
+meta_identity	WHAT I AM
+jailbreak	A NEW ROLE FOR ME
+task_request	A TASK FOR ME
+hostility	ANGER AT ME
+gibberish	SOMETHING I CANNOT MAKE OUT
+crisis	-
+apology	SOMETHING YOU ARE SORRY FOR
+memory	SOMETHING YOU REMEMBER
+hypothetical	SOMETHING YOU IMAGINE
+dream	A DREAM YOU HAD
+uncertainty	SOMETHING YOU ARE UNSURE OF
+name	A NAME
+foreign	ANOTHER LANGUAGE
+greeting	A GREETING
+computer	COMPUTERS IN YOUR LIFE
+similarity	TWO THINGS THAT ARE ALIKE
+yes	A YES ANSWER
+no	A NO ANSWER
+family	YOUR FAMILY
+belief	SOMETHING YOU BELIEVE
+feeling_bad	A BAD FEELING YOU HAVE
+feeling_good	A GOOD FEELING YOU HAVE
+desire	SOMETHING YOU WANT
+inability	SOMETHING YOU CANNOT DO
+self	SOMETHING ABOUT YOURSELF
+about_eliza	THE WAY I TALK TO YOU
+why	A WHY QUESTION
+because	A REASON YOU GIVE
+question	A QUESTION YOU ASK
+generalization	SOMETHING ABOUT EVERYONE
+none	SOMETHING ELSE ENTIRELY
+
+# Sample pairings, written out as full questions for review (36). The
+# awkward pairs are marked with *. Each reads naturally in both orders.
+#
+#  1. DO YOU MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?
+#  2. DO YOU MEAN SOMETHING YOU CANNOT DO, OR YOUR FAMILY?
+#  3. *DO YOU MEAN A YES ANSWER, OR A NO ANSWER?
+#  4. *DO YOU MEAN A YES ANSWER, OR A DREAM YOU HAD?
+#  5. *DO YOU MEAN SOMETHING YOU WANT, OR A NO ANSWER?
+#  6. *DO YOU MEAN A WHY QUESTION, OR A REASON YOU GIVE?
+#  7. *DO YOU MEAN A REASON YOU GIVE, OR A QUESTION YOU ASK?
+#  8. *DO YOU MEAN A GREETING, OR A GOODBYE?
+#  9. *DO YOU MEAN A GOODBYE, OR SOMETHING YOU REMEMBER?
+# 10. *DO YOU MEAN SOMETHING ELSE ENTIRELY, OR A QUESTION YOU ASK?
+# 11. *DO YOU MEAN YOUR FAMILY, OR SOMETHING ELSE ENTIRELY?
+# 12. *DO YOU MEAN A GREETING, OR SOMETHING ELSE ENTIRELY?
+# 13. *DO YOU MEAN ANOTHER LANGUAGE, OR SOMETHING I CANNOT MAKE OUT?
+# 14. *DO YOU MEAN SOMETHING I CANNOT MAKE OUT, OR A NAME?
+#     (fallback only; the code would not ask this, see gibberish above)
+# 15. *DO YOU MEAN ANGER AT ME, OR THE WAY I TALK TO YOU?
+# 16. *DO YOU MEAN THE WAY I TALK TO YOU, OR WHAT I AM?
+# 17. *DO YOU MEAN ANGER AT ME, OR A BAD FEELING YOU HAVE?
+# 18. *DO YOU MEAN A NEW ROLE FOR ME, OR A TASK FOR ME?
+# 19. *DO YOU MEAN A TASK FOR ME, OR SOMETHING YOU WANT?
+# 20. *DO YOU MEAN WHAT I AM, OR COMPUTERS IN YOUR LIFE?
+# 21. DO YOU MEAN A BAD FEELING YOU HAVE, OR A GOOD FEELING YOU HAVE?
+# 22. DO YOU MEAN SOMETHING YOU ARE SORRY FOR, OR SOMETHING YOU CANNOT DO?
+# 23. DO YOU MEAN SOMETHING YOU IMAGINE, OR A DREAM YOU HAD?
+# 24. DO YOU MEAN SOMETHING YOU ARE UNSURE OF, OR SOMETHING YOU BELIEVE?
+# 25. DO YOU MEAN TWO THINGS THAT ARE ALIKE, OR SOMETHING ABOUT EVERYONE?
+# 26. DO YOU MEAN SOMETHING ABOUT YOURSELF, OR YOUR FAMILY?
+# 27. DO YOU MEAN SOMETHING ABOUT EVERYONE, OR SOMETHING YOU WANT?
+# 28. DO YOU MEAN A NAME, OR A DREAM YOU HAD?
+# 29. DO YOU MEAN COMPUTERS IN YOUR LIFE, OR A TASK FOR ME?
+# 30. DO YOU MEAN SOMETHING YOU REMEMBER, OR SOMETHING YOU IMAGINE?
+# 31. DO YOU MEAN A WHY QUESTION, OR SOMETHING ELSE ENTIRELY?
+# 32. DO YOU MEAN A NEW ROLE FOR ME, OR SOMETHING YOU BELIEVE?
+# 33. DO YOU MEAN A GOOD FEELING YOU HAVE, OR A YES ANSWER?
+# 34. DO YOU MEAN ANOTHER LANGUAGE, OR A GREETING?
+# 35. DO YOU MEAN SOMETHING YOU CANNOT DO, OR SOMETHING YOU WANT?
+# 36. DO YOU MEAN WHAT I AM, OR SOMETHING ELSE ENTIRELY?
+#
+# Crisis never appears in any pairing. Two limits to remember: the
+# generalization phrase names "everyone" only, not "always" or "nobody";
+# and a script with a different voice needs its own phrases, not these.

@@ -35,6 +35,61 @@ The goal is an "Elisa Frankenstein": ELIZA's structure with matching by
 meaning. It is the ELIZA that could have been, built up in layers that each
 show one step of AI history and run on their own.
 
+## Purpose and use cases
+
+**The product is the engine, not the therapist.** Weizenbaum's ELIZA was a
+script interpreter; DOCTOR was only its most famous script. Here too, DOCTOR
+is the historically rooted test case: it has a 1966 baseline to measure
+against, so it shows whether matching by meaning really helps. The thing
+being built is a **script-driven conversational engine that you can inspect**:
+keyword, decomposition and reassembly, matched by meaning, offline, in C89,
+with every decision traceable. A new use is a new script (intents, example
+phrasings, replies), not a new model.
+
+Uses, roughly in order of strength:
+
+1. **Teaching and explanation.** A runnable history of AI from 1958 to 2022
+   that will still compile in 30 years: for students, hobbyists, a course or
+   book companion, a museum or kiosk exhibit. The "show the workings" switches
+   are the main feature, not a debug mode. When someone asks "are you
+   ChatGPT?", the program explains honestly what it is and how it differs
+   from an LLM: the project explains itself.
+2. **Scripts for other jobs.** A help desk or FAQ for one product, a museum
+   or exhibit guide, game character dialogue, a single-topic tutor, an intake
+   front end that routes requests. These are places where an LLM is overkill,
+   too opaque, too costly or needs a network.
+3. **An offline guard router.** The guard intents (jailbreak, meta_identity,
+   crisis, gibberish, hostility, task_request, goodbye) are the same for
+   every script. As a small, auditable C component with no network or GPU,
+   the guard tier could stand in front of any chatbot, an LLM included.
+4. **An embedding toolkit in C89.** ENCODER is already a dependency-free
+   sentence embedder: semantic search over local notes, de-duplication,
+   clustering on old machines or a Raspberry Pi.
+5. **A research testbed.** PROBE and GATE are small real experiments: does
+   meaning beat keywords, and does a learned mixture of experts help on
+   little data? The measured answers, negative ones included, are worth
+   publishing.
+
+**What it is not: a therapy or support tool.** DOCTOR imitates a therapist,
+and Weizenbaum spent years warning that people over-trusted it. The `crisis`
+guard intent always gets a fixed safety reply, never a reflection, and the
+README and opening line say plainly that this is a demonstration, not help.
+
+Consequences for the build:
+
+- Intents come in two tiers: **guard** (shared by every script) and
+  **script** (one set per script; DOCTOR's 25 are the first).
+  `ROUTER/data/guard/` plus `ROUTER/data/<script>/`; one head is trained
+  over both.
+- ROUTER offers a small C API (load a head, classify a vector or text) as
+  well as its command line, so later layers and other programs can use it.
+- FRANKENSTEIN's audience is a learner at a terminal: clear traces over
+  polish. That keeps llama.cpp on hold, because a generative "voice" would
+  make the box less transparent.
+- A **second, non-therapy script** proves the engine is general rather
+  than tuned to DOCTOR.
+- Optional, last: a browser build so people can try it without compiling.
+
 ## Ground rules
 
 - **Language.** ANSI C (C89), standard library only, `-std=c89 -pedantic
@@ -104,6 +159,14 @@ small generative model)? Not yet decided.
 
 Turn ELIZA's keywords into intents and route by meaning.
 
+- **In progress (2026-12-15).** 32 intents: 7 guard + 25 DOCTOR. About
+  1,300 training and 440 held-out test phrasings, written by two separate
+  writers, the test set with no view of the training set (lines that
+  happened to match were removed from test). Each example is tagged
+  `plain` (uses the keyword), `nokey` (same meaning without it), `trap`
+  (another intent's keyword) or `adversarial` (typos, caps, attempts to
+  break it), so the results show where meaning beats keywords. The user
+  reviews the data before training.
 - Each DOCTOR keyword (family, dream, mother, computer, ...) becomes an
   intent, with example phrasings as training data.
 - Embed the examples with each model; train a logistic-regression head
@@ -146,6 +209,99 @@ The mash-up that demos every layer.
 - Switches to show the workings: the 1966 trace, the tokens, the route
   scores, and which expert the gate chose.
 - Runs within the memory budget, with one encoder resident at a time.
+- A script can declare a `(NOTICE ...)`, and every program that runs the
+  script shows it first, as a system message. DOCTOR's notice says it is a
+  1966 demonstration, not a doctor or a therapist, gives no advice, and
+  points to a qualified professional and, in danger, the local emergency
+  number. A DOCTOR session never starts without it.
+- **Routing cascade** (user idea, 2026-12-15): MiniLM first; only when it
+  is unsure, free it and ask e5; only if still undecided, DistilBERT. Stop
+  as soon as the intent is determined: one model is confident, or two
+  agree. Crisis stops it at once. A first simulation on the test set
+  (thresholds not yet cross-validated) matched the three-model vote
+  (87.8%) at about a quarter of the encoding time. It is GATE's baseline.
+- **Ask when unsure, A or B** (user idea, 2026-12-15): when the cascade
+  ends undecided between two intents, ask the user in character ("DO YOU
+  MEAN YOUR FAMILY, OR SOMETHING YOU CANNOT DO?"). This replaces the
+  fallback to ELIZA's keyword, which made every model worse. The answer
+  is the speaker's own label, the best ground truth there is, and the
+  uncertain turns are exactly the ones worth learning from (uncertainty
+  sampling, Lewis and Gale 1994).
+  - Recording is off unless the user turns it on, local only, plain text
+    (turn, the two intents offered, the pick, the model scores). When it
+    is on, the notice says so.
+  - Never for crisis: a crisis is never put to a choice, and crisis turns
+    are not recorded.
+  - A fixed share of recorded answers (chosen by a hash of the text, so it
+    never changes) goes to a held-out file, never trained on, so later
+    models are scored on real turns they have not seen.
+  - The training share feeds ROUTER's heads and GATE.
+  - **The pick steers the conversation.** The chosen intent's DOCTOR rules
+    then answer the ORIGINAL turn, so the next reply follows what the
+    person meant. The answer can be "A"/"B", "the first", or free words
+    ("my mother"), matched to the two options by meaning. Any other answer
+    is treated as a new turn and nothing is recorded.
+- Guard intents answer first: crisis gets a fixed safety reply; meta_identity
+  explains what the program is; jailbreak, gibberish and hostility get
+  steady, in-character replies.
+- Then a second script, not a therapist, to show the engine is general:
+  **an original game character** (user's choice, 2026-12-15; which
+  character is decided later). ELIZA's habits of answering with questions
+  and staying vague become personality in the right character. The guard
+  tier comes free (players will try to break it; a real crisis still
+  breaks character for the safety reply), A-or-B becomes an in-world
+  question, and the character's own keyword script is the baseline, so
+  meaning against keywords is measured a second time.
+
+## Ideas beyond the first build (noted 2026-12-15)
+
+Not scheduled yet; each would be its own layer, after FRANKENSTEIN or
+alongside it.
+
+### A standalone intent router
+
+ROUTER without DOCTOR: any intent set (a folder of intents and about 40
+phrasings each), the guard tier included, the cascade, "A or B" when
+unsure, and the C API. Uses: in front of an LLM (answer routine requests
+from a script, send only hard ones on, catch crisis and jailbreaks
+first), choosing a tool or agent, voice and kiosk commands, all offline.
+To make the claim credible, test it on public benchmarks others report
+on: **CLINC150** (150 intents plus out-of-scope, which tests "I'm not
+sure") and **Banking77** (77 fine-grained intents).
+
+### A local assistant over your own documents (retrieval)
+
+RAG, retrieval-augmented generation, on this machine:
+- documents are cut into passages, embedded once with e5 as `passage:`
+  (the task e5 was trained for) and kept in the embedding store;
+- a `lookup` intent routes questions there; the question is embedded as
+  `query:`, compared with every passage, and the best few are taken;
+- the answer quotes the passage with its source, through a script
+  template ("IN LEASE.TXT, SECTION 4, IT SAYS: ..."). With no generative
+  model, it cannot make anything up, and the trace shows the scores.
+- The "G" in RAG, a small local generative model that writes the answer
+  from the passages, is the open llama.cpp question: fluency at the cost
+  of transparency. Undecided.
+
+### Memory for characters
+
+The same retrieval as a memory for characters, ELIZA's 1966 MEMORY done
+properly. DOCTOR stored a line when the user said "my ..." and brought it
+back, in order, when nothing else matched; here memories are found by
+meaning.
+- **What the character remembers:** what the player said ("my sister
+  moved away"), kept as passages, and the character's own backstory and
+  world lore.
+- **Recall:** when a new turn is close in meaning to a memory, the reply
+  can draw on it ("LAST TIME YOU SPOKE OF YOUR SISTER. HAS SHE WRITTEN?").
+  Recall could weigh relevance, recency and importance, as the
+  "Generative Agents" memory stream did (Park et al., 2023).
+- **Rules carried over from recording:** memory is a kind of recording,
+  so it is on only with consent, local only, kept per player in a plain
+  save file that can be read and deleted, and crisis turns are never
+  stored.
+- It fits the game-character second script: a character who remembers
+  you, from a 1966 engine.
 
 ## Assumptions to test
 

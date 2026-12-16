@@ -868,6 +868,11 @@ const char *eliza_opening_line(const ElizaEngine *engine)
     return engine->opening_line;
 }
 
+const char *eliza_notice(const ElizaEngine *engine)
+{
+    return engine->notice;
+}
+
 void eliza_free(ElizaEngine *engine)
 {
     eliza_release_engine(engine);

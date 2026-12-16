@@ -15,6 +15,20 @@
 ;   (PRE (text) (=KEY))            rebuild the text, then apply KEY's rules
 ;   (MEMORY KEY rule...)           memory rules; "pattern = text" with bare
 ;                                  numbers referring to pattern parts
+;   (NOTICE text...)               optional, only before the opening line:
+;                                  a message every program shows first, as a
+;                                  system message (case and punctuation kept)
+;
+; The notice is kept apart from the opening line on purpose: the opening
+; line below stays word for word as Weizenbaum printed it.
+
+(NOTICE Notice: this is a demonstration of ELIZA, a computer program from
+        1966. It is not a doctor or a therapist. It does not understand
+        you, and nothing it says is medical, psychological or any other
+        advice. For any health or personal concern, please consult a
+        qualified professional. If you are in danger or thinking of
+        hurting yourself, contact your local emergency number now, or
+        find a crisis line for your country at findahelpline.com.)
 
 (HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM)
 

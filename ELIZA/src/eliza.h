@@ -38,6 +38,12 @@ void eliza_set_trace(ElizaEngine *engine,
 /* The script's first line, e.g. "HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM". */
 const char *eliza_opening_line(const ElizaEngine *engine);
 
+/* The script's notice, declared with (NOTICE text ...) before the opening
+ * line: a message the program should show first, as a system message
+ * and not as ELIZA's own voice. Case and punctuation are as written in the
+ * script. Returns an empty string when the script has no notice. */
+const char *eliza_notice(const ElizaEngine *engine);
+
 /* Produces one reply (uppercase, no end punctuation added) for one line
  * of user input. Over-long input is truncated, never rejected.
  * Returns 1 on success, 0 when the output buffer is unusable. */

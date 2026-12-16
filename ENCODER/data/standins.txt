@@ -1,0 +1,332 @@
+# standins.txt -- can a context vector spot a word that plays a keyword's role?
+#
+# Format, one example per line, four TAB-separated fields:
+#   keyword <TAB> role <TAB> word <TAB> sentence
+# keyword: an uppercase DOCTOR keyword, or a tag such as /FAMILY or /BELIEF.
+# role:    standin = the word plays that keyword's role in this sentence;
+#          not     = the word looks related but does NOT play the role here
+#                    (including the keyword itself used in another sense).
+# word:    lowercase, appears exactly once in the sentence as a whole word.
+# This file is the answer key for matching input words to DOCTOR keywords.
+# Lines starting with # are comments; blank lines are ignored.
+
+MOTHER	standin	mum	My mum never listens to me.
+MOTHER	standin	mom	I had a fight with my mom last night.
+MOTHER	standin	mommy	When I was little my mommy used to sing me to sleep.
+MOTHER	standin	mama	My mama raised me on her own.
+MOTHER	standin	mummy	My mummy still sends me a card every birthday.
+MOTHER	standin	stepmother	My stepmother and I have never gotten along.
+MOTHER	standin	ma	My ma worries about me all the time.
+MOTHER	standin	momma	I miss my momma and her cooking.
+MOTHER	not	mum	Keep mum about the party, it is a surprise.
+MOTHER	not	mother	Necessity is the mother of invention.
+MOTHER	not	mother	The mother ship will arrive at noon.
+MOTHER	not	mother	That was the mother of all headaches.
+MOTHER	not	ma	I finished my ma in history last year.
+FATHER	standin	dad	My dad and I do not talk much anymore.
+FATHER	standin	daddy	I was always close to my daddy, and I still miss him.
+FATHER	standin	papa	My papa worked in a factory his whole life.
+FATHER	standin	pa	My pa never said he was proud of me.
+FATHER	standin	pop	My pop taught me how to fish.
+FATHER	standin	stepfather	My stepfather has been kind to me since I was ten.
+FATHER	standin	dada	The baby says dada all day long, and my husband is thrilled.
+FATHER	standin	stepdad	My stepdad snores so loudly that nobody sleeps.
+FATHER	not	father	Father Murphy gave a long sermon on Sunday.
+FATHER	not	father	He is considered the father of modern physics.
+FATHER	not	father	Our father, who art in heaven, hallowed be thy name.
+FATHER	not	pop	I heard the cork pop and everyone cheered.
+FATHER	not	pop	Do you want a pop with your sandwich?
+SISTER	standin	sis	My sis keeps borrowing my clothes without asking.
+SISTER	standin	sis	I called my sis to tell her the news.
+SISTER	standin	sissy	My sissy and I used to share a bedroom.
+SISTER	standin	stepsister	My stepsister and I fight over the bathroom every morning.
+SISTER	standin	sista	My sista is the only one who understands me.
+SISTER	standin	sibling	My older sibling always made me feel small, and she still does.
+SISTER	not	sister	Sister Agnes ran the hospital ward for thirty years.
+SISTER	not	sister	Our sister company in Berlin handles all the exports.
+SISTER	not	sister	The two cities became sister cities after the war.
+SISTER	not	sis	Hey sis is a phrase some people say to strangers, which I find odd.
+BROTHER	standin	bro	My bro never calls me back.
+BROTHER	standin	bruv	My bruv and I haven't spoken in a year.
+BROTHER	standin	stepbrother	My stepbrother is always blaming me for things I did not do.
+BROTHER	standin	bro	I got into a huge argument with my bro about money.
+BROTHER	standin	brotha	My brotha is the reason I am in trouble.
+BROTHER	standin	sibling	I envy my younger sibling because he is the favorite, and he gets everything.
+BROTHER	not	brother	Brother Luke prayed in the chapel before dawn.
+BROTHER	not	brother	Oh brother, not another meeting.
+BROTHER	not	bro	He just wanted to be a bro at the gym and talk about protein.
+BROTHER	not	brother	The union calls every member a brother.
+WIFE	standin	wifey	My wifey thinks I work too much.
+WIFE	standin	missus	The missus is angry that I came home late.
+WIFE	standin	spouse	My spouse and I have been arguing about everything lately.
+WIFE	standin	partner	My partner left me last spring, and I am still hurt.
+WIFE	standin	wifey	I cannot decide whether to tell my wifey the truth.
+WIFE	standin	bride	My bride of three weeks already seems unhappy with me.
+WIFE	not	wifi	The wifi at home is terrible and keeps dropping.
+WIFE	not	partner	My business partner took off with all the money.
+WIFE	not	partner	I need a dance partner for the contest on Friday.
+WIFE	not	missus	The singer's new song is called Missus Robinson, or something.
+HUSBAND	standin	hubby	My hubby is always working late.
+HUSBAND	standin	hubs	My hubs forgot our anniversary again.
+HUSBAND	standin	spouse	My spouse snores, and I cannot sleep.
+HUSBAND	standin	partner	My partner and I have not been honest with each other.
+HUSBAND	standin	hubbie	My hubbie bought me flowers, but I know he did something wrong.
+HUSBAND	standin	fiance	I am afraid my fiance does not really love me.
+HUSBAND	not	husband	She tried to husband her resources through the long winter.
+HUSBAND	not	partner	The law firm named a new partner last week.
+HUSBAND	not	husband	My teacher says to husband your savings before you spend a cent.
+HUSBAND	not	hub	The airport is a major hub for international flights.
+CHILDREN	standin	kids	My kids never do what I tell them.
+CHILDREN	standin	kiddos	My kiddos are driving me crazy this week.
+CHILDREN	standin	toddlers	I have two toddlers, and I am exhausted.
+CHILDREN	standin	babies	I worry that my babies are growing up too fast.
+CHILDREN	standin	offspring	My offspring ignore every piece of advice I give them.
+CHILDREN	standin	teenagers	My teenagers argue with me about everything.
+CHILDREN	standin	boys	My boys are always fighting with each other.
+CHILDREN	not	kids	The goat gave birth to two kids on the farm last night.
+CHILDREN	not	children	In this tree, each node has at most two children.
+CHILDREN	not	babies	My plants are my babies, and I would be heartbroken if they died.
+CHILDREN	not	offspring	In the genetic algorithm, each offspring inherits traits from two parent solutions.
+SON	standin	boy	My boy just started college, and I miss him.
+SON	standin	lad	My lad is the best player on the rugby team.
+SON	standin	sonny	My sonny is thirty, but he still calls me every day.
+SON	standin	stepson	My stepson refuses to talk to me.
+SON	standin	junior	My junior wants to quit school, and I do not know what to say.
+SON	standin	kiddo	My kiddo has been having nightmares since the move.
+SON	standin	boy	I am worried about my boy, because he has no friends.
+SON	not	son	Son of a gun, we actually won the lottery!
+SON	not	boy	Oh boy, I forgot my keys again.
+SON	not	boy	The boy band's concert is sold out.
+SON	not	lad	The old farmer called every stranger a lad, even the women.
+DAUGHTER	standin	girl	My girl is getting married next summer.
+DAUGHTER	standin	lass	My lass is the pride of my life.
+DAUGHTER	standin	stepdaughter	My stepdaughter and I have never been close.
+DAUGHTER	standin	princess	My princess started kindergarten today.
+DAUGHTER	standin	girl	My girl does not talk to me since the divorce.
+DAUGHTER	standin	daughters	My daughters both live overseas now, and I rarely see them.
+DAUGHTER	not	daughter	Each daughter cell receives a full copy of the DNA.
+DAUGHTER	not	girl	The girl at the counter gave me my change.
+DAUGHTER	not	girl	A girl group opened for the headline act.
+DAUGHTER	not	princess	The princess in the story is rescued by a talking horse.
+/FAMILY	standin	stepdad	My stepdad and I do not get along.
+/FAMILY	standin	grandma	My grandma raised me while my parents were away.
+/FAMILY	standin	grandpa	My grandpa always told the same story at dinner.
+/FAMILY	standin	aunt	My aunt thinks I should be married by now.
+/FAMILY	standin	uncle	My uncle drinks too much at every family gathering.
+/FAMILY	standin	cousin	My cousin gets all the attention at family parties.
+/FAMILY	standin	nephew	My nephew will not talk to me since I forgot his birthday.
+/FAMILY	standin	niece	My niece told me she is being bullied at school.
+/FAMILY	standin	granddad	My granddad is in the hospital and I am scared.
+/FAMILY	not	uncle	If you do not stop, I will make you say uncle.
+/FAMILY	not	family	Wolves belong to the dog family along with foxes and coyotes.
+/FAMILY	not	cousin	The viola is a close cousin of the violin.
+/FAMILY	not	uncle	Uncle Sam wants you for the army, says the old poster.
+/FAMILY	not	aunt	The word aunt can be pronounced two different ways.
+DREAM	standin	nightmare	I had a nightmare about drowning.
+DREAM	standin	nightmare	The same nightmare keeps waking me up at three in the morning.
+DREAM	standin	daydream	I had a daydream about quitting my job and living on a boat.
+DREAM	standin	reverie	Last night I slipped into a strange reverie and saw my father's face.
+DREAM	standin	vision	I woke from a vision of a burning house and could not sleep again.
+DREAM	standin	nightmares	I get nightmares whenever I eat late.
+DREAM	standin	fantasy	I keep having the same fantasy about running away to the desert while I sleep.
+DREAM	not	dreamy	The new car is dreamy, and I want it badly.
+DREAM	not	dream	It is my dream to run a marathon before I turn fifty.
+DREAM	not	nightmare	Parking in this city is a nightmare.
+DREAM	not	fantasy	He plays fantasy football with his co-workers every autumn.
+DREAM	not	dreamer	My little brother is a dreamer and never finishes anything.
+REMEMBER	standin	recall	I can not recall what happened that night.
+REMEMBER	standin	recall	I recall a time when my father still smiled.
+REMEMBER	standin	recollect	I can barely recollect my childhood home.
+REMEMBER	standin	reminisce	I like to reminisce about summers at my grandmother's house.
+REMEMBER	standin	remembered	I remembered my old school friends this morning.
+REMEMBER	standin	remembering	I keep remembering the day my dog died.
+REMEMBER	standin	recalled	I recalled the smell of that old kitchen.
+REMEMBER	standin	memory	I have a clear memory of the day the fire started.
+REMEMBER	not	remember	Remember to buy milk on your way home.
+REMEMBER	not	recall	The company announced a recall of two thousand helmets.
+REMEMBER	not	recall	The governor is facing a recall election in March.
+REMEMBER	not	memory	The laptop has sixteen gigabytes of memory.
+SORRY	standin	apologies	My apologies for the late reply.
+SORRY	standin	apologize	I apologize for yelling at you yesterday.
+SORRY	standin	apologise	I want to apologise for everything I said.
+SORRY	standin	apologies	Please accept my apologies for the mess I made.
+SORRY	standin	pardon	Pardon me, I did not mean to interrupt.
+SORRY	standin	forgive	Please forgive me for what I did.
+SORRY	standin	regret	I regret what I said, and I wish I could take it back.
+SORRY	standin	excuse	Excuse me, I did not mean to push past you.
+SORRY	not	sorry	The house was in a sorry state when we bought it.
+SORRY	not	pardon	The governor will pardon the prisoner next week.
+SORRY	not	forgive	The bank may forgive part of the loan.
+SORRY	not	excuse	That is a lame excuse for being late.
+COMPUTER	standin	laptop	My laptop crashed again this morning.
+COMPUTER	standin	pc	My pc will not start up, and I am frustrated.
+COMPUTER	standin	desktop	I spend all day staring at my desktop and I hate it.
+COMPUTER	standin	mainframe	The mainframe at my office is older than I am.
+COMPUTER	standin	workstation	My workstation freezes whenever I open two programs.
+COMPUTER	standin	macbook	My macbook is the only thing that keeps me calm.
+COMPUTER	standin	chromebook	My chromebook is so slow that I cannot work on it.
+COMPUTER	standin	tablet	My tablet is all I have for writing, and the screen is cracked.
+COMPUTER	not	computer	Katherine Johnson worked as a human computer at NASA.
+COMPUTER	not	tablet	Take one tablet twice a day with food.
+COMPUTER	not	server	The server brought our soup and a basket of bread.
+MACHINE	standin	robot	I am afraid of the robot at my workplace.
+MACHINE	standin	device	This device is making my life harder.
+MACHINE	standin	gadget	I bought a gadget that was supposed to fix everything.
+MACHINE	standin	contraption	That contraption in the garage scares me.
+MACHINE	standin	apparatus	I am nervous about the apparatus they plan to use on me.
+MACHINE	standin	bot	Sometimes I think I am talking to a bot and not a person.
+MACHINE	standin	gizmo	This gizmo is supposed to wake me up but it never works.
+MACHINE	not	machine	The political machine in this town controls every contract.
+MACHINE	not	machine	The workers machine the parts to very tight tolerances.
+MACHINE	not	device	Metaphor is a literary device that shows up in every poem.
+MACHINE	not	robot	She danced like a robot at the school party, which was funny.
+ALIKE	standin	similar	You and my father are so similar it scares me.
+ALIKE	standin	identical	My two bosses are identical in how they treat me.
+ALIKE	standin	same	People are the same wherever you go.
+ALIKE	standin	indistinguishable	All the men I date are indistinguishable from one another.
+ALIKE	standin	comparable	My brother and I are comparable in how we deal with stress.
+ALIKE	standin	resemble	I resemble my mother more every year.
+ALIKE	standin	uniform	They are all so uniform in what they say and what they want.
+ALIKE	not	alike	The film delighted critics and fans alike.
+ALIKE	not	equal	The pay should be equal for everyone in the same job.
+ALIKE	not	same	I will have the same as last time, please.
+YES	standin	yeah	Yeah, that is exactly what I meant.
+YES	standin	yep	Yep, I think so.
+YES	standin	yup	Yup, that is right.
+YES	standin	sure	Sure, I can talk about it.
+YES	standin	absolutely	Absolutely, I felt the same way.
+YES	standin	aye	Aye, that is how it happened.
+YES	standin	affirmative	Affirmative, I understand the question.
+YES	standin	indeed	Indeed, I have thought about that a lot.
+YES	not	yes	The final vote was fifty-two yes and forty-eight no.
+YES	not	yes	He is a yes man who agrees with everything the boss says.
+YES	not	sure	I am not sure about this plan at all.
+YES	not	indeed	Thank you very much indeed for the lovely gift, which I was not expecting.
+NO	standin	nope	Nope, I never told anybody.
+NO	standin	nah	Nah, I do not think so.
+NO	standin	nay	Nay, I do not agree with that.
+NO	standin	never	Never, I would not do that to her.
+NO	standin	negative	Negative, I did not see him.
+NO	standin	nope	Nope, that is not what happened at all.
+NO	not	no	There is no milk left in the fridge.
+NO	not	no	I have no idea where he went.
+NO	not	no	He lives at no. 5 on the corner of Maple Street.
+NO	not	no	The sign on the door says no smoking.
+NO	not	negative	I tested negative for the flu this morning.
+NO	not	never	She has never been to Paris in her life.
+PERHAPS	standin	maybe	Maybe I am just tired.
+PERHAPS	standin	maybe	Maybe he did it to hurt me.
+PERHAPS	standin	possibly	Possibly it was my fault.
+PERHAPS	standin	possibly	It was possibly the worst night of my life.
+PERHAPS	standin	perchance	Perchance I have been too harsh on him.
+PERHAPS	standin	conceivably	Conceivably I misunderstood what she said.
+PERHAPS	standin	mayhap	Mayhap I am wrong about her.
+PERHAPS	not	perhaps	Perhaps you would like some tea?
+PERHAPS	not	possibly	I can not possibly eat another bite.
+PERHAPS	not	maybe	She is a maybe for the lead role, but not a sure thing.
+PERHAPS	not	maybe	The word maybe has five letters.
+ALWAYS	standin	constantly	He constantly criticizes me in front of others.
+ALWAYS	standin	forever	She is forever telling me what to do.
+ALWAYS	standin	perpetually	I am perpetually tired and nobody understands.
+ALWAYS	standin	invariably	My mother invariably takes my sister's side.
+ALWAYS	standin	continually	My boss continually changes his mind.
+ALWAYS	standin	endlessly	They argue endlessly about nothing.
+ALWAYS	standin	eternally	I am eternally stuck in the same bad situation.
+ALWAYS	not	always	You can always try again next year.
+ALWAYS	not	always	If this does not work, we can always go back to the old plan.
+ALWAYS	not	always	There is always tomorrow to finish it.
+ALWAYS	not	forever	I bought a book of forever stamps at the post office.
+EVERYONE	standin	everybody	Everybody at work hates me.
+EVERYONE	standin	everybody	Everybody in my family thinks I am a failure.
+EVERYONE	standin	folks	Folks at the office keep ignoring me.
+EVERYONE	standin	people	People are always judging me.
+EVERYONE	standin	all	They all laugh at me when I walk in.
+EVERYONE	standin	everybody	I think everybody on my team is against me.
+EVERYONE	not	everyone	Not everyone enjoys spicy food, which is too bad for the chef.
+EVERYONE	not	all	That is all for today.
+EVERYONE	not	people	How many people live in Sweden?
+EVERYONE	not	all	He ate all of the cake before dinner.
+NOBODY	standin	noone	Noone ever asks how I feel.
+NOBODY	standin	none	None of my friends have called me.
+NOBODY	standin	noone	Noone understands what I am going through.
+NOBODY	standin	none	None of them seem to care about me.
+NOBODY	standin	nary	There was nary a soul who came to my birthday.
+NOBODY	not	nobody	He felt like a nobody at the party.
+NOBODY	not	somebody	Somebody left the lights on all night.
+NOBODY	not	none	I want none other than the manager.
+NOBODY	not	nobody	Nobody expects the Spanish Inquisition is a famous line.
+/BELIEF	standin	reckon	I reckon my boss does not like me.
+/BELIEF	standin	guess	I guess I have been unhappy for a long time.
+/BELIEF	standin	suppose	I suppose I have always been a bit shy.
+/BELIEF	standin	suspect	I suspect my friends are talking about me.
+/BELIEF	standin	assume	I assume my father is disappointed in me.
+/BELIEF	standin	imagine	I imagine everyone is laughing at me.
+/BELIEF	standin	figure	I figure nobody would miss me anyway.
+/BELIEF	standin	presume	I presume she has already made her decision.
+/BELIEF	not	think	Let me think about it overnight before I answer.
+/BELIEF	not	feel	Feel the fabric of this scarf, it is so soft.
+/BELIEF	not	suspect	The police arrested a suspect near the train station.
+/BELIEF	not	figure	The figure in the painting looks sad.
+/BELIEF	not	assume	She will assume the presidency next month.
+/BELIEF	not	guess	Guess what happened to me today!
+HELLO	standin	hi	Hi, I would like to talk to someone.
+HELLO	standin	hey	Hey, is anyone there?
+HELLO	standin	howdy	Howdy, I have a problem I want to talk about.
+HELLO	standin	greetings	Greetings, I would like some advice.
+HELLO	standin	hiya	Hiya, can we talk for a bit?
+HELLO	standin	hullo	Hullo, I hope you can help me.
+HELLO	standin	yo	Yo, I need to talk about something.
+HELLO	standin	heya	Heya, I have been feeling down lately.
+HELLO	not	hello	Tell Anna I said hello when you see her.
+HELLO	not	hey	Hey, that is my seat!
+HELLO	not	greeting	I bought a greeting card for my mother.
+HELLO	not	hi	The hi fidelity setup in my room cost a fortune.
+NAME	standin	nickname	My nickname at school was Pigeon, and I hated it.
+NAME	standin	nickname	I never liked the nickname my family gave me.
+NAME	standin	surname	My surname is hard to spell, and people mock it.
+NAME	standin	moniker	He earned the moniker Lucky after the crash.
+NAME	standin	alias	He used an alias to hide from his creditors.
+NAME	standin	username	I forgot my username and cannot log in.
+NAME	standin	named	My dog is named Rex, and he is my best friend.
+NAME	standin	monicker	The monicker they gave me still stings.
+NAME	not	name	He made a name for himself in finance.
+NAME	not	name	Stop in the name of the law!
+NAME	not	name	Name three fruits that are red.
+NAME	not	handle	The handle of the mug broke off.
+NAME	not	title	The title of the book is longer than the first chapter.
+BECAUSE	standin	since	Since you asked, I do feel a little scared.
+BECAUSE	standin	cuz	I left cuz I could not take it anymore.
+BECAUSE	standin	cos	I cried cos nobody remembered my birthday.
+BECAUSE	standin	coz	I am upset coz my friend lied to me.
+BECAUSE	standin	cause	I quit cause I could not stand the pressure.
+BECAUSE	standin	as	As I was alone, I started to cry.
+BECAUSE	not	because	Because of the storm, the flight was canceled.
+BECAUSE	not	since	I have lived here since 2010.
+BECAUSE	not	as	The actor was cast as a villain in the new film.
+IF	standin	provided	I will go provided that you come with me.
+IF	standin	unless	I will not go unless somebody comes with me.
+IF	standin	supposing	Supposing I told you the truth, what would you do?
+IF	standin	whenever	Whenever I try to speak, I freeze.
+IF	standin	suppose	Suppose I never get better, what then?
+IF	not	if	I wonder if the store is open.
+IF	not	if	Do you know if he called?
+IF	not	suppose	Do you suppose the bus runs this late at night?
+SAME	standin	identical	My boss and my father use the identical words when they scold me.
+SAME	standin	alike	My two sisters are very alike in how they deal with stress.
+SAME	standin	equivalent	The two jobs are equivalent in how much they stress me.
+SAME	standin	similar	My boss yells in a similar way to my father.
+SAME	standin	matching	They wear matching clothes every day.
+SAME	not	same	Same to you, and have a nice weekend!
+SAME	not	same	I will have the same as last time.
+SAME	not	same	Is it the same bus that goes to the station?
+NOBODY	standin	none	None of the people I trusted came to help me.
+IF	standin	assuming	Assuming I leave my job, what would happen to me?
+IF	standin	provided	I will talk about it provided you promise not to judge me.
+IF	not	if	She asked me if I had seen the keys.
+SAME	standin	identical	The two arguments I had with my parents were identical.
+SAME	not	same	He wears the same shirt every Monday, which is funny.
+ALIKE	not	similar	Similar triangles have equal angles and proportional sides.
+BECAUSE	standin	seeing	Seeing that I am alone, I decided to cry.
+BECAUSE	not	cause	The investigators are trying to find the cause of the fire.
+BROTHER	standin	brothers	I get along better with my brothers than my parents.
+SISTER	standin	sisters	My sisters never let me forget my mistakes.

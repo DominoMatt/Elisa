@@ -11,12 +11,63 @@
 #define PROMPT_TEXT "> "
 #define TRACE_PREFIX "  [trace] "
 #define CLOSING_LINE "GOODBYE.  IT WAS NICE TALKING TO YOU."
+#define NOTICE_PREFIX "[system] "
+#define NOTICE_WRAP_WIDTH 72
 #define INPUT_BUFFER_SIZE 1024
 #define REPLY_BUFFER_SIZE 4096
 #define QUIT_WORD_BUFFER_SIZE 16
 
 static const char *const QUIT_WORDS[] = { "BYE", "GOODBYE", "QUIT" };
 #define QUIT_WORD_COUNT 3
+
+/* Prints the script's notice, if it has one, as a system message:
+ * word-wrapped, case as written, continuation lines indented under the
+ * text, then one blank line. */
+static void print_notice(const char *notice_text)
+{
+    size_t prefix_width = strlen(NOTICE_PREFIX);
+    size_t column = prefix_width;
+    size_t word_start = 0;
+    int line_has_word = 0;
+
+    if (notice_text[0] == '\0') {
+        return;
+    }
+    fputs(NOTICE_PREFIX, stdout);
+    while (notice_text[word_start] != '\0') {
+        size_t word_length = 0;
+
+        while (notice_text[word_start] == ' ') {
+            word_start = word_start + 1;
+        }
+        while (notice_text[word_start + word_length] != '\0'
+               && notice_text[word_start + word_length] != ' ') {
+            word_length = word_length + 1;
+        }
+        if (word_length == 0) {
+            break;
+        }
+        if (line_has_word && column + 1 + word_length > NOTICE_WRAP_WIDTH) {
+            size_t indent_index;
+
+            putchar('\n');
+            for (indent_index = 0; indent_index < prefix_width; indent_index++) {
+                putchar(' ');
+            }
+            column = prefix_width;
+            line_has_word = 0;
+        }
+        if (line_has_word) {
+            putchar(' ');
+            column = column + 1;
+        }
+        fwrite(notice_text + word_start, 1, word_length, stdout);
+        column = column + word_length;
+        line_has_word = 1;
+        word_start = word_start + word_length;
+    }
+    fputs("\n\n", stdout);
+}
 
 static void print_uppercase(const char *text)
 {
@@ -116,6 +167,7 @@ static void run_conversation(ElizaEngine *engine)
     char input_line[INPUT_BUFFER_SIZE];
     char reply[REPLY_BUFFER_SIZE];
 
+    print_notice(eliza_notice(engine));
     print_uppercase(eliza_opening_line(engine));
     putchar('\n');
     for (;;) {

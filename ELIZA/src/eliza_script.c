@@ -19,6 +19,10 @@
 #define PRE_NAME "PRE"
 #define TAG_LIST_NAME "DLIST"
 #define START_MARKER "START"
+#define NOTICE_NAME "NOTICE"
+#define COMMENT_START_CHARACTER ';'
+/* room for the word NOTICE, one space and the terminator */
+#define NOTICE_RAW_EXTRA_SIZE 8
 #define SUBSTITUTION_MARKER "="
 #define MEMORY_SEPARATOR "="
 
@@ -740,31 +744,131 @@ static int parse_memory_entry(LoadContext *context, SExpr *entry)
 /* Whole script                                                         */
 /* ------------------------------------------------------------------ */
 
-static void copy_opening_line(ElizaEngine *engine, const SExpr *opening_list)
+/* Copies the raw text between a list's parentheses: comments dropped,
+ * outer spaces trimmed, and whitespace runs collapsed to one space only
+ * when collapse_whitespace is set (the opening line keeps its spacing). Case and
+ * punctuation survive because the text comes from the source, not from
+ * the uppercased atoms. The caller can check
+ * buffer->was_truncated. */
+static void copy_list_source_text(const SExpr *list, char *storage, size_t capacity,
+                                   int collapse_whitespace, TextBuffer *buffer)
 {
-    TextBuffer buffer;
-    const char *cursor = opening_list->source_begin;
-    size_t trailing_spaces = 0;
+    const char *cursor = list->source_begin;
+    int previous_was_blank = 1;
+    int inside_comment = 0;
 
-    text_buffer_init(&buffer, engine->opening_line, ELIZA_MAX_OPENING_LENGTH);
-    while (cursor < opening_list->source_end) {
+    text_buffer_init(buffer, storage, capacity);
+    while (cursor < list->source_end) {
         char character = *cursor;
         int is_blank = (character == ' ' || character == '\n' || character == '\r' || character == '\t');
 
         cursor = cursor + 1;
-        if (is_blank && buffer.length == 0) {
+        if (inside_comment) {
+            if (character == '\n') {
+                inside_comment = 0;
+            }
             continue;
         }
+        if (character == COMMENT_START_CHARACTER) {
+            inside_comment = 1;
+            continue;
+        }
+        if (is_blank && previous_was_blank && (collapse_whitespace || buffer->length == 0)) {
+            continue;
+        }
+        previous_was_blank = is_blank;
         if (is_blank) {
             character = ' ';
         }
-        text_buffer_append_char(&buffer, character);
+        text_buffer_append_char(buffer, character);
     }
-    while (buffer.length > trailing_spaces && buffer.data[buffer.length - 1 - trailing_spaces] == ' ') {
-        trailing_spaces = trailing_spaces + 1;
+    while (buffer->length > 0 && buffer->data[buffer->length - 1] == ' ') {
+        buffer->length = buffer->length - 1;
     }
-    buffer.length = buffer.length - trailing_spaces;
-    buffer.data[buffer.length] = '\0';
+    buffer->data[buffer->length] = '\0';
+}
+
+static void copy_opening_line(ElizaEngine *engine, const SExpr *opening_list)
+{
+    TextBuffer buffer;
+
+    copy_list_source_text(opening_list, engine->opening_line, ELIZA_MAX_OPENING_LENGTH, 0, &buffer);
+}
+
+static int list_starts_with_notice_word(const SExpr *list)
+{
+    const SExpr *head;
+
+    if (list->child_count == 0) {
+        return 0;
+    }
+    head = list->children[0];
+    if (head->is_list) {
+        return 0;
+    }
+    return strcmp(head->atom_text, NOTICE_NAME) == 0;
+}
+
+static int list_has_nested_list(const SExpr *list)
+{
+    int child_index;
+
+    for (child_index = 0; child_index < list->child_count; child_index++) {
+        if (list->children[child_index]->is_list) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* After the opening line, (NOTICE ...) is a keyword entry when it has
+ * rules, a nested list or a substitution; a plain run of words is a
+ * notice in the wrong place. */
+static int list_looks_like_misplaced_notice(const SExpr *list)
+{
+    const SExpr *second_child;
+
+    if (!list_starts_with_notice_word(list)) {
+        return 0;
+    }
+    if (list_has_nested_list(list)) {
+        return 0;
+    }
+    if (list->child_count >= 2) {
+        second_child = list->children[1];
+        if (strcmp(second_child->atom_text, SUBSTITUTION_MARKER) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int read_notice(LoadContext *context, const SExpr *notice_list, int notice_already_seen)
+{
+    char raw_text[ELIZA_MAX_NOTICE_LENGTH + NOTICE_RAW_EXTRA_SIZE];
+    TextBuffer buffer;
+    const char *notice_text;
+    size_t notice_name_length = strlen(NOTICE_NAME);
+
+    if (notice_already_seen) {
+        return fail(context, notice_list->line_number, "only one NOTICE is allowed", NULL);
+    }
+    if (list_has_nested_list(notice_list)) {
+        return fail(context, notice_list->line_number, "NOTICE must hold plain text, not nested lists", NULL);
+    }
+    if (notice_list->child_count < 2) {
+        return fail(context, notice_list->line_number, "NOTICE needs some text after the word NOTICE", NULL);
+    }
+    copy_list_source_text(notice_list, raw_text, sizeof(raw_text), 1, &buffer);
+    notice_text = raw_text + notice_name_length;
+    while (*notice_text == ' ') {
+        notice_text = notice_text + 1;
+    }
+    if (buffer.was_truncated || strlen(notice_text) >= ELIZA_MAX_NOTICE_LENGTH) {
+        return fail(context, notice_list->line_number, "NOTICE text is too long", NULL);
+    }
+    strcpy(context->engine->notice, notice_text);
+    return 1;
 }
 
 static int parse_top_level_list(LoadContext *context, SExpr *entry)
@@ -791,6 +895,7 @@ static int read_top_level_items(LoadContext *context, SExpr *root)
 {
     int item_index;
     int opening_line_seen = 0;
+    int notice_seen = 0;
 
     for (item_index = 0; item_index < root->child_count; item_index++) {
         SExpr *item = root->children[item_index];
@@ -800,6 +905,16 @@ static int read_top_level_items(LoadContext *context, SExpr *root)
                 continue;
             }
             return fail(context, item->line_number, "expected '(' or START at the top level of the script", item->atom_text);
+        }
+        if (!opening_line_seen && list_starts_with_notice_word(item)) {
+            if (!read_notice(context, item, notice_seen)) {
+                return 0;
+            }
+            notice_seen = 1;
+            continue;
+        }
+        if (opening_line_seen && list_looks_like_misplaced_notice(item)) {
+            return fail(context, item->line_number, "NOTICE must come before the opening line", NULL);
         }
         if (!opening_line_seen) {
             copy_opening_line(context->engine, item);

@@ -1,0 +1,581 @@
+# senses.txt -- does DistilBERT tell word senses apart?
+#
+# Format, one example per line, three TAB-separated fields:
+#   word <TAB> sense <TAB> sentence
+# The word is lowercase and appears exactly once in the sentence, as a whole
+# word in exactly that form. The sense label is unique within its word.
+# Part 1: classic ambiguous words. Part 2: ELIZA DOCTOR keywords in
+# different senses (the part that matters most for the project).
+# Lines starting with # are comments; blank lines are ignored.
+
+# ---- Part 1: classic ambiguous words ----
+bank	river	We pulled the canoe onto the muddy bank and ate lunch in the shade.
+bank	river	Wild irises grew all along the bank, bending toward the slow brown water.
+bank	river	After the flood, the bank had crumbled and two willow trees leaned into the stream.
+bank	river	She sat on the bank, staring at nothing, until the sun went down.
+bank	river	Children dug for worms near the steep bank where the creek curves.
+bank	river	Erosion is slowly eating away at the north bank of the old channel.
+bank	river	A heron stood motionless at the edge of the bank, watching for minnows.
+bank	river	He hid behind the bank of the canal until the barge had passed.
+bank	money	I need to stop at the bank before it closes to deposit this check.
+bank	money	The bank approved our mortgage after reviewing three years of tax returns.
+bank	money	She works as a loan officer at the bank downtown.
+bank	money	Interest rates at my bank went up again this quarter.
+bank	money	Someone tried to rob the bank on Main Street yesterday morning.
+bank	money	The central bank raised its benchmark rate by a quarter point.
+bank	money	My card was declined, so I called the bank to ask why.
+bank	money	The bank would not lend them a cent after the factory closed.
+bank	tilt	The pilot had to bank the plane sharply to avoid the storm cloud.
+bank	tilt	Cyclists bank into the curve, leaning until their knees almost touch the track.
+bank	tilt	The glider began to bank left as it caught the rising air.
+bank	tilt	You must bank gently when turning so the passengers hardly notice.
+bank	tilt	The fighter jet was about to bank away from the formation.
+bank	tilt	When a motorcycle goes round a bend, the rider has to bank hard.
+bank	tilt	Watch the hawk bank on the thermal and circle higher.
+bank	tilt	I felt the helicopter bank over the ridge and drop toward the valley.
+bat	animal	A bat flew out of the attic at dusk and circled the garden.
+bat	animal	The bat hung upside down from the cave ceiling, wings folded around its body.
+bat	animal	We watched a tiny bat catch moths under the street lamp.
+bat	animal	The scientist fitted a bat with a radio tag to track where it roosts.
+bat	animal	Every summer one bat nests behind the shutters of our cottage.
+bat	animal	A bat uses echolocation to find insects in total darkness.
+bat	animal	She screamed when the bat swooped past her ear.
+bat	animal	The cave was silent except for the squeak of a single bat.
+bat	sport	He swung the bat and sent the ball over the left-field fence.
+bat	sport	She bought a new aluminum bat for the junior league season.
+bat	sport	The cricketer raised his bat to the crowd after scoring a century.
+bat	sport	Grip the bat with both hands and keep your eye on the ball.
+bat	sport	The coach taught the kids how to choke up on the bat.
+bat	sport	The bat cracked, and the ball sailed into the bleachers.
+bat	sport	In the ninth inning he was called to bat with two runners on base.
+bat	sport	She carried her bat and glove to the field every Saturday morning.
+bat	blink	She did not bat an eye when the waiter announced the final price.
+bat	blink	He managed to bat his long eyelashes and look innocent.
+bat	blink	The negotiator would not bat an eyelid at the outrageous demand.
+bat	blink	Don't bat your eyes at me; I know you broke the lamp.
+bat	blink	Our boss did not bat an eye when I asked for a raise.
+bat	blink	The little girl would bat her lashes whenever she wanted extra dessert.
+bat	blink	Nothing frightened the old sailor, who would not bat an eye in the worst storm.
+bat	blink	When the officer asked questions, the suspect did not so much as bat an eye.
+spring	season	Cherry trees bloom everywhere in spring, and the whole street turns pink.
+spring	season	Last spring we planted tomatoes and beans along the fence.
+spring	season	The days get longer as spring approaches and the snow melts.
+spring	season	Birds return from the south early in spring to build their nests.
+spring	season	She loves the smell of rain in spring.
+spring	season	Farmers wait for the first warm days of spring before sowing the fields.
+spring	season	By spring the lake had thawed and the ice was gone.
+spring	season	We usually hike through the hills in the spring, once the mud dries.
+spring	coil	The old mattress had a broken spring that poked through the fabric.
+spring	coil	A tiny spring inside the pen pushes the tip out when you click it.
+spring	coil	The mechanic replaced the worn spring in the front suspension.
+spring	coil	When you release the trigger, a spring snaps it back into place.
+spring	coil	The watchmaker held a delicate spring in his tweezers.
+spring	coil	Pull the lever and the spring will launch the toy car across the floor.
+spring	coil	The door slammed shut because the spring was too tight.
+spring	coil	A rusty spring inside the clock made it run slow.
+spring	water	Cold water bubbled up from a spring at the foot of the hill.
+spring	water	The village has drawn drinking water from the same spring for centuries.
+spring	water	We filled our bottles at a natural spring beside the trail.
+spring	water	Hot minerals rise from a spring deep under the rocks, warming the pool.
+spring	water	The hikers found a spring hidden among the ferns and drank until they were full.
+spring	water	Legend says the spring never runs dry, even in the worst drought.
+spring	water	A small stream starts at the spring, which seeps out of the limestone.
+spring	water	Tourists travel to the spring because people say its water cures illness.
+light	illumination	Turn off the light before you leave the room.
+light	illumination	A thin line of light slid under the door.
+light	illumination	The beacon cast a steady light over the dark bay.
+light	illumination	Morning light poured through the kitchen window and warmed the table.
+light	illumination	I cannot read in this poor light.
+light	illumination	The photographer waited for the golden light just before sunset.
+light	illumination	Someone left a light on in the basement all night.
+light	illumination	The light changed to green and the cars lurched forward.
+light	not-heavy	The tent is so light that I can carry it with one hand.
+light	not-heavy	She wore a light jacket because the evening was mild.
+light	not-heavy	This suitcase is surprisingly light for a trip this long.
+light	not-heavy	Pack light; you will regret every extra pound on a long walk.
+light	not-heavy	Boxers in the light division weigh under one hundred thirty-five pounds.
+light	not-heavy	A light meal is all I want before bed.
+light	not-heavy	His light touch let the thread slide through without breaking.
+light	not-heavy	The sprinter chose light shoes to save every ounce.
+light	ignite	Could you light the candles on the cake while I find the matches?
+light	ignite	He struggled to light the campfire in the damp wind.
+light	ignite	We tried to light the stove, but the gas was off.
+light	ignite	At dusk the old man would light the lamps along the pier.
+light	ignite	The scouts learned how to light a fire with just a flint and dry grass.
+light	ignite	Be careful when you light the fireworks and step back quickly.
+light	ignite	She struck a spark to light the paper under the logs.
+light	ignite	Every evening they gather to light the incense and sit quietly.
+bark	sound	The neighbor's dog started to bark the moment the mail truck arrived.
+bark	sound	A sharp bark from the yard woke the whole house.
+bark	sound	The puppy's high bark echoed through the empty hallway.
+bark	sound	The fox gave a short bark and vanished into the hedge.
+bark	sound	We heard one bark, then a whole chorus from the kennel.
+bark	sound	The sergeant's bark made the new recruits jump.
+bark	sound	Please make the dog stop its bark; I am trying to nap.
+bark	sound	The sea lion's hoarse bark carried over the rocks.
+bark	tree	The bark of the oak was thick and deeply grooved.
+bark	tree	Deer had stripped the bark from the young apple trees over the winter.
+bark	tree	Birch bark peels off in thin papery sheets.
+bark	tree	Cinnamon comes from the dried inner bark of a tropical tree.
+bark	tree	Beetles tunnel under the bark and slowly kill the pine.
+bark	tree	She ran her fingers over the rough bark and felt the cracks.
+bark	tree	Cork is made from the bark of a particular type of oak.
+bark	tree	Gardeners spread shredded bark around the roses to keep the weeds down.
+match	fire	He struck a match and held it to the candle wick.
+match	fire	Do you have a match? My lighter just died.
+match	fire	The last match was damp and refused to catch.
+match	fire	A single match can start a forest fire if it is dropped carelessly.
+match	fire	The camper lit the stove with a match from a waterproof tin.
+match	fire	The wooden match flared, and the room glowed orange for a second.
+match	fire	He blew out the match and dropped it in the ashtray.
+match	fire	Grandfather always kept a match behind his ear for his pipe.
+match	contest	The tennis match lasted nearly five hours in the heat.
+match	contest	We watched the football match at a pub near the station.
+match	contest	She lost the first match but won the next two.
+match	contest	The boxing match was stopped in the third round.
+match	contest	Tickets for tonight's match sold out within minutes.
+match	contest	Their chess match ended in a draw after eighty moves.
+match	contest	The referee called off the match because of the thunderstorm.
+match	contest	It was a close match, and neither side led by more than a point.
+match	fit	Does this tie match my shirt, or is it too bright?
+match	fit	The detective found DNA that would match the sample from the scene.
+match	fit	The dating app tried to match me with someone who loves hiking.
+match	fit	Try to match each word on the left with its meaning on the right.
+match	fit	Nothing could match the warmth of her welcome.
+match	fit	The colors do not match, so one sock must come from another pair.
+match	fit	A paint store can match any shade if you bring in a chip of the wall.
+match	fit	His salary does not match the amount of work he does.
+pitch	throw	The first pitch was a fastball that hit the catcher's mitt with a smack.
+pitch	throw	She threw a perfect pitch in the bottom of the ninth.
+pitch	throw	The pitcher shook his head and waited for a different pitch signal.
+pitch	throw	The crowd cheered as the veteran took the mound to throw the ceremonial first pitch.
+pitch	throw	A wild pitch let the runner advance to third.
+pitch	throw	He cannot pitch with a sore shoulder, so he is on the bench.
+pitch	throw	The farmer would pitch hay up into the loft with a fork all afternoon.
+pitch	throw	The pitch sailed high and outside, and the batter let it go.
+pitch	sound	The singer's pitch wavered on the high note.
+pitch	sound	A guitar string tightens to raise its pitch.
+pitch	sound	The tuning fork gives a pure pitch at four hundred forty hertz.
+pitch	sound	Her voice rose in pitch when she was nervous.
+pitch	sound	Some people can name any note at once, because they have perfect pitch.
+pitch	sound	The violin was slightly flat, so he turned the peg to correct the pitch.
+pitch	sound	Sirens change in pitch as they speed past.
+pitch	sound	The choir director asked the altos to hold the same pitch for four bars.
+pitch	sales	The startup founder had ten minutes to make her pitch to the investors.
+pitch	sales	His sales pitch was so smooth that I nearly bought the extended warranty.
+pitch	sales	They plan to pitch the new show to three networks next week.
+pitch	sales	After a weak pitch, the client chose another agency.
+pitch	sales	Let me pitch you an idea for the company retreat.
+pitch	sales	The writer sent a pitch for a magazine article about beekeeping.
+pitch	sales	I am tired of every pitch that begins with the word revolutionary.
+pitch	sales	Our team rehearsed the pitch until everyone knew their lines.
+seal	animal	A seal basked on the rocks, shining in the afternoon sun.
+seal	animal	The seal dived and came up with a fish in its mouth.
+seal	animal	Children laughed at the seal balancing a ball on its nose.
+seal	animal	A grey seal pup lay quietly on the beach waiting for its mother.
+seal	animal	Orcas hunt the seal in the cold waters off the coast.
+seal	animal	The aquarium rescued an injured seal and nursed it back to health.
+seal	animal	A seal slid off the ice shelf and vanished beneath the surface.
+seal	animal	The fur of a young seal is soft and thick.
+seal	closure	Press down firmly to seal the envelope.
+seal	closure	The plumber used tape to seal the leaking pipe.
+seal	closure	Make sure the lid has a tight seal, or the soup will spill.
+seal	closure	Workers will seal the cracks in the wall before painting.
+seal	closure	The rubber seal around the window has worn out and lets in the draft.
+seal	closure	You must break the seal on the jar before you can open it.
+seal	closure	Police tried to seal off the street after the explosion.
+seal	closure	In old times they would use hot wax to seal a letter before sending it.
+seal	emblem	The king pressed his ring into the wax, leaving his royal seal on the decree.
+seal	emblem	The university's seal appears on every diploma.
+seal	emblem	The document bore the official seal of the state.
+seal	emblem	The product earned a seal of approval from the safety board.
+seal	emblem	The president's seal hung behind the podium.
+seal	emblem	The notary stamped her seal on the contract.
+seal	emblem	The city seal shows a ship and a crown.
+seal	emblem	Each monk carved a personal seal to mark his manuscripts.
+crane	bird	A white crane stood in the shallow marsh on one leg.
+crane	bird	The crane lifted its long neck and called across the wetland.
+crane	bird	Each autumn the crane flies thousands of miles to its winter home.
+crane	bird	In Japan, the crane is a symbol of long life.
+crane	bird	We saw a tall crane wading among the reeds at dawn.
+crane	bird	The call of a crane is loud and rattling, carrying for miles.
+crane	bird	The photographer waited all morning to capture a crane spreading its wings.
+crane	bird	She folded a paper crane and gave it to the sick child.
+crane	machine	A giant crane lifted steel beams to the top of the tower.
+crane	machine	The crane operator sat forty meters above the ground.
+crane	machine	They hired a crane to move the broken truck off the bridge.
+crane	machine	The construction crane swung slowly in the wind.
+crane	machine	At the harbor, a crane unloaded containers from the ship.
+crane	machine	The cable on the crane snapped and the load crashed down.
+crane	machine	You would need a crane to lift that safe.
+crane	machine	The arcade crane never seems to grip the plush toy long enough.
+fair	just	It isn't fair that he gets a bonus and I get nothing.
+fair	just	The judge was known to be firm but fair.
+fair	just	A fair trial requires an impartial jury.
+fair	just	Let us split the bill in a fair way, based on what each person ordered.
+fair	just	She wanted a fair share of the inheritance.
+fair	just	All I ask is a fair chance to prove myself.
+fair	just	The referee made a fair call, even though our fans booed.
+fair	just	Is it fair to blame the whole team for one mistake?
+fair	carnival	We rode the Ferris wheel at the county fair.
+fair	carnival	The school hosts a book fair every spring.
+fair	carnival	Cotton candy and funnel cakes were sold at the fair.
+fair	carnival	She won a blue ribbon for her pie at the state fair.
+fair	carnival	The medieval fair had jugglers, jousting, and a man swallowing fire.
+fair	carnival	Companies set up booths at the trade fair to show off new products.
+fair	carnival	Our class sold handmade cards at the craft fair.
+fair	carnival	Every August the town holds a fair with games, rides and a pig race.
+fair	pale	She had fair hair and freckles that appeared every summer.
+fair	pale	Fair skin burns quickly, so he wears sunscreen even in April.
+fair	pale	The twins inherited their father's fair complexion.
+fair	pale	A tall woman with fair curls waved from the platform.
+fair	pale	People with fair skin should avoid the midday sun.
+fair	pale	His beard was fair, almost white in the sunlight.
+fair	pale	The Vikings in the story were fair and blue-eyed.
+fair	pale	Her fair face flushed pink when she laughed.
+rock	stone	He threw a rock into the pond and watched the ripples spread.
+rock	stone	The climbers crossed a field of loose rock below the summit.
+rock	stone	A large rock blocked the path after the landslide.
+rock	stone	Geologists study each layer of rock to learn the Earth's history.
+rock	stone	The dog dug up a smooth rock and carried it proudly home.
+rock	stone	Waves crashed against the rock at the edge of the cliff.
+rock	stone	She picked up a flat rock and skipped it across the lake.
+rock	stone	A rock rolled down the hill and landed in the road.
+rock	music	My brother plays bass in a rock band.
+rock	music	I grew up listening to classic rock on my dad's old radio.
+rock	music	The festival lineup is mostly rock with a little folk.
+rock	music	She prefers rock to jazz, especially anything with loud guitars.
+rock	music	Punk was a loud, fast branch of rock that began in the seventies.
+rock	music	The rock concert shook the whole stadium.
+rock	music	They danced all night to rock and roll.
+rock	music	He is a rock star on stage but quiet at home.
+rock	sway	She would rock the baby gently until he fell asleep.
+rock	sway	The boat began to rock in the swells.
+rock	sway	Grandpa likes to rock in his chair on the porch.
+rock	sway	A big wave made the whole ship rock from side to side.
+rock	sway	Do not rock the canoe, or we will all end up in the lake.
+rock	sway	A heavy truck passing by made the building rock slightly.
+rock	sway	The toddler laughed as her father began to rock her on his knee.
+rock	sway	The earthquake caused the chandelier to rock back and forth.
+watch	timepiece	My grandfather gave me his gold watch when I graduated.
+watch	timepiece	The watch stopped at ten past three.
+watch	timepiece	She glanced at her watch and realized she was late.
+watch	timepiece	This waterproof watch can go down to two hundred meters.
+watch	timepiece	He wound his watch every night before bed.
+watch	timepiece	A thief snatched the watch from his wrist.
+watch	timepiece	The strap on my watch broke on the way to work.
+watch	timepiece	I need a new battery for my watch, because the second hand is stuck.
+watch	observe	We like to watch the sunset from the roof.
+watch	observe	Watch the pot, or the milk will boil over.
+watch	observe	The children watch cartoons every Saturday morning.
+watch	observe	Please watch your step on the icy stairs.
+watch	observe	Come sit with me and watch the birds at the feeder.
+watch	observe	Customs officers watch every passenger for signs of nervousness.
+watch	observe	I will watch the baby while you make some calls.
+watch	observe	She was told to watch for the bus and wave when it came.
+ring	jewelry	He knelt and slipped the ring onto her finger.
+ring	jewelry	She lost her wedding ring while washing dishes.
+ring	jewelry	The jeweler set a small diamond in the ring.
+ring	jewelry	A silver ring with a carved owl sat in the shop window.
+ring	jewelry	Grandmother wore the same ring every day for sixty years.
+ring	jewelry	The ring was too tight, so he had to use soap to pull it off.
+ring	jewelry	In the story, the hero must destroy a magic ring in a volcano.
+ring	jewelry	The ring left a pale line on her skin where it had been.
+ring	sound	Please let the phone ring three times before you answer.
+ring	sound	The church bells began to ring at noon.
+ring	sound	I could hear the doorbell ring over the music.
+ring	sound	A loud ring woke me at six.
+ring	sound	Did you hear the alarm ring earlier?
+ring	sound	She waited for the call to ring, but the line stayed silent.
+ring	sound	The school bell will ring when class is over.
+ring	sound	I will give you a ring tomorrow evening about the plans.
+ring	circle	The boxers stepped into the ring and touched gloves.
+ring	circle	Mushrooms grew in a perfect ring on the lawn.
+ring	circle	A ring of police officers surrounded the building.
+ring	circle	The detective broke up a smuggling ring that operated across three countries.
+ring	circle	The circus ring was covered in fresh sawdust.
+ring	circle	Each ring in the tree trunk marks one year of growth.
+ring	circle	A bathtub leaves a grimy ring around the edge if you do not scrub.
+ring	circle	Children formed a ring around the maypole and began to dance.
+current	flow	The swimmer was dragged out to sea by a strong current.
+current	flow	A current of electricity ran through the copper wire.
+current	flow	We paddled hard against the current but made little progress.
+current	flow	Turn off the power before you touch a wire carrying live current.
+current	flow	The warm ocean current brings mild winters to the coast.
+current	flow	Too much current will blow the fuse.
+current	flow	Fish drifted lazily with the current.
+current	flow	The river's current was faster than it looked from the bridge.
+current	present	Could you please confirm your current address for the form?
+current	present	The current president took office three years ago.
+current	present	Is this the most current version of the report?
+current	present	Prices are rising faster than current wages can keep up with.
+current	present	The museum's current exhibit is about ancient Egypt.
+current	present	She updated her resume with her current job title.
+current	present	Please check the current weather before you leave.
+current	present	According to current thinking, the disease spreads through the air.
+bow	bend	The dancers took a bow, and the audience stood up.
+bow	bend	He gave a deep bow when the emperor entered.
+bow	bend	You must bow your head when you enter the temple.
+bow	bend	The students were taught to bow politely to their teacher.
+bow	bend	The conductor turned to bow to the orchestra.
+bow	bend	I will never bow to such unfair demands.
+bow	bend	A knight would bow before the queen and swear loyalty.
+bow	bend	After the final note, the pianist rose to bow.
+bow	archery	The hunter drew the bow and aimed at the deer.
+bow	archery	A good bow is made from yew wood.
+bow	archery	She won gold in archery with a recurve bow.
+bow	archery	The arrow flew from the bow with a sharp twang.
+bow	archery	He strung his bow and checked the tension of the string.
+bow	archery	The elf carried a quiver and a long bow.
+bow	archery	In the legend, only the king could bend the great bow.
+bow	archery	Her bow is lightweight, so beginners can use it.
+bow	ribbon	She tied a red bow around the gift.
+bow	ribbon	The little girl wore a big yellow bow in her hair.
+bow	ribbon	A neat bow held the curtains back.
+bow	ribbon	He could not tie his shoelaces into a proper bow.
+bow	ribbon	The dress had a satin bow at the back.
+bow	ribbon	The cat ran off with the ribbon, leaving a crumpled bow on the floor.
+bow	ribbon	Undo the bow and lift the lid.
+bow	ribbon	A bow on the collar made the puppy look formal.
+
+# ---- Part 2: ELIZA DOCTOR keywords in different senses ----
+dream	sleep	Last night I had a strange dream about flying over the ocean.
+dream	sleep	In my dream, my teeth fell out one by one.
+dream	sleep	She woke up crying from a bad dream.
+dream	sleep	I rarely recall a dream once I have had breakfast.
+dream	sleep	He kept a notebook by the bed to record every dream.
+dream	sleep	The dream felt so real that I checked the door lock when I woke.
+dream	sleep	I keep having the same dream about a house with no doors.
+dream	sleep	Did you dream in color, or was it black and white?
+dream	hope	It has always been my dream to open a small bakery by the sea.
+dream	hope	He worked two jobs to make his dream of becoming a doctor come true.
+dream	hope	She gave up the dream of playing professional football after the injury.
+dream	hope	I dream of retiring to a little farm in the countryside.
+dream	hope	Martin Luther King's famous speech began with the words "I have a dream."
+dream	hope	Her dream was to see every continent before she turned forty.
+dream	hope	They moved to the city to chase a dream of making films.
+dream	hope	Do not let anyone tell you that your dream is too big.
+like	similar	He looks just like his father when he laughs.
+like	similar	The cake tasted like lemon and honey.
+like	similar	Her house is like a museum, with everything in its place.
+like	similar	It was like watching a movie in slow motion.
+like	similar	A voice like silk drifted from the radio.
+like	similar	Nobody I know cooks like my grandmother does.
+like	similar	What was the weather like in Lisbon?
+like	similar	She sounds like a person who never sleeps.
+like	enjoy	I like tea with a spoonful of honey.
+like	enjoy	Do you like spicy food or is it too much?
+like	enjoy	She does not like crowded trains, so she leaves early.
+like	enjoy	They all like the new teacher because she is patient.
+like	enjoy	I really like the way you explain things.
+like	enjoy	Most kids like a bedtime story.
+like	enjoy	Why don't you like horror films?
+like	enjoy	If you like, we can walk home through the park.
+mother	parent	My mother taught me to bake bread when I was seven.
+mother	parent	The mother cat carried her kittens one by one to the box.
+mother	parent	She became a mother at twenty-three.
+mother	parent	I call my mother every Sunday evening.
+mother	parent	The mother of the bride wept through the whole ceremony.
+mother	parent	His mother worked nights so he could go to school.
+mother	parent	My mother never listened to me when I was young.
+mother	parent	My mother and I disagree about nearly everything, yet we are close.
+mother	figurative	Traffic on the highway today was the mother of all jams.
+mother	figurative	The scientists boarded the mother ship, which orbited high above the planet.
+mother	figurative	Necessity is the mother of invention.
+mother	figurative	English is not my mother tongue, so I make mistakes.
+mother	figurative	The miners had finally struck the mother lode.
+mother	figurative	The storm was a reminder of the fury of mother nature.
+mother	figurative	Rome is often called the mother of western law.
+mother	figurative	This tournament is the mother of all chess contests.
+mother	fuss	Stop trying to mother me; I am thirty years old.
+mother	fuss	She tends to mother every new employee in the office.
+mother	fuss	He did not want a wife to mother him.
+mother	fuss	The oldest girl had to mother her younger brothers after the accident.
+mother	fuss	I do not need you to mother me through every decision.
+mother	fuss	Teachers sometimes mother the shy children too much.
+mother	fuss	She loves to mother stray kittens and bring them home.
+mother	fuss	You cannot mother a grown man forever.
+feel	emotion	I feel so lonely since I moved here.
+feel	emotion	Do you ever feel sad for no reason?
+feel	emotion	She began to feel anxious as the exam date drew near.
+feel	emotion	I feel guilty about missing your birthday.
+feel	emotion	How do you feel about your new job?
+feel	emotion	I feel proud whenever I watch her play.
+feel	emotion	They said they feel angry that nobody asked them first.
+feel	emotion	It makes me feel happy to see everyone together.
+feel	touch	Feel how soft the blanket is.
+feel	touch	I could feel the cold stone under my fingers.
+feel	touch	She reached out to feel the fabric before buying it.
+feel	touch	In the dark, he had to feel along the wall for the switch.
+feel	touch	Doctors feel the abdomen to check for swelling.
+feel	touch	Can you feel the vibration through the floor?
+feel	touch	The blind man learned to feel the raised dots on the page.
+feel	touch	You can feel the heat from the oven from across the room.
+feel	opinion	I feel that we should wait before making a decision.
+feel	opinion	Many voters feel the government has ignored them.
+feel	opinion	I feel it is unfair to blame the new hire.
+feel	opinion	Do you feel we have given this enough time?
+feel	opinion	Frankly, I feel the second draft is much weaker than the first.
+feel	opinion	They feel strongly that the park should stay open.
+feel	opinion	I feel there is something wrong with this plan.
+feel	opinion	Some of us feel the rules need to change.
+think	opinion	I think the movie was better than the book.
+think	opinion	Do you think it will rain tomorrow?
+think	opinion	Most people think that cats are independent.
+think	opinion	I think you are right about the schedule.
+think	opinion	We think it is time to hire another person.
+think	opinion	What do you think of my new haircut?
+think	opinion	I do not think he is coming tonight.
+think	opinion	They think the mayor will lose the next election.
+think	reason	Let me think about it overnight before I answer.
+think	reason	He sat by the window to think through the problem step by step.
+think	reason	It takes time to think clearly when you are exhausted.
+think	reason	Chess players must think several moves ahead.
+think	reason	She closed her eyes to think of a solution.
+think	reason	Before you sign, think carefully about the consequences.
+think	reason	The puzzle forced us to think in a completely different way.
+think	reason	I need quiet to think; the noise is distracting.
+remember	recall	I remember my first day of school as if it were yesterday.
+remember	recall	Do you remember the name of that restaurant we loved?
+remember	recall	She cannot remember where she parked the car.
+remember	recall	He could remember every word of the song after thirty years.
+remember	recall	I remember the smell of my grandmother's kitchen.
+remember	recall	Try to remember what you were wearing that night.
+remember	recall	I do not remember meeting him, but he says we spoke.
+remember	recall	We still remember the summer of the great storm.
+remember	reminder	Remember to lock the door when you leave.
+remember	reminder	Please remember to bring your passport on Friday.
+remember	reminder	Do not forget: remember to pay the rent before the fifth.
+remember	reminder	Remember to water the plants while I am away.
+remember	reminder	You must remember to take your medicine after dinner.
+remember	reminder	Try to remember to call your aunt on her birthday.
+remember	reminder	She tied a string around her finger to remember to buy milk.
+remember	reminder	Remember to save your work before closing the program.
+name	noun	Sorry, what is your name again? I forgot.
+name	noun	Her name is Maria, and she lives next door.
+name	noun	I forgot his name as soon as we shook hands.
+name	noun	The baby has not got a name yet.
+name	noun	Write your name at the top of the page.
+name	noun	The street got its name from a famous poet.
+name	noun	The company changed its name after the merger.
+name	noun	He signed with a false name to avoid trouble.
+name	verb	They plan to name the puppy Biscuit.
+name	verb	Can you name all the planets in order?
+name	verb	The committee will name a new chairman on Monday.
+name	verb	Parents often name their first child after a grandparent.
+name	verb	She was asked to name her favorite author.
+name	verb	I can name three reasons why this will not work.
+name	verb	The explorers chose to name the mountain after their captain.
+name	verb	Police refused to name the suspect until he was charged.
+sorry	apology	I am sorry I was late; the train broke down.
+sorry	apology	She said she was sorry for shouting at me.
+sorry	apology	Sorry, I did not catch your name.
+sorry	apology	He wrote a long letter to say he was sorry for what he had said.
+sorry	apology	I am so sorry about the mess on your carpet.
+sorry	apology	Tell your sister you are sorry right now.
+sorry	apology	Sorry to bother you, but is this seat taken?
+sorry	apology	We are sorry for any inconvenience this delay may cause.
+sorry	pity	I felt sorry for the stray dog shivering in the rain.
+sorry	pity	The old farmhouse was in a sorry state, with broken windows and a sagging roof.
+sorry	pity	It was a sorry sight to see the once grand hotel boarded up.
+sorry	pity	Nobody wants you to feel sorry for yourself forever.
+sorry	pity	I am sorry to hear that your father is ill.
+sorry	pity	She cut a sorry figure standing in the rain without a coat.
+sorry	pity	He is a sorry excuse for a manager, never showing up on time.
+sorry	pity	They were sorry to see the old cafe close after fifty years.
+can	ability	She can speak four languages fluently.
+can	ability	Can you swim across the lake?
+can	ability	Most birds can fly, though a few species have lost the ability.
+can	ability	I can lift this box if you take the other end.
+can	ability	Nobody can solve this puzzle in under a minute.
+can	ability	He can run a mile in under five minutes.
+can	ability	You can do it if you keep practising.
+can	ability	We can see the mountains from here.
+can	container	Open a can of tomatoes and pour it into the pot.
+can	container	The recycling can is full again.
+can	container	He kicked the can down the street.
+can	container	She drank the last of the soda and crushed the can.
+can	container	A can of paint spilled across the garage floor.
+can	container	We store gasoline in a red can behind the shed.
+can	container	The garbage can tipped over in the night.
+can	container	The tuna can had a pull-tab, so I did not need an opener.
+always	every-time	The sun always rises in the east.
+always	every-time	She always drinks her coffee black.
+always	every-time	We always visit my grandparents on the first Sunday of the month.
+always	every-time	Water always flows downhill unless something pushes it up.
+always	every-time	He has always been afraid of heights.
+always	every-time	The train is always on time on this line.
+always	every-time	I always wake up before the alarm rings.
+always	every-time	They always lock the gate at night.
+always	fallback	If the store is closed, you can always order online.
+always	fallback	Do not worry; there is always tomorrow.
+always	fallback	We could always take the bus instead.
+always	fallback	You can always change your mind later.
+always	fallback	If this plan fails, we can always start over.
+always	fallback	If all else fails, there is always the old backup plan.
+always	fallback	You can always call me if you need a ride.
+always	fallback	We could always ask the neighbors to water the plants.
+always	nagging	You are always interrupting me when I talk.
+always	nagging	He is always complaining about the weather.
+always	nagging	My roommate is always leaving dishes in the sink.
+always	nagging	Why are you always so negative about everything?
+always	nagging	The kids are always fighting over the remote.
+always	nagging	She is always losing her keys.
+always	nagging	My boss is always changing the deadline at the last minute.
+always	nagging	They are always arguing about money.
+wish	want	I wish I could travel more.
+wish	want	I wish I had studied harder for the exam.
+wish	want	If you wish, you may leave early.
+wish	want	Many people wish they could go back and change one decision.
+wish	want	We wish we lived closer to the ocean.
+wish	want	Her last wish was to see the sea again.
+wish	want	The donors wish to remain anonymous in the newspaper.
+wish	want	Do you wish to continue with the survey now?
+wish	greeting	I wish you a happy birthday and many more years.
+wish	greeting	We wish you a merry Christmas and a bright new year.
+wish	greeting	They came to wish the bride and groom well.
+wish	greeting	All of us wish you a speedy recovery.
+wish	greeting	I wish you every success in your new job.
+wish	greeting	The whole class will wish her luck before the audition.
+wish	greeting	Let me wish you a safe journey.
+wish	greeting	We wish you a lovely holiday with your family.
+believe	opinion	I believe the meeting starts at noon.
+believe	opinion	Scientists believe the comet will pass at a safe distance.
+believe	opinion	I believe he is the best candidate for the job.
+believe	opinion	Many people believe that money brings happiness.
+believe	opinion	We believe there was a mistake in the accounting.
+believe	opinion	The police believe the thief entered through the back window.
+believe	opinion	I believe this is the right street, but I am not certain.
+believe	opinion	Historians believe the city was founded around 800 BC.
+believe	trust	I believe you, even though the story sounds strange.
+believe	trust	Believe me, I tried everything to fix it.
+believe	trust	Children believe in Santa Claus until they are about eight.
+believe	trust	She wanted to believe him, but the facts did not add up.
+believe	trust	You have to believe in yourself before others will.
+believe	trust	I cannot believe my luck this morning.
+believe	trust	Do you believe in ghosts or just stories?
+believe	trust	He asked us to believe in the project, even when it was failing.
+brother	sibling	My brother is two years older than me.
+brother	sibling	She shares a bedroom with her little brother.
+brother	sibling	His brother called from Chicago last night.
+brother	sibling	I have not spoken to my brother since the wedding.
+brother	sibling	The two boys fought the way any brother would.
+brother	sibling	Her brother drove six hours to help her move.
+brother	sibling	We grew up in a house with one brother and three dogs.
+brother	sibling	My brother never takes anything seriously.
+brother	comrade	The monks greeted each brother with a bow at the gate.
+brother	comrade	Brother Thomas walked to the chapel at dawn.
+brother	comrade	Every brother in the lodge swore the same oath.
+brother	comrade	A soldier never leaves a brother behind in battle.
+brother	comrade	Thanks, brother, I owe you one.
+brother	comrade	The preacher called on each brother in the congregation to help.
+brother	comrade	The union treats every worker as a brother and expects solidarity.
+brother	comrade	The fraternity welcomed its newest brother with a ceremony.
+brother	exclaim	Oh brother, not another delay on the train.
+brother	exclaim	Brother, it is so hot today I can barely move!
+brother	exclaim	Oh brother, what a mess you made here.
+brother	exclaim	Brother! That was a close call.
+brother	exclaim	Brother, you should see the line at the post office.
+brother	exclaim	Oh brother, here we go again with the same excuses.
+brother	exclaim	Brother, did I ever get a surprise when I opened the door.
+brother	exclaim	Oh brother, I thought the exam would never end.
