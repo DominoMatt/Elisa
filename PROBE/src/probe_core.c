@@ -843,6 +843,30 @@ int probe_phase_replies(const Probe *probe,
     return 1;
 }
 
+int probe_reply_for_reading(const Probe *probe,
+                            ProbeConversations *conversations,
+                            int use_standin,
+                            const char *text,
+                            const char *intent_name,
+                            ReplyResult *result,
+                            char *error_text,
+                            size_t error_text_size)
+{
+    ReplyContext *context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    int replied;
+
+    if (use_standin) {
+        if (!enable_standin_step(probe, context, error_text, error_text_size)) {
+            return 0;
+        }
+    } else {
+        reply_context_set_standin_enabled(context, 0);
+    }
+    replied = router_reply(context, text, intent_name, result, error_text, error_text_size);
+    reply_context_release_model(context);
+    return replied;
+}
+
 /* ------------------------------------------------------------------ */
 /* All four phases                                                      */
 /* ------------------------------------------------------------------ */

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "probe_batch.h"
+#include "probe_clarify.h"
 #include "probe_report.h"
 #include "router_data.h"
 
@@ -25,6 +26,7 @@ void probe_chat_defaults(ProbeChatOptions *options)
 {
     memset(options, 0, sizeof(*options));
     options->use_standin = 1;
+    options->ask_ratio = CLARIFY_RATIO_THRESHOLD;
     options->logs_directory = CHAT_DEFAULT_LOGS_DIRECTORY;
 }
 
@@ -136,6 +138,15 @@ int probe_chat_save_test_turn(const char *path,
                               char *error_text,
                               size_t error_text_size)
 {
+    return probe_chat_save_labeled_test_turn(path, CHAT_TEST_LABEL, text, error_text, error_text_size);
+}
+
+int probe_chat_save_labeled_test_turn(const char *path,
+                                      const char *label,
+                                      const char *text,
+                                      char *error_text,
+                                      size_t error_text_size)
+{
     FILE *file;
     int written;
     int closed;
@@ -148,7 +159,7 @@ int probe_chat_save_test_turn(const char *path,
         sprintf(error_text, "cannot append to %.300s", path);
         return 0;
     }
-    written = fprintf(file, "%s\t%s\t%s\n", CHAT_TEST_LABEL, CHAT_TEST_TAG, text) > 0;
+    written = fprintf(file, "%s\t%s\t%s\n", label, CHAT_TEST_TAG, text) > 0;
     closed = fclose(file) == 0;
     if (!written || !closed) {
         sprintf(error_text, "cannot write to %.300s", path);
@@ -161,6 +172,30 @@ int probe_chat_save_test_turn(const char *path,
 /* ------------------------------------------------------------------ */
 /* The session                                                          */
 /* ------------------------------------------------------------------ */
+
+#define ELIZA_LINE_PREFIX "ELIZA: "
+#define PERCENT_SCALE 100.0
+#define NO_LABEL_IN_ASK CHAT_TEST_LABEL
+
+typedef struct {
+    const Probe *probe;
+    const ProbeChatOptions *options;
+    ProbeConversations conversations;
+    ClarifyTable clarify;
+    FILE *input;
+    FILE *output;
+    char test_file_path[PROBE_PATH_SIZE];
+    char line[CHAT_LINE_SIZE];
+    int line_was_cut;
+    int line_is_ready;          /* the answer of an ask was a new turn: process it before reading */
+    size_t turn_number;
+    int has_last_turn;          /* the walk's state: the last turn */
+    char last_text[CHAT_LINE_SIZE];
+    int last_was_crisis;
+    RouterChoice readings[ROUTER_MAX_INTENTS];
+    size_t reading_count;
+    size_t reading_position;
+} ChatSession;
 
 static int open_session_conversations(const Probe *probe,
                                       ProbeConversations *conversations,
@@ -180,19 +215,50 @@ static int open_session_conversations(const Probe *probe,
 static void print_help(FILE *output)
 {
     fprintf(output, "[system] Type a turn and press Enter. Each column keeps its own conversation.\n");
+    fprintf(output, "         :next / :prev  the reply for the next / previous reading of the last turn\n");
     fprintf(output, "         :reset  start fresh conversations     :help  this text     :quit  leave (or end of input)\n");
 }
 
-/* Saves the turn when capture is on and no column flagged a crisis. */
-static void capture_turn(const ProbeChatOptions *options,
-                         const char *test_file_path,
-                         const char *text,
-                         const ProbeTurnResult *result,
-                         FILE *output)
+static void print_eliza_line(FILE *output, const char *text)
+{
+    fprintf(output, "%s%s\n\n", ELIZA_LINE_PREFIX, text);
+}
+
+/* Reads one cleaned line into session->line. Returns 0 at the end of the input. */
+static int read_session_line(ChatSession *session)
+{
+    size_t length;
+
+    session->line_was_cut = 0;
+    if (session->options->show_prompt) {
+        fputs(CHAT_PROMPT, session->output);
+        fflush(session->output);
+    }
+    if (fgets(session->line, sizeof(session->line), session->input) == NULL) {
+        return 0;
+    }
+    length = strlen(session->line);
+    if (length > 0 && session->line[length - 1] != '\n' && !feof(session->input)) {
+        int character;
+
+        /* the line is longer than the buffer: drop the rest of it */
+        session->line_was_cut = 1;
+        do {
+            character = fgetc(session->input);
+        } while (character != '\n' && character != EOF);
+    }
+    probe_chat_clean_line(session->line);
+    return 1;
+}
+
+/* Saves the turn when capture is on and no column flagged a crisis. The label
+ * is "-" or the intent the person picked when asked. */
+static void capture_turn(const ChatSession *session, const char *text, const char *label, const ProbeTurnResult *result)
 {
     char error_text[PROBE_ERROR_TEXT_SIZE];
+    FILE *output = session->output;
 
-    if (!options->save_test_turns) {
+    if (!session->options->save_test_turns) {
         return;
     }
     if (probe_chat_turn_flags_crisis(result)) {
@@ -205,38 +271,310 @@ static void capture_turn(const ProbeChatOptions *options,
         fprintf(output, "\n");
         return;
     }
-    if (!probe_chat_save_test_turn(test_file_path, text, error_text, sizeof(error_text))) {
+    if (!probe_chat_save_labeled_test_turn(session->test_file_path, label, text, error_text, sizeof(error_text))) {
         report_print_system_message(output, error_text);
         fprintf(output, "\n");
     }
 }
 
-static void answer_turn(const Probe *probe,
-                        const ProbeChatOptions *options,
-                        ProbeConversations *conversations,
-                        const char *test_file_path,
-                        char *text,
-                        size_t turn_number,
-                        FILE *output)
+/* The quiet view's one line: the cascade's intent, probability and step, and any model that had to load. */
+static void print_trace_line(const ChatSession *session, const ProbeTurnResult *result, const ProbeStats *stats)
 {
+    const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    FILE *output = session->output;
+    size_t model_index;
+
+    if (!column->has_reading) {
+        fprintf(output, "  cascade: no reading\n");
+        return;
+    }
+    fprintf(output, "  cascade: %s %.1f%%", probe_column_intent_name(session->probe, column),
+            PERCENT_SCALE * column->probability);
+    if (column->has_reply) {
+        fprintf(output, " [%s]", reply_step_name(column->reply.step));
+    }
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        if (stats->models[model_index].was_loaded) {
+            fprintf(output, " (loaded %s)", probe_model_name(model_index));
+        }
+    }
+    fprintf(output, "\n");
+}
+
+/* The cascade column's reply, as the line that stands out. */
+static void print_cascade_answer(const ChatSession *session, const ProbeTurnResult *result)
+{
+    const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    char text[REPLY_TEXT_SIZE + 32];
+
+    if (column->has_reply) {
+        print_eliza_line(session->output, column->reply.text);
+        return;
+    }
+    sprintf(text, "(no reply: %s)", column->reply.text);
+    print_eliza_line(session->output, text);
+}
+
+/* Remembers the turn's readings for :next and :prev. */
+static void remember_turn(ChatSession *session, const char *text, const ProbeTurnResult *result)
+{
+    const CascadeResult *cascade = &result->cascade;
+
+    strcpy(session->last_text, text);
+    session->has_last_turn = 1;
+    session->last_was_crisis = crisis_verdict_is_crisis(&cascade->verdict) || probe_chat_turn_flags_crisis(result);
+    session->reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict,
+                                             session->readings, ROUTER_MAX_INTENTS);
+    session->reading_position = 0;
+}
+
+/* One reading shown by the walk or chosen in an ask: intent, probability,
+ * step and (in the full view) the step's detail, then the reply. */
+static void show_reading(const ChatSession *session, size_t position, const ReplyResult *reply)
+{
+    const RouterChoice *reading = &session->readings[position];
+    const char *intent_name = session->probe->table.intents[reading->class_index].name;
+    FILE *output = session->output;
+
+    fprintf(output, "  reading %lu of %lu: %s %.1f%%  [%s]", (unsigned long)(position + 1),
+            (unsigned long)session->reading_count, intent_name, PERCENT_SCALE * reading->probability,
+            reply_step_name(reply->step));
+    if (!session->options->quiet) {
+        fprintf(output, " %s", reply->detail);
+    }
+    fprintf(output, "\n");
+    print_eliza_line(output, reply->text);
+}
+
+/* The reply of one reading of the last turn, in the cascade conversation. */
+static void reply_for_position(ChatSession *session, size_t position)
+{
+    const RouterChoice *reading = &session->readings[position];
+    const char *intent_name = session->probe->table.intents[reading->class_index].name;
+    ReplyResult reply;
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+
+    if (!probe_reply_for_reading(session->probe, &session->conversations, session->options->use_standin,
+                                 session->last_text, intent_name, &reply, error_text, sizeof(error_text))) {
+        report_print_system_message(session->output, error_text);
+        return;
+    }
+    session->reading_position = position;
+    show_reading(session, position, &reply);
+}
+
+/* :next (direction 1) and :prev (direction -1). */
+static void walk_readings(ChatSession *session, int direction)
+{
+    size_t position;
+
+    if (!session->has_last_turn) {
+        report_print_system_message(session->output, "There is no turn yet to walk the readings of.");
+        return;
+    }
+    if (session->last_was_crisis) {
+        report_print_system_message(session->output,
+                                    "The last turn was a crisis: its reply is fixed and it has no other readings.");
+        return;
+    }
+    position = session->reading_position;
+    if (direction > 0) {
+        if (position + 1 >= session->reading_count) {
+            report_print_system_message(session->output, "That was the last reading; there is no next one.");
+            return;
+        }
+        position++;
+    } else {
+        if (position == 0) {
+            report_print_system_message(session->output, "That is the first reading; there is no previous one.");
+            return;
+        }
+        position--;
+    }
+    reply_for_position(session, position);
+}
+
+/* The position of the class among the last turn's readings, or the count when it is not there. */
+static size_t find_reading_position(const ChatSession *session, size_t class_index)
+{
+    size_t position;
+
+    for (position = 0; position < session->reading_count; position++) {
+        if (session->readings[position].class_index == class_index) {
+            return position;
+        }
+    }
+    return session->reading_count;
+}
+
+/* Asks the question and reads the answer. Returns the class the person
+ * picked, or ASK_NO_CLASS for no answer; then, when the typed line is a new
+ * turn, session->line_is_ready is set and the line is still in session->line. */
+static size_t ask_and_read_answer(ChatSession *session, const ClarifyQuestion *question)
+{
+    int question_was_repeated = 0;
+
+    print_eliza_line(session->output, question->question);
+    if (session->options->show_prompt) {
+        fprintf(session->output, "  (1 or a: the first, 2 or b: the second, anything else: a new turn)\n");
+    }
+    for (;;) {
+        ClarifyAnswer answer;
+
+        if (!read_session_line(session)) {
+            return ASK_NO_CLASS;
+        }
+        answer = clarify_parse_answer(session->line);
+        if (answer == CLARIFY_ANSWER_FIRST) {
+            return question->first_class;
+        }
+        if (answer == CLARIFY_ANSWER_SECOND) {
+            return question->second_class;
+        }
+        if (answer == CLARIFY_ANSWER_YES_OR_NO && !question_was_repeated) {
+            question_was_repeated = 1;
+            print_eliza_line(session->output, question->numbered);
+            continue;
+        }
+        session->line_is_ready = 1;
+        return ASK_NO_CLASS;
+    }
+}
+
+/* Asked about the turn: reads the answer, replies with the picked reading and
+ * saves the turn with the picked intent as its label. */
+static void ask_about_turn(ChatSession *session, const char *text, const ProbeTurnResult *result,
+                           const ClarifyQuestion *question)
+{
+    size_t picked_class = ask_and_read_answer(session, question);
+    const char *label = NO_LABEL_IN_ASK;
+
+    if (picked_class != ASK_NO_CLASS) {
+        size_t position = find_reading_position(session, picked_class);
+
+        label = session->probe->table.intents[picked_class].name;
+        if (position < session->reading_count) {
+            reply_for_position(session, position);
+        }
+    }
+    capture_turn(session, text, label, result);
+}
+
+/* Builds the question when the ratio rule asks about the cascade's readings. */
+static int turn_should_ask(const ChatSession *session, const ProbeTurnResult *result, ClarifyQuestion *question)
+{
+    const Probe *probe = session->probe;
+    AskTurn ask_turn;
+    size_t crisis_class = ASK_NO_CLASS;
+    size_t gibberish_class = ASK_NO_CLASS;
+    int gibberish_index = intent_table_find(&probe->table, ASK_GIBBERISH_INTENT_NAME);
+
+    if (probe_chat_turn_flags_crisis(result)) {
+        return 0;
+    }
+    if (probe->crisis_index >= 0) {
+        crisis_class = (size_t)probe->crisis_index;
+    }
+    if (gibberish_index != NOT_FOUND_INDEX) {
+        gibberish_class = (size_t)gibberish_index;
+    }
+    ask_turn_build(&result->cascade, NULL, 0, crisis_class, gibberish_class, &ask_turn);
+    return clarify_decide(&session->clarify, &probe->table, &ask_turn, session->options->ask_ratio, question);
+}
+
+static void answer_turn(ChatSession *session, const char *typed_text)
+{
+    /* an ask reads the next line into session->line, so the turn keeps its own copy */
+    char text[CHAT_LINE_SIZE];
     const char *texts[1];
     ProbeTurnResult result;
     ProbeStats stats;
     BatchTurn turn;
+    ClarifyQuestion question;
     char error_text[PROBE_ERROR_TEXT_SIZE];
+    FILE *output = session->output;
 
+    strcpy(text, typed_text);
     texts[0] = text;
-    if (!probe_analyse_turns(probe, conversations, options->use_standin, texts, 1, &result, &stats, error_text,
-                             sizeof(error_text))) {
+    if (!probe_analyse_turns(session->probe, &session->conversations, session->options->use_standin, texts, 1,
+                             &result, &stats, error_text, sizeof(error_text))) {
         report_print_system_message(output, error_text);
         return;
     }
-    memset(&turn, 0, sizeof(turn));
-    turn.text = text;
-    turn.tag[0] = '\0';
-    report_print_turn(output, probe, &turn, &result, turn_number);
-    report_print_turn_timing(output, &stats, options->use_standin);
-    capture_turn(options, test_file_path, text, &result, output);
+    remember_turn(session, text, &result);
+    if (session->options->quiet) {
+        print_trace_line(session, &result, &stats);
+    } else {
+        memset(&turn, 0, sizeof(turn));
+        turn.text = (char *)text;
+        turn.tag[0] = '\0';
+        report_print_turn(output, session->probe, &turn, &result, session->turn_number);
+        report_print_turn_timing(output, &stats, session->options->use_standin);
+    }
+    if (turn_should_ask(session, &result, &question)) {
+        ask_about_turn(session, text, &result, &question);
+        return;
+    }
+    capture_turn(session, text, CHAT_TEST_LABEL, &result);
+    print_cascade_answer(session, &result);
+}
+
+static int reset_session(ChatSession *session, char *error_text, size_t error_text_size)
+{
+    probe_conversations_close(&session->conversations);
+    session->has_last_turn = 0;
+    session->reading_count = 0;
+    session->turn_number = 0;
+    return open_session_conversations(session->probe, &session->conversations, error_text, error_text_size);
+}
+
+static int load_clarify_phrases(const Probe *probe, ClarifyTable *clarify, char *error_text, size_t error_text_size)
+{
+    char path[PROBE_PATH_SIZE];
+
+    if (!router_join_path(path, sizeof(path), probe->config.data_directory, CHAT_CLARIFY_FILE_NAME)) {
+        sprintf(error_text, "the clarify file path is too long");
+        return 0;
+    }
+    return clarify_load(path, &probe->table, clarify, error_text, error_text_size);
+}
+
+/* Handles a line that starts the session's commands; returns 1 when it was one
+ * (and sets *leave for :quit). */
+static int handle_command(ChatSession *session, int *leave, int *failed, char *error_text, size_t error_text_size)
+{
+    const char *line = session->line;
+
+    if (strcmp(line, CHAT_COMMAND_QUIT) == 0) {
+        *leave = 1;
+        return 1;
+    }
+    if (strcmp(line, CHAT_COMMAND_HELP) == 0) {
+        print_help(session->output);
+        return 1;
+    }
+    if (strcmp(line, CHAT_COMMAND_NEXT) == 0) {
+        walk_readings(session, 1);
+        return 1;
+    }
+    if (strcmp(line, CHAT_COMMAND_PREV) == 0) {
+        walk_readings(session, -1);
+        return 1;
+    }
+    if (strcmp(line, CHAT_COMMAND_RESET) == 0) {
+        if (!reset_session(session, error_text, error_text_size)) {
+            *failed = 1;
+            *leave = 1;
+            return 1;
+        }
+        report_print_system_message(session->output, "Fresh conversations: every column starts again.");
+        return 1;
+    }
+    if (line[0] == ':') {
+        report_print_system_message(session->output, "Unknown command (try :help). Lines starting with : are never turns.");
+        return 1;
+    }
+    return 0;
 }
 
 int probe_chat_run(const Probe *probe,
@@ -246,19 +584,26 @@ int probe_chat_run(const Probe *probe,
                    char *error_text,
                    size_t error_text_size)
 {
-    ProbeConversations conversations;
-    char test_file_path[PROBE_PATH_SIZE];
-    char line[CHAT_LINE_SIZE];
-    char message[PROBE_PATH_SIZE + 160];
-    size_t turn_number = 0;
+    ChatSession session;
+    char message[PROBE_PATH_SIZE + 260];
+    int leave = 0;
+    int failed = 0;
 
-    test_file_path[0] = '\0';
-    if (!open_session_conversations(probe, &conversations, error_text, error_text_size)) {
+    memset(&session, 0, sizeof(session));
+    session.probe = probe;
+    session.options = options;
+    session.input = input;
+    session.output = output;
+    if (!load_clarify_phrases(probe, &session.clarify, error_text, error_text_size)) {
+        return 0;
+    }
+    if (!open_session_conversations(probe, &session.conversations, error_text, error_text_size)) {
         return 0;
     }
     if (options->save_test_turns
-        && !probe_chat_test_file_path(options, probe->config.script_name, test_file_path, sizeof(test_file_path))) {
-        probe_conversations_close(&conversations);
+        && !probe_chat_test_file_path(options, probe->config.script_name, session.test_file_path,
+                                      sizeof(session.test_file_path))) {
+        probe_conversations_close(&session.conversations);
         sprintf(error_text, "the test file path is too long");
         return 0;
     }
@@ -268,65 +613,34 @@ int probe_chat_run(const Probe *probe,
     }
     if (options->save_test_turns) {
         sprintf(message, "Test capture is on: the turns you type are saved to %.500s as your held-out test turns "
-                         "(label unknown yet; run probe label on it). A turn flagged as a crisis is never saved.",
-                test_file_path);
+                         "(label unknown yet, or the intent you pick when asked; run probe label on it). "
+                         "A turn flagged as a crisis is never saved.",
+                session.test_file_path);
         report_print_system_message(output, message);
         fprintf(output, "\n");
     }
     if (options->show_prompt) {
         print_help(output);
     }
-    for (;;) {
-        size_t length;
-        int line_was_cut = 0;
-
-        if (options->show_prompt) {
-            fputs(CHAT_PROMPT, output);
-            fflush(output);
-        }
-        if (fgets(line, sizeof(line), input) == NULL) {
-            break;
-        }
-        length = strlen(line);
-        if (length > 0 && line[length - 1] != '\n' && !feof(input)) {
-            int character;
-
-            /* the line is longer than the buffer: drop the rest of it */
-            line_was_cut = 1;
-            do {
-                character = fgetc(input);
-            } while (character != '\n' && character != EOF);
-        }
-        probe_chat_clean_line(line);
-        if (line[0] == '\0') {
-            continue;
-        }
-        if (strcmp(line, CHAT_COMMAND_QUIT) == 0) {
-            break;
-        }
-        if (strcmp(line, CHAT_COMMAND_HELP) == 0) {
-            print_help(output);
-            continue;
-        }
-        if (strcmp(line, CHAT_COMMAND_RESET) == 0) {
-            probe_conversations_close(&conversations);
-            if (!open_session_conversations(probe, &conversations, error_text, error_text_size)) {
-                return 0;
+    while (!leave) {
+        if (!session.line_is_ready) {
+            if (!read_session_line(&session)) {
+                break;
             }
-            turn_number = 0;
-            report_print_system_message(output, "Fresh conversations: every column starts again.");
+        }
+        session.line_is_ready = 0;
+        if (session.line[0] == '\0') {
             continue;
         }
-        if (line[0] == ':') {
-            report_print_system_message(output, "Unknown command (try :help). Lines starting with : are never turns.");
+        if (handle_command(&session, &leave, &failed, error_text, error_text_size)) {
             continue;
         }
-        if (line_was_cut) {
+        if (session.line_was_cut) {
             report_print_system_message(output, "That line was too long; it was cut.");
         }
-        turn_number++;
-        answer_turn(probe, options, &conversations, test_file_path, line, turn_number, output);
+        session.turn_number++;
+        answer_turn(&session, session.line);
     }
-    probe_conversations_close(&conversations);
-    return 1;
+    probe_conversations_close(&session.conversations);
+    return failed ? 0 : 1;
 }

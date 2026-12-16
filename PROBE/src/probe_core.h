@@ -207,6 +207,21 @@ int probe_analyse_turns(const Probe *probe,
                         char *error_text,
                         size_t error_text_size);
 
+/* One more reply in the cascade column's conversation, for the reading
+ * intent_name of the turn text (the interactive probe: the answer to an
+ * "A or B" question, or a step through the other readings). No routing model
+ * may be in memory; step 3 may load DistilBERT, which is freed after. Like
+ * every router_reply it advances that conversation: ELIZA's reassembly
+ * cycling and LIMIT, and the intent's reply cycle. */
+int probe_reply_for_reading(const Probe *probe,
+                            ProbeConversations *conversations,
+                            int use_standin,
+                            const char *text,
+                            const char *intent_name,
+                            ReplyResult *result,
+                            char *error_text,
+                            size_t error_text_size);
+
 /* The name of the intent a column answered ("" when it has no reading). */
 const char *probe_column_intent_name(const Probe *probe, const ProbeColumn *column);
 

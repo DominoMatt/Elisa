@@ -138,7 +138,7 @@ answered).
 
 ## probe chat: the interactive probe
 
-    flock ../.model.lock ./probe chat [--script NAME] [--no-standin] [--test]
+    flock ../.model.lock ./probe chat [--script NAME] [--no-standin] [--test] [--quiet]
     flock ../.model.lock ./probe                 # the same: no command means chat
 
 Type a turn, press Enter, see the five columns (ELIZA 1966, MiniLM, e5,
@@ -157,13 +157,68 @@ fixed crisis reply.
   loads nothing (step 3 may load DistilBERT alone, for a word vector not yet in the
   word cache). The session needs the lock for its whole length, so run it as
   `flock ../.model.lock ./probe chat`; other model commands wait until you leave.
-- Commands at the prompt: `:quit` (or end of input), `:reset`, `:help`. Other lines
+- Commands at the prompt: `:quit` (or end of input), `:reset`, `:next`, `:prev`, `:help`. Other lines
   starting with `:` are reported, never answered as turns.
 - Input is read line by line, so it also works piped (`printf 'turn\n:quit\n' |
   flock ../.model.lock ./probe chat`). The `> ` prompt and the help line appear only
   when standard input is a terminal (detected with `isatty` on POSIX systems; on any
   other system the prompt is simply left out).
 - Progress lines are off in chat; each turn's time line replaces them.
+
+### The answer, and --quiet
+
+At the end of each block the cascade column's reply stands out on its own line,
+`ELIZA: <reply>`, so a person can just read the conversation. `--quiet` keeps
+only that: the NOTICE, a one-line trace (`  cascade: family 97.8% [eliza]`, plus
+`(loaded minilm)` when a model had to load), the `ELIZA:` lines, the questions
+below, the walk and the `[system]` messages. The default stays the full
+five-column view.
+
+### Ask when unsure: "DO YOU MEAN X, OR Y?"
+
+When the cascade's top reading probability is less than **1.2 times** the
+second (the ratio rule; `CLARIFY_RATIO_THRESHOLD` in `src/probe_clarify.h`,
+`ProbeChatOptions.ask_ratio`), the end of the block is a question instead of the
+reply: `ELIZA: DO YOU MEAN SOMETHING YOU IMAGINE, OR SOMETHING YOU WANT?`
+The phrases come from `data/clarify.txt` (loaded once; errors read `file:LINE`);
+`none` always goes second. Never asked for a crisis verdict, a pair holding crisis,
+or gibberish as either reading.
+
+The next typed line is the answer, read case-insensitively:
+
+- `1`, `a`, `first`, `the first` picks the first option; `2`, `b`, `second`,
+  `the second` the second. The reply of that reading follows, in the cascade
+  column's conversation: `ELIZA: <reply>`, with its intent, probability and step.
+- A bare `yes`/`no`/`y`/`n` matches neither option: the question is repeated once with
+  the options numbered (`PLEASE ANSWER 1 FOR ..., OR 2 FOR ...`). A second one is a new turn.
+- Anything else, a normal sentence or a command, is no answer: that line is a new
+  turn (or runs as the command) and nothing is picked.
+
+The top reading's reply was already computed for the block, so an asked turn has
+used one reply of the cascade conversation before the picked one (router_reply
+advances the conversation; accepted).
+
+### Walk the readings: `:next` and `:prev`
+
+`:next` / `:prev` show the reply for the next / previous reading of the LAST turn
+(the cascade's ranked readings; crisis is never one of them): intent, probability,
+step, then `ELIZA: <reply>`. The position starts at the reading that answered
+(the top one, or the one picked in an ask); at either end the command says so and
+stays. A crisis turn has no other readings, and says so. Each step calls
+router_reply, so the conversation advances once per step (accepted).
+
+### Measuring the rule: `probe asktune` and `probe askeval`
+
+Neither loads a model. `probe asktune [--epochs N]` sweeps four rules on the
+training set (5-fold cross-validation) and checks marked settings on the test set:
+`undecided`, `top < T`, `gap < G` and `ratio < R`, each with its ask rate, accuracy
+of the answered turns, pair hits (a right label among the two offered) and needless
+asks (the top reading was already right). `probe askeval --rule undecided|top|gap|ratio
+[--value X]` scores one rule on the test set. It decides nothing; the decision (ratio
+1.2) is in ROADMAP.md section 8. Measured for the ratio rule at R = 1.2: about 2%
+of turns asked on train CV, about 1% on the test set (4 of 443 turns), 79% of
+asked pairs holding a right label on train CV (2 of 4 on test); run `./probe asktune` for
+the whole table.
 
 ### --test: your own held-out test turns
 
@@ -186,6 +241,9 @@ The rules:
   vectors keyed by text and are git-ignored.)
 - A turn starting with `#` is not saved (the file format reads it as a comment).
   Tabs typed in a turn become spaces (the format is tab-separated).
+- When a turn was asked about, it is written after the answer, and its label is the
+  intent the person picked (`why<TAB>user<TAB>...`, they named it in their own
+  words; `none` is a real label), else `-`. A new sentence as the answer means `-`.
 - The file is appended to across sessions; every turn is written as soon as it is
   answered, so a stopped session loses nothing.
 
@@ -264,7 +322,9 @@ conversation made is found.
 - `src/probe_summary.[ch]` the counting: accuracy per column and tag, confusions
 - `src/probe_core.[ch]` the engine: open, the four phases, time and RAM
 - `src/probe_report.[ch]` the text of a run
-- `src/probe_chat.[ch]` the interactive probe and the test capture
+- `src/probe_chat.[ch]` the interactive probe, the test capture, the ask and the walk
+- `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
+- `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
 - `src/router_*`, the encoder, `network`, ELIZA files: copied from ROUTER

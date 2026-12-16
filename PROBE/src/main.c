@@ -32,6 +32,7 @@
 #include "router_api.h"
 #include "router_baseline.h"
 #include "router_cache.h"
+#include "probe_ask.h"
 #include "router_cascade.h"
 #include "router_cascade_sim.h"
 #include "router_data.h"
@@ -39,6 +40,7 @@
 #include "router_eval.h"
 #include "probe_batch.h"
 #include "probe_chat.h"
+#include "probe_clarify.h"
 #include "probe_core.h"
 #include "probe_label.h"
 #include "probe_report.h"
@@ -123,7 +125,11 @@ typedef struct {
     int rebuild;                      /* embed: delete the store first */
     int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
     int test_capture;                 /* chat: save the typed turns as held-out test turns */
+    int quiet;                        /* chat: only the notice, ELIZA lines, questions and a trace line */
     double threshold;
+    const char *rule_name;            /* askeval: undecided, top, gap or ratio */
+    double rule_value;                /* askeval: the rule's T, G or R */
+    int has_rule_value;
     const char *texts[MAX_ROUTE_TEXTS];
     size_t text_count;
 } Options;
@@ -140,8 +146,10 @@ static void print_usage(const char *program_name)
     printf("       %s cascade \"text\" [\"text\" ...]\n", program_name);
     printf("       %s cascadetune [--epochs N]\n", program_name);
     printf("       %s cascadeeval\n", program_name);
+    printf("       %s asktune [--epochs N]\n", program_name);
+    printf("       %s askeval --rule undecided|top|gap|ratio [--value X]\n", program_name);
     printf("       %s batch FILE [--script NAME] [--no-standin] [--out FILE]\n", program_name);
-    printf("       %s [chat] [--script NAME] [--no-standin] [--test]\n", program_name);
+    printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
@@ -169,11 +177,18 @@ static void print_usage(const char *program_name)
            CASCADE_CONFIG_EXTENSION);
     printf("  cascadeeval  simulate the cascade on the cached test vectors (no model loaded) and compare it with\n");
     printf("          each model alone and the three-model vote\n");
+    printf("  asktune  measure when to ask \"DO YOU MEAN X, OR Y?\" (no model loaded): for the rules undecided, top < T,\n"
+           "          gap < G and ratio < R, the ask rate, accuracy of the answered turns, pair hits and needless asks\n"
+           "          on the training set (5-fold cross-validation), then the marked settings (about 2%%, 5%%, 10%% asked)\n"
+           "          confirmed on the test set. It decides and writes nothing\n");
+    printf("  askeval  one rule (--rule, with --value for top, gap, ratio) on the test set (no model loaded)\n");
     printf("  batch   run every turn of FILE through ELIZA 1966, minilm, e5, distilbert and the cascade, one model at a\n");
     printf("          time, with the reply of each column, time and peak RAM per model and (when the lines carry\n");
     printf("          labels) accuracy per column and per tag. A line is a text, or labels<TAB>tag<TAB>text\n");
     printf("  chat    the interactive probe (also what plain %s starts): type turns, see all five columns, each\n", program_name);
-    printf("          column one conversation for the whole session. :quit, :reset, :help. Run it, like every\n");
+    printf("          column one conversation for the whole session; the cascade's reply ends each block as \"ELIZA: ...\".\n");
+    printf("          When the top reading is under %.1f times the second it asks \"DO YOU MEAN X, OR Y?\" (answer 1 or 2);\n", CLARIFY_RATIO_THRESHOLD);
+    printf("          :next and :prev walk the other readings of the last turn. :quit, :reset, :help. Run it, like every\n");
     printf("          command that may load a model, as: flock ../.model.lock %s chat\n", program_name);
     printf("  label   for each line \"-<TAB>tag<TAB>text\" of FILE, show the readings of the three models and ask for the\n");
     printf("          label (numbers such as 2 1, 0 and an intent name, or Enter to skip); the file is rewritten safely\n");
@@ -196,6 +211,7 @@ static void print_usage(const char *program_name)
     printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --out FILE         batch: also write the report to FILE\n");
+    printf("  --quiet            chat: show only the notice, the \"ELIZA:\" lines, the questions and a one-line trace\n");
     printf("  --test             chat: save each typed turn (never a crisis turn) to logs/SCRIPT/user_test.txt, held out\n");
     printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
     printf("  --help             show this text\n");
@@ -246,7 +262,7 @@ static int option_needs_value(const char *argument)
 {
     static const char *const NAMES[] = {"--model", "--set", "--data", "--cache", "--heads", "--models",
                                         "--script", "--eliza", "--map", "--epochs", "--threshold", "--matrix",
-                                        "--min-free-mb", "--out"};
+                                        "--min-free-mb", "--out", "--rule", "--value"};
     size_t index;
 
     for (index = 0; index < sizeof(NAMES) / sizeof(NAMES[0]); index++) {
@@ -285,6 +301,17 @@ static int apply_option_value(Options *options, const char *argument, const char
         if (!parse_whole_number(value, MAX_EPOCHS_LIMIT, &options->epochs) || options->epochs == 0) {
             fprintf(stderr, "--epochs expects a whole number from 1 to %lu, found \"%s\"\n",
                     MAX_EPOCHS_LIMIT, value);
+            return 0;
+        }
+    } else if (strcmp(argument, "--rule") == 0) {
+        options->rule_name = value;
+    } else if (strcmp(argument, "--value") == 0) {
+        char *value_end = NULL;
+
+        options->rule_value = strtod(value, &value_end);
+        options->has_rule_value = 1;
+        if (*value_end != '\0' || options->rule_value <= 0.0) {
+            fprintf(stderr, "--value expects a number above 0, found \"%s\"\n", value);
             return 0;
         }
     } else if (strcmp(argument, "--threshold") == 0) {
@@ -339,6 +366,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->no_standin = 1;
         } else if (strcmp(argument, "--test") == 0) {
             options->test_capture = 1;
+        } else if (strcmp(argument, "--quiet") == 0) {
+            options->quiet = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
             fprintf(stderr, "unknown option %s (try --help)\n", argument);
             return -1;
@@ -2912,6 +2941,398 @@ cleanup:
 }
 
 /* ------------------------------------------------------------------ */
+/* asktune and askeval: when to ask "DO YOU MEAN X, OR Y?"              */
+/* ------------------------------------------------------------------ */
+
+/* The sweeps of asktune, one table row per setting. */
+static const double ASK_TOP_GRID[] = {0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95};
+static const double ASK_GAP_GRID[] = {0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.50};
+static const double ASK_RATIO_GRID[] = {1.1, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 10.0};
+#define ASK_GRID_COUNT 8
+#define ASK_SWEPT_RULE_COUNT 3
+#define ASK_SETTING_LABEL_SIZE 32
+#define ASK_NOTE_SIZE 64
+
+static const AskRuleKind ASK_SWEPT_RULES[ASK_SWEPT_RULE_COUNT] = {ASK_RULE_TOP_BELOW, ASK_RULE_GAP_BELOW,
+                                                                  ASK_RULE_RATIO_BELOW};
+
+static const double *ask_grid_for_rule(AskRuleKind kind)
+{
+    if (kind == ASK_RULE_TOP_BELOW) {
+        return ASK_TOP_GRID;
+    }
+    if (kind == ASK_RULE_GAP_BELOW) {
+        return ASK_GAP_GRID;
+    }
+    return ASK_RATIO_GRID;
+}
+
+static const char *ask_rule_title(AskRuleKind kind)
+{
+    if (kind == ASK_RULE_UNDECIDED) {
+        return "(a) ask when the cascade ended undecided (today)";
+    }
+    if (kind == ASK_RULE_TOP_BELOW) {
+        return "(b) ask when the top probability is below T";
+    }
+    if (kind == ASK_RULE_GAP_BELOW) {
+        return "(c) ask when top minus second is below G";
+    }
+    return "(d) ask when top / second is below R";
+}
+
+static void ask_setting_label(const AskRule *rule, char *label, size_t label_size)
+{
+    const char *letter = "T";
+
+    if (rule->kind == ASK_RULE_UNDECIDED) {
+        strncpy(label, "undecided", label_size - 1);
+        label[label_size - 1] = '\0';
+        return;
+    }
+    if (rule->kind == ASK_RULE_GAP_BELOW) {
+        letter = "G";
+    }
+    if (rule->kind == ASK_RULE_RATIO_BELOW) {
+        letter = "R";
+    }
+    sprintf(label, "%s=%.3f", letter, rule->setting);
+}
+
+static void ask_print_rule_row(const AskRule *rule, const AskTurn *turns, size_t turn_count, const char *note)
+{
+    AskStats stats;
+    char label[ASK_SETTING_LABEL_SIZE];
+
+    ask_evaluate(rule, turns, turn_count, &stats);
+    ask_setting_label(rule, label, sizeof(label));
+    ask_print_table_row(stdout, label, &stats, note);
+}
+
+static void ask_print_baseline(const char *set_name, const AskTurn *turns, size_t turn_count)
+{
+    AskRule never_asks;
+    AskStats stats;
+    size_t undecided_count = 0;
+    size_t turn_index;
+
+    never_asks.kind = ASK_RULE_TOP_BELOW;
+    never_asks.setting = 0.0;
+    ask_evaluate(&never_asks, turns, turn_count, &stats);
+    for (turn_index = 0; turn_index < turn_count; turn_index++) {
+        if (turns[turn_index].undecided) {
+            undecided_count = undecided_count + 1;
+        }
+    }
+    printf("%s: %lu turns; never asking, the cascade's answer is right on %.1f%% (%lu); %lu undecided; %lu may never be asked\n",
+           set_name, (unsigned long)turn_count, PERCENT * ask_baseline_accuracy(&stats),
+           (unsigned long)stats.top_correct, (unsigned long)undecided_count, (unsigned long)stats.unaskable_count);
+}
+
+/* The cascade on the cached probabilities of data, then the ask turns of every example. */
+static AskTurn *build_ask_turns(const CascadeConfig *config, const SimData *data, const ExampleSet *set,
+                                int crisis_index, int gibberish_index)
+{
+    CascadeConfig stage_config = *config;
+    CascadeResult *results = (CascadeResult *)malloc((set->count + 1) * sizeof(CascadeResult));
+    AskTurn *turns = (AskTurn *)malloc((set->count + 1) * sizeof(AskTurn));
+    const char **texts = example_text_pointers(set);
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t crisis_class = crisis_index < 0 ? ASK_NO_CLASS : (size_t)crisis_index;
+    size_t gibberish_class = gibberish_index < 0 ? ASK_NO_CLASS : (size_t)gibberish_index;
+    size_t example_index;
+    int simulated;
+
+    if (results == NULL || turns == NULL || texts == NULL) {
+        fprintf(stderr, "out of memory\n");
+        free(results);
+        free(turns);
+        free(texts);
+        return NULL;
+    }
+    stage_config.stage_count = KNOWN_MODEL_COUNT;
+    simulated = cascade_simulate(&stage_config, &data->table, texts, set->count, results, error_text,
+                                 sizeof(error_text));
+    if (!simulated) {
+        fprintf(stderr, "%s\n", error_text);
+        free(results);
+        free(turns);
+        free(texts);
+        return NULL;
+    }
+    for (example_index = 0; example_index < set->count; example_index++) {
+        const Example *example = &set->items[example_index];
+
+        ask_turn_build(&results[example_index], example->intent_indices, example->label_count, crisis_class,
+                       gibberish_class, &turns[example_index]);
+    }
+    free(results);
+    free(texts);
+    return turns;
+}
+
+/* The marked settings of one rule: its three target ask rates, found on the training turns. */
+typedef struct {
+    double settings[ASK_TARGET_COUNT];
+} AskMarks;
+
+static void ask_print_marked_rows(AskRuleKind kind, const AskMarks *marks, const AskTurn *turns, size_t turn_count)
+{
+    size_t target_index;
+
+    for (target_index = 0; target_index < ASK_TARGET_COUNT; target_index++) {
+        AskRule rule;
+        char note[ASK_NOTE_SIZE];
+
+        rule.kind = kind;
+        rule.setting = marks->settings[target_index];
+        sprintf(note, "<- marked: nearest %.0f%% on train", PERCENT * ASK_TARGET_RATES[target_index]);
+        ask_print_rule_row(&rule, turns, turn_count, note);
+    }
+}
+
+/* The train cross-validation data of asktune: every model's out-of-fold probabilities and verdicts. */
+static int fill_out_of_fold(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                            const ExampleSet *train_set, const CrisisTerms *terms, int crisis_index, SimData *data)
+{
+    char error_text[ROUTER_ERROR_TEXT_SIZE];
+    size_t model_index;
+
+    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
+        VectorMatrix matrix;
+        char saved_head_path[PATH_SIZE];
+        double crisis_floor = HEAD_DEFAULT_CRISIS_FLOOR;
+        int tuned;
+
+        if (!load_set_vectors(options, profiles, KNOWN_MODEL_NAMES[model_index], train_set, &matrix)) {
+            return 0;
+        }
+        tuned = tune_out_of_fold_probabilities(table, train_set, matrix.vectors, matrix.dimension,
+                                               (size_t)options->epochs, data->probabilities[model_index], error_text,
+                                               sizeof(error_text));
+        vector_matrix_free(&matrix);
+        if (!tuned) {
+            fprintf(stderr, "%s\n", error_text);
+            return 0;
+        }
+        if (head_path(options, KNOWN_MODEL_NAMES[model_index], saved_head_path, sizeof(saved_head_path))) {
+            crisis_floor = saved_crisis_floor(saved_head_path);
+        }
+        fill_verdicts(data, model_index, train_set, crisis_index, crisis_floor, terms);
+        printf("  %s: held-out probabilities ready\n", KNOWN_MODEL_NAMES[model_index]);
+    }
+    return 1;
+}
+
+/* The test set data of asktune and askeval: each model's saved head on the cached test vectors. */
+static int fill_from_saved_heads(const Options *options, const ProfileTable *profiles, const IntentTable *table,
+                                 const ExampleSet *test_set, const CrisisTerms *terms, int crisis_index,
+                                 SimData *data)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
+        if (!fill_from_head(options, profiles, table, test_set, terms, crisis_index, model_index, data)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int command_asktune(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet train_set;
+    ExampleSet test_set;
+    CrisisTerms crisis_terms;
+    CascadeConfig config;
+    SimData train_data;
+    SimData test_data;
+    AskTurn *train_turns = NULL;
+    AskTurn *test_turns = NULL;
+    AskMarks marks[ASK_SWEPT_RULE_COUNT];
+    AskRule undecided_rule;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    size_t rule_index;
+    size_t grid_index;
+    size_t target_index;
+    int crisis_index;
+    int gibberish_index;
+    int has_terms;
+    int train_loaded = 0;
+    int test_loaded = 0;
+    int succeeded = 0;
+
+    memset(&train_data, 0, sizeof(train_data));
+    memset(&test_data, 0, sizeof(test_data));
+    undecided_rule.kind = ASK_RULE_UNDECIDED;
+    undecided_rule.setting = 0.0;
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    if (!load_intents(options, &table) || !load_cascade_config(options, &config)) {
+        return 1;
+    }
+    if (!load_examples(options, &table, SET_TRAIN, &train_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    train_loaded = 1;
+    if (!load_examples(options, &table, SET_TEST, &test_set, source_path, sizeof(source_path))) {
+        goto cleanup;
+    }
+    test_loaded = 1;
+    crisis_index = intent_table_find(&table, CRISIS_INTENT_NAME);
+    gibberish_index = intent_table_find(&table, ASK_GIBBERISH_INTENT_NAME);
+    if (!sim_data_allocate(&train_data, &table, train_set.count)
+        || !sim_data_allocate(&test_data, &table, test_set.count)) {
+        goto cleanup;
+    }
+
+    printf("ask tuning: %d-fold cross-validation on %lu training examples, %lu epochs per fold (no model loaded)\n",
+           TUNE_FOLD_COUNT, (unsigned long)train_set.count, (unsigned long)options->epochs);
+    printf("the cascade thresholds are the saved ones: confidence %.2f, margin %.2f\n", config.confidence_threshold,
+           config.margin_threshold);
+    if (!fill_out_of_fold(options, &profiles, &table, &train_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                          &train_data)) {
+        goto cleanup;
+    }
+    train_turns = build_ask_turns(&config, &train_data, &train_set, crisis_index, gibberish_index);
+    if (train_turns == NULL) {
+        goto cleanup;
+    }
+    printf("\n=== TRAIN, 5-fold cross-validation (heads trained on the other folds) ===\n");
+    ask_print_baseline("train", train_turns, train_set.count);
+    printf("columns: ask rate = share of turns asked; answered acc. = right among the turns answered without asking;\n"
+           "pair hit = asked turns with a right label among the two offered; needless = asked turns whose top was\n"
+           "already right; effective acc. = (answered right + pair hits) / all turns\n");
+
+    printf("\n%s\n", ask_rule_title(ASK_RULE_UNDECIDED));
+    ask_print_table_header(stdout);
+    ask_print_rule_row(&undecided_rule, train_turns, train_set.count, "");
+
+    for (rule_index = 0; rule_index < ASK_SWEPT_RULE_COUNT; rule_index++) {
+        AskRuleKind kind = ASK_SWEPT_RULES[rule_index];
+        const double *grid = ask_grid_for_rule(kind);
+
+        printf("\n%s\n", ask_rule_title(kind));
+        ask_print_table_header(stdout);
+        for (grid_index = 0; grid_index < ASK_GRID_COUNT; grid_index++) {
+            AskRule rule;
+
+            rule.kind = kind;
+            rule.setting = grid[grid_index];
+            ask_print_rule_row(&rule, train_turns, train_set.count, "");
+        }
+        for (target_index = 0; target_index < ASK_TARGET_COUNT; target_index++) {
+            marks[rule_index].settings[target_index] = ask_find_setting_for_rate(kind, train_turns, train_set.count,
+                                                                                 ASK_TARGET_RATES[target_index]);
+        }
+        ask_print_marked_rows(kind, &marks[rule_index], train_turns, train_set.count);
+    }
+
+    printf("\n=== TEST, the marked settings confirmed (heads trained on the whole training set) ===\n");
+    if (!fill_from_saved_heads(options, &profiles, &table, &test_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                               &test_data)) {
+        goto cleanup;
+    }
+    test_turns = build_ask_turns(&config, &test_data, &test_set, crisis_index, gibberish_index);
+    if (test_turns == NULL) {
+        goto cleanup;
+    }
+    ask_print_baseline("test", test_turns, test_set.count);
+    printf("\n%s\n", ask_rule_title(ASK_RULE_UNDECIDED));
+    ask_print_table_header(stdout);
+    ask_print_rule_row(&undecided_rule, test_turns, test_set.count, "");
+    for (rule_index = 0; rule_index < ASK_SWEPT_RULE_COUNT; rule_index++) {
+        printf("\n%s\n", ask_rule_title(ASK_SWEPT_RULES[rule_index]));
+        ask_print_table_header(stdout);
+        ask_print_marked_rows(ASK_SWEPT_RULES[rule_index], &marks[rule_index], test_turns, test_set.count);
+    }
+    succeeded = 1;
+
+cleanup:
+    free(train_turns);
+    free(test_turns);
+    sim_data_free(&train_data);
+    sim_data_free(&test_data);
+    if (train_loaded) {
+        example_set_free(&train_set);
+    }
+    if (test_loaded) {
+        example_set_free(&test_set);
+    }
+    return succeeded ? 0 : 1;
+}
+
+static int command_askeval(const Options *options)
+{
+    IntentTable table;
+    ProfileTable profiles;
+    ExampleSet test_set;
+    CrisisTerms crisis_terms;
+    CascadeConfig config;
+    SimData data;
+    AskTurn *turns = NULL;
+    AskRule rule;
+    char source_path[SOURCE_PATH_SIZE];
+    char profile_error[PROFILE_ERROR_TEXT_SIZE];
+    int crisis_index;
+    int gibberish_index;
+    int has_terms;
+    int succeeded = 0;
+
+    memset(&data, 0, sizeof(data));
+    if (options->rule_name == NULL || !ask_rule_kind_from_name(options->rule_name, &rule.kind)) {
+        fprintf(stderr, "askeval needs --rule undecided|top|gap|ratio (and --value X for the last three)\n");
+        return 2;
+    }
+    if (rule.kind != ASK_RULE_UNDECIDED && !options->has_rule_value) {
+        fprintf(stderr, "askeval --rule %s needs --value X\n", options->rule_name);
+        return 2;
+    }
+    rule.setting = options->rule_value;
+    if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
+        fprintf(stderr, "%s\n", profile_error);
+        return 1;
+    }
+    has_terms = load_crisis_terms(options, &crisis_terms);
+    if (!load_intents(options, &table) || !load_cascade_config(options, &config)
+        || !load_examples(options, &table, SET_TEST, &test_set, source_path, sizeof(source_path))) {
+        return 1;
+    }
+    crisis_index = intent_table_find(&table, CRISIS_INTENT_NAME);
+    gibberish_index = intent_table_find(&table, ASK_GIBBERISH_INTENT_NAME);
+    if (!sim_data_allocate(&data, &table, test_set.count)) {
+        example_set_free(&test_set);
+        return 1;
+    }
+    if (!fill_from_saved_heads(options, &profiles, &table, &test_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                               &data)) {
+        goto cleanup;
+    }
+    turns = build_ask_turns(&config, &data, &test_set, crisis_index, gibberish_index);
+    if (turns == NULL) {
+        goto cleanup;
+    }
+    printf("ask evaluation on %lu test turns from %s (no model loaded)\n", (unsigned long)test_set.count, source_path);
+    ask_print_baseline("test", turns, test_set.count);
+    printf("\n%s\n", ask_rule_title(rule.kind));
+    ask_print_table_header(stdout);
+    ask_print_rule_row(&rule, turns, test_set.count, "");
+    succeeded = 1;
+
+cleanup:
+    free(turns);
+    sim_data_free(&data);
+    example_set_free(&test_set);
+    return succeeded ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* batch                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -3042,6 +3463,7 @@ static int command_chat(const Options *options)
     chat_options.use_standin = !options->no_standin;
     chat_options.show_prompt = probe_chat_stdin_is_terminal();
     chat_options.save_test_turns = options->test_capture;
+    chat_options.quiet = options->quiet;
     succeeded = probe_chat_run(&probe, &chat_options, stdin, stdout, error_text, sizeof(error_text));
     if (!succeeded) {
         fprintf(stderr, "chat: %s\n", error_text);
@@ -3133,6 +3555,12 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "cascadeeval") == 0) {
         return command_cascadeeval(&options);
     }
+    if (strcmp(options.command, "asktune") == 0) {
+        return command_asktune(&options);
+    }
+    if (strcmp(options.command, "askeval") == 0) {
+        return command_askeval(&options);
+    }
     if (strcmp(options.command, "batch") == 0) {
         return command_batch(&options);
     }
@@ -3142,6 +3570,6 @@ int main(int argc, char **argv)
     if (strcmp(options.command, "label") == 0) {
         return command_label(&options);
     }
-    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, batch, chat or label; try --help)\n", options.command);
+    fprintf(stderr, "unknown command \"%s\" (embed, heads, tune, eval, route, reply, replyeval, cascade, cascadetune, cascadeeval, asktune, askeval, batch, chat or label; try --help)\n", options.command);
     return 2;
 }

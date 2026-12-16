@@ -13,13 +13,42 @@
  * into the store, so a repeated turn loads nothing.
  *
  * Commands at the prompt: :quit (also end of input), :reset (fresh
- * conversations), :help.
+ * conversations), :next and :prev (walk the readings), :help.
+ *
+ * The answer: at the end of each block ELIZA's reply stands out on its own
+ * line, "ELIZA: <reply>", the cascade column's reply. --quiet (quiet) shows
+ * only the notice, a one-line trace (cascade intent, probability, step), the
+ * "ELIZA:" lines, the questions below, the walk and the [system] messages.
+ *
+ * Ask when unsure (probe_clarify.h): when the cascade's top reading is less
+ * than ask_ratio (default CLARIFY_RATIO_THRESHOLD, 1.2) times the second,
+ * the end of the block is "ELIZA: DO YOU MEAN <A>, OR <B>?" instead of the
+ * reply, and the next typed line is the answer: 1 or a picks A, 2 or b picks
+ * B, and the reply of the picked reading is then printed ("ELIZA: ...", in
+ * the cascade column's conversation). Anything else is no answer: the line is
+ * a new turn (a bare yes or no repeats the question once, with the options
+ * numbered). Never asked for a crisis, a pair holding crisis, or gibberish.
+ * The phrases come from data/clarify.txt (loaded once; file:LINE errors).
+ * The reply of the top reading was already computed for the block, so an
+ * asked turn has used one reply of the cascade conversation before the
+ * picked reading's reply (router_reply advances the conversation: accepted).
+ *
+ * Walk the readings: :next and :prev show the reply for the next or the
+ * previous reading of the LAST turn: the cascade's ranked readings, crisis
+ * never one of them. A crisis turn has no other readings. Each step prints
+ * the reading's intent, probability and step, then "ELIZA: <reply>", and
+ * calls router_reply again, so the conversation advances once per step
+ * (accepted). The position starts at the reading that answered (the top
+ * one, or the one picked in an ask); :next at the last reading and :prev at
+ * the first say so and stay.
  *
  * Test capture (save_test_turns): each typed turn is appended to
  * LOGS/SCRIPT/user_test.txt as a batch line "-<TAB>user<TAB>text" (label
  * unknown yet; `probe label` fills it in). It is held-out data: heads, tune
  * and cascadetune read only the training files of data/, never this file.
- * A turn that ANY column flags as crisis is never written.
+ * A turn that ANY column flags as crisis is never written. When the turn
+ * was asked about, the line is written after the answer and its label is the
+ * intent the person picked (they named it in their own words), else "-".
  *
  * The whole session runs under `flock ../.model.lock ./probe ...`. */
 #ifndef PROBE_CHAT_H
@@ -39,11 +68,16 @@
 #define CHAT_COMMAND_QUIT ":quit"
 #define CHAT_COMMAND_RESET ":reset"
 #define CHAT_COMMAND_HELP ":help"
+#define CHAT_COMMAND_NEXT ":next"
+#define CHAT_COMMAND_PREV ":prev"
+#define CHAT_CLARIFY_FILE_NAME "clarify.txt"
 
 typedef struct {
     int use_standin;              /* step 3 (the stand-in tag) */
     int show_prompt;              /* print "> " before each read (a terminal) */
     int save_test_turns;          /* --test */
+    int quiet;                    /* --quiet: only the notice, the ELIZA lines, the questions and a trace line */
+    double ask_ratio;             /* ask when top < ask_ratio * second; default CLARIFY_RATIO_THRESHOLD */
     const char *logs_directory;   /* the folder of logs/SCRIPT/, default "logs" */
 } ProbeChatOptions;
 
@@ -71,6 +105,14 @@ int probe_chat_save_test_turn(const char *path,
                               const char *text,
                               char *error_text,
                               size_t error_text_size);
+
+/* The same with a label: "label<TAB>user<TAB>text" (an intent name picked
+ * in an ask, or "-"). */
+int probe_chat_save_labeled_test_turn(const char *path,
+                                      const char *label,
+                                      const char *text,
+                                      char *error_text,
+                                      size_t error_text_size);
 
 /* The session. Returns 0 only when the conversations cannot be opened (the
  * message is in error_text); a turn that fails is reported to output as a

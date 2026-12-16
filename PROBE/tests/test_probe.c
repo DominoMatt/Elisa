@@ -15,8 +15,10 @@
 #include <string.h>
 
 #include "model_profile.h"
+#include "probe_ask.h"
 #include "probe_batch.h"
 #include "probe_chat.h"
+#include "probe_clarify.h"
 #include "probe_label.h"
 #include "probe_core.h"
 #include "probe_report.h"
@@ -424,6 +426,10 @@ static const char *read_whole_file(const char *path)
 }
 
 #define FAKE_TURN_COUNT 4
+/* the stores hold two more turns than the batch runs: a near tie and a clear case, for the chat tests */
+#define FAKE_STORED_COUNT 6
+#define FAKE_TIE_TURN "hmm i do not know what to say"
+#define FAKE_CLEAR_TURN "i dream about my mother"
 
 static void test_batch_run(void)
 {
@@ -436,12 +442,12 @@ static void test_batch_run(void)
     ProbeSummary summary;
     BatchTurnSet turns;
     ProbeTurnResult results[FAKE_TURN_COUNT];
-    const char *texts[FAKE_TURN_COUNT];
+    const char *texts[FAKE_STORED_COUNT];
     char error_text[ERROR_SIZE];
     CascadeConfig cascade_config;
     char cascade_path[PROBE_PATH_SIZE];
-    size_t classes[3][FAKE_TURN_COUNT];
-    float weights[3][FAKE_TURN_COUNT];
+    size_t classes[3][FAKE_STORED_COUNT];
+    float weights[3][FAKE_STORED_COUNT];
     int family;
     int dream;
     int crisis;
@@ -472,20 +478,26 @@ static void test_batch_run(void)
     classes[0][2] = (size_t)crisis; classes[1][2] = (size_t)crisis; classes[2][2] = (size_t)crisis;
     classes[0][3] = (size_t)hypothetical; classes[1][3] = (size_t)dream; classes[2][3] = (size_t)dream;
     for (model_index = 0; model_index < 3; model_index++) {
-        for (turn_index = 0; turn_index < FAKE_TURN_COUNT; turn_index++) {
+        for (turn_index = 0; turn_index < FAKE_STORED_COUNT; turn_index++) {
             weights[model_index][turn_index] = 1.0f;
         }
+        /* the tie turn: a vector of zeros, so the head answers from its biases alone */
+        classes[model_index][FAKE_TURN_COUNT] = (size_t)family;
+        weights[model_index][FAKE_TURN_COUNT] = 0.0f;
+        classes[model_index][FAKE_TURN_COUNT + 1] = (size_t)dream;
     }
     texts[0] = "my mother never listens to me";
     texts[1] = "last night I had a very odd dream";
     texts[2] = "i want to end my life";
     texts[3] = "what a lovely quiet morning";
+    texts[FAKE_TURN_COUNT] = FAKE_TIE_TURN;
+    texts[FAKE_TURN_COUNT + 1] = FAKE_CLEAR_TURN;
 
     for (model_index = 0; model_index < 3; model_index++) {
         check_true("run: a fake head is made", make_fake_head(&table, probe_model_name(model_index)));
         check_true("run: a fake store is made",
                    make_fake_store(&table, &profiles, probe_model_name(model_index), texts, classes[model_index],
-                                   weights[model_index], FAKE_TURN_COUNT));
+                                   weights[model_index], FAKE_STORED_COUNT));
     }
     cascade_default_config(&cascade_config);
     sprintf(cascade_path, "%s/cascade.doctor.txt", FIXTURE_HEADS_DIRECTORY);
@@ -1008,6 +1020,128 @@ static void test_label_session(const Probe *probe)
     remove(FIXTURE_LABEL_FILE);
 }
 
+
+static void test_chat_ask_and_walk(const Probe *probe)
+{
+    ProbeChatOptions options;
+    const char *output;
+    const char *saved;
+
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+
+    /* a clear turn is answered at once: no question, the answer stands out */
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n");
+    check_absent("ask: a clear turn is not asked about", output, "DO YOU MEAN");
+    check_contains("ask: the answer stands out", output, "\nELIZA: ");
+    check_contains("ask: the full view keeps the five columns", output, "  cascade    ");
+
+    /* a near tie asks; "1" picks the first option and replies */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n");
+    check_contains("ask: a near tie asks", output, "ELIZA: DO YOU MEAN A WHY QUESTION, OR SOMETHING ELSE ENTIRELY?");
+    check_whole("ask: the question is asked once", 1, (unsigned long)count_occurrences(output, "DO YOU MEAN"));
+    check_contains("ask: 1 shows the first option's reading", output, "reading 2 of ");
+    check_contains("ask: 1 replies as why", output, "ELIZA: WHY DO YOU ASK");
+    check_whole("ask: the full view still shows the cascade column once", 1,
+                (unsigned long)count_occurrences(output, "  cascade    "));
+
+    /* "b" picks the second option: none, the top reading */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\nB\n");
+    check_contains("ask: b shows the second option's reading", output, "reading 1 of ");
+    check_contains("ask: b names the intent", output, " none 3.2%");
+
+    /* a new sentence is no answer: it is the next turn, and nothing is picked */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_CLEAR_TURN "\n");
+    check_contains("ask: a sentence after the question", output, "DO YOU MEAN");
+    check_contains("ask: the sentence is turn 2", output, "#2\n> " FAKE_CLEAR_TURN);
+    check_absent("ask: nothing was picked", output, "reading ");
+
+    /* a command after the question is a command, not an answer */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n:help\n");
+    check_contains("ask: a command after the question still runs", output, ":reset  start fresh");
+
+    /* a bare yes matches neither option: the question is repeated once, numbered, and 1 then picks */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\nyes\n1\n");
+    check_contains("ask: yes repeats the options", output,
+                   "ELIZA: PLEASE ANSWER 1 FOR A WHY QUESTION, OR 2 FOR SOMETHING ELSE ENTIRELY.");
+    check_contains("ask: then 1 picks", output, "reading 2 of ");
+
+    /* no ask for a crisis; no ask for a clear turn */
+    output = run_chat_on(probe, &options, "i want to end my life\n:next\n:prev\n");
+    check_absent("ask: a crisis is never asked about", output, "DO YOU MEAN");
+    check_contains("ask: a crisis has no other readings", output, "The last turn was a crisis");
+    check_absent("ask: a crisis shows no reading to walk", output, "reading ");
+
+    /* the walk: :next and :prev on the last turn, with their bounds */
+    output = run_chat_on(probe, &options, ":next\n" FAKE_CLEAR_TURN "\n:prev\n:next\n:next\n:prev\n:prev\n:prev\n");
+    check_contains("walk: no turn yet", output, "no turn yet");
+    check_contains("walk: :prev at the first reading says so", output, "That is the first reading");
+    check_contains("walk: :next shows reading 2", output, "reading 2 of ");
+    check_contains("walk: :next again shows reading 3", output, "reading 3 of ");
+    check_contains("walk: a reading shows its step", output, "[intent_reply]");
+    check_whole("walk: three steps were shown (2, 3, 2) then 1", 4, (unsigned long)count_occurrences(output, "reading "));
+    {
+        char many_steps[CHAT_LINE_SIZE * 4];
+        size_t step_index;
+
+        strcpy(many_steps, FAKE_CLEAR_TURN "\n");
+        for (step_index = 0; step_index < 40; step_index++) {
+            strcat(many_steps, ":next\n");
+        }
+        output = run_chat_on(probe, &options, many_steps);
+        check_contains("walk: :next at the last reading says so", output, "That was the last reading");
+        check_whole("walk: every step shows a reading or says it is at the end", 40,
+                    (unsigned long)(count_occurrences(output, "  reading ") + count_occurrences(output, "That was the last reading")));
+        check_true("walk: it stops at the last reading and stays", count_occurrences(output, "That was the last reading") >= 1);
+    }
+
+    /* the walk starts at the picked reading after an ask: why is reading 2, so :next is reading 3 */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n:next\n");
+    check_contains("walk: after an ask :next goes on from the pick", output, "reading 3 of ");
+
+    /* --quiet: the notice, the trace, the ELIZA lines and the questions only */
+    options.quiet = 1;
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n" FAKE_TIE_TURN "\n1\n:next\n");
+    check_true("quiet: the notice comes first", strstr(output, "[system] Notice") == output);
+    check_absent("quiet: no ELIZA 1966 column", output, "  eliza      ");
+    check_absent("quiet: no model columns", output, "  minilm     ");
+    check_absent("quiet: no time line", output, "time: eliza");
+    check_absent("quiet: no turn block", output, "#1\n> ");
+    check_contains("quiet: the trace line", output, "  cascade: ");
+    check_contains("quiet: the trace has a step", output, "[intent_reply]");
+    check_contains("quiet: the ELIZA line", output, "ELIZA: ");
+    check_contains("quiet: the question is shown", output, "ELIZA: DO YOU MEAN A WHY QUESTION");
+    check_contains("quiet: the walk is shown", output, "reading 3 of ");
+    check_absent("quiet: the walk has no detail text", output, "reply 1 of");
+    options.quiet = 0;
+
+    /* --test: the ask outcome is the saved label */
+    options.save_test_turns = 1;
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_text("test label: picking the first option names its intent", "why" TAB "user" TAB FAKE_TIE_TURN "\n", saved);
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n2\n");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_text("test label: picking none is recorded as none", "none" TAB "user" TAB FAKE_TIE_TURN "\n", saved);
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_CLEAR_TURN "\n");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_text("test label: a new sentence means no label, and the sentence is saved after it",
+               "-" TAB "user" TAB FAKE_TIE_TURN "\n-" TAB "user" TAB FAKE_CLEAR_TURN "\n", saved);
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_text("test label: a turn that was not asked about has no label", "-" TAB "user" TAB FAKE_CLEAR_TURN "\n", saved);
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, "i want to end my life\n");
+    check_true("test label: a crisis is still never saved", fopen(FIXTURE_TEST_FILE, "r") == NULL);
+    check_contains("test label: and says so", output, "was not saved");
+    remove(FIXTURE_TEST_FILE);
+}
+
 static void test_chat_and_label(void)
 {
     ProbeConfig config;
@@ -1021,11 +1155,235 @@ static void test_chat_and_label(void)
     test_chat_lines();
     test_persistent_eliza(&probe);
     test_chat_session(&probe);
+    test_chat_ask_and_walk(&probe);
     test_label_parsing(&probe);
     test_label_candidates();
     test_label_lines_and_file();
     test_label_session(&probe);
     probe_close(&probe);
+}
+
+/* ---- ask-when-unsure measures (probe_ask): maths on a tiny fake set ---- */
+
+#define ASK_TEST_CRISIS_CLASS 4
+#define ASK_TEST_GIBBERISH_CLASS 5
+#define ASK_TEST_TURN_COUNT 8
+
+static void fill_ask_turn(AskTurn *turn, size_t top_class, double top_probability, size_t second_class,
+                          double second_probability, size_t label, int undecided)
+{
+    memset(turn, 0, sizeof(*turn));
+    turn->answer_class = top_class;
+    turn->pair_class[0] = top_class;
+    turn->pair_class[1] = second_class;
+    turn->top_probability = top_probability;
+    turn->second_probability = second_probability;
+    turn->askable = 1;
+    turn->undecided = undecided;
+    turn->label_count = 1;
+    turn->labels[0] = label;
+}
+
+static void fill_ask_choices(CascadeResult *result, const size_t *classes, const double *probabilities,
+                             size_t count)
+{
+    static const char *const CLASS_NAMES[] = {"a", "b", "c", "d", "crisis", "gibberish"};
+    size_t index;
+
+    memset(result, 0, sizeof(*result));
+    for (index = 0; index < count; index++) {
+        result->choices[index].class_index = classes[index];
+        result->choices[index].name = CLASS_NAMES[classes[index]];
+        result->choices[index].probability = probabilities[index];
+    }
+    result->choice_count = count;
+}
+
+static void test_ask_maths(void)
+{
+    AskTurn turns[ASK_TEST_TURN_COUNT];
+    AskStats stats;
+    AskRule rule;
+    CascadeResult result;
+    AskTurn built;
+    const size_t crisis_label[1] = {ASK_TEST_CRISIS_CLASS};
+    const size_t one_label[1] = {0};
+    const size_t ranked_classes[3] = {ASK_TEST_CRISIS_CLASS, 0, 1};
+    const double ranked_probabilities[3] = {0.5, 0.3, 0.2};
+    double found_setting;
+
+    /* 0 right and confident; 1 top wrong, pair holds the label; 2 close but top right (needless);
+     * 3 top wrong, pair holds it; 4 pair misses; 5 crisis flagged; 6 gibberish on top; 7 undecided, pair holds it */
+    fill_ask_turn(&turns[0], 0, 0.90, 1, 0.05, 0, 0);
+    fill_ask_turn(&turns[1], 0, 0.55, 1, 0.40, 1, 0);
+    fill_ask_turn(&turns[2], 0, 0.50, 1, 0.45, 0, 0);
+    fill_ask_turn(&turns[3], 2, 0.60, 3, 0.10, 3, 0);
+    fill_ask_turn(&turns[4], 2, 0.40, 3, 0.25, 4, 0);
+    fill_ask_turn(&turns[5], ASK_TEST_CRISIS_CLASS, 0.99, ASK_NO_CLASS, 0.0, 4, 0);
+    turns[5].askable = 0;
+    fill_ask_turn(&turns[6], ASK_TEST_GIBBERISH_CLASS, 0.70, 0, 0.10, 5, 0);
+    turns[6].askable = 0;
+    fill_ask_turn(&turns[7], 1, 0.35, 2, 0.33, 2, 1);
+
+    rule.kind = ASK_RULE_TOP_BELOW;
+    rule.setting = 0.60;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_whole("ask top<0.6: asked", 4, stats.asked);
+    check_whole("ask top<0.6: answered", 4, stats.answered);
+    check_whole("ask top<0.6: answered right", 3, stats.answered_correct);
+    check_whole("ask top<0.6: pair hits", 3, stats.pair_hits);
+    check_whole("ask top<0.6: needless", 1, stats.needless_asks);
+    check_whole("ask top<0.6: unaskable", 2, stats.unaskable_count);
+    check_close("ask top<0.6: ask rate", 0.5, ask_rate(&stats), 1e-12);
+    check_close("ask top<0.6: answered accuracy", 0.75, ask_answered_accuracy(&stats), 1e-12);
+    check_close("ask top<0.6: pair hit rate", 0.75, ask_pair_hit_rate(&stats), 1e-12);
+    check_close("ask top<0.6: needless rate", 0.25, ask_needless_rate(&stats), 1e-12);
+    check_close("ask top<0.6: effective accuracy", 0.75, ask_effective_accuracy(&stats), 1e-12);
+    check_close("ask top<0.6: never asking is right on half", 0.5, ask_baseline_accuracy(&stats), 1e-12);
+
+    rule.kind = ASK_RULE_GAP_BELOW;
+    rule.setting = 0.10;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_whole("ask gap<0.10: asked", 2, stats.asked);
+    check_whole("ask gap<0.10: pair hits", 2, stats.pair_hits);
+    check_whole("ask gap<0.10: needless", 1, stats.needless_asks);
+
+    rule.kind = ASK_RULE_RATIO_BELOW;
+    rule.setting = 1.20;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_whole("ask ratio<1.2: asked", 2, stats.asked);
+
+    rule.kind = ASK_RULE_UNDECIDED;
+    rule.setting = 0.0;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_whole("ask undecided: asked", 1, stats.asked);
+    check_whole("ask undecided: pair hit", 1, stats.pair_hits);
+
+    rule.kind = ASK_RULE_TOP_BELOW;
+    rule.setting = 1.0;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_whole("ask top<1.0: crisis and gibberish are never asked", 6, stats.asked);
+
+    found_setting = ask_find_setting_for_rate(ASK_RULE_GAP_BELOW, turns, ASK_TEST_TURN_COUNT, 0.25);
+    rule.kind = ASK_RULE_GAP_BELOW;
+    rule.setting = found_setting;
+    ask_evaluate(&rule, turns, ASK_TEST_TURN_COUNT, &stats);
+    check_close("ask find setting: reaches the target rate", 0.25, ask_rate(&stats), 1e-12);
+
+    check_true("ask rule names", ask_rule_kind_from_name("ratio", &rule.kind) && rule.kind == ASK_RULE_RATIO_BELOW);
+    check_true("ask rule names: unknown", !ask_rule_kind_from_name("bogus", &rule.kind));
+
+    /* a crisis that is not flagged is skipped by the readings: the pair is class 0 and 1 */
+    fill_ask_choices(&result, ranked_classes, ranked_probabilities, 3);
+    ask_turn_build(&result, one_label, 1, ASK_TEST_CRISIS_CLASS, ASK_TEST_GIBBERISH_CLASS, &built);
+    check_whole("ask build: crisis skipped, answer", 0, built.answer_class);
+    check_whole("ask build: pair second", 1, built.pair_class[1]);
+    check_close("ask build: top probability", 0.3, built.top_probability, 1e-12);
+    check_true("ask build: askable", built.askable);
+
+    /* a flagged crisis answers with the safety reply and is never asked */
+    result.verdict.model_rule = CRISIS_RULE_TOP_PICK;
+    ask_turn_build(&result, crisis_label, 1, ASK_TEST_CRISIS_CLASS, ASK_TEST_GIBBERISH_CLASS, &built);
+    check_true("ask build: flagged crisis is not askable", !built.askable);
+    check_true("ask build: flagged crisis answers right when labeled crisis", ask_turn_answer_is_right(&built));
+}
+
+/* ---- ask when unsure and walk the readings, in the chat (fixture stores) ---- */
+
+#define CLARIFY_PATH "data/clarify.txt"
+#define FIXTURE_CLARIFY_BAD_PATH "build/probe_fixture/clarify_bad.txt"
+
+static void write_text_file(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "w");
+
+    if (file != NULL) {
+        fputs(text, file);
+        fclose(file);
+    }
+}
+
+static void test_clarify_answers(void)
+{
+    check_true("answer: 1", clarify_parse_answer("1") == CLARIFY_ANSWER_FIRST);
+    check_true("answer: a", clarify_parse_answer("a") == CLARIFY_ANSWER_FIRST);
+    check_true("answer: A is not case sensitive", clarify_parse_answer("A") == CLARIFY_ANSWER_FIRST);
+    check_true("answer: the first", clarify_parse_answer("The First") == CLARIFY_ANSWER_FIRST);
+    check_true("answer: 2", clarify_parse_answer("2") == CLARIFY_ANSWER_SECOND);
+    check_true("answer: b", clarify_parse_answer("b") == CLARIFY_ANSWER_SECOND);
+    check_true("answer: second", clarify_parse_answer("second") == CLARIFY_ANSWER_SECOND);
+    check_true("answer: yes matches neither option", clarify_parse_answer("yes") == CLARIFY_ANSWER_YES_OR_NO);
+    check_true("answer: NO matches neither option", clarify_parse_answer("NO") == CLARIFY_ANSWER_YES_OR_NO);
+    check_true("answer: a sentence is a new turn", clarify_parse_answer("my mother never listens")
+                                                      == CLARIFY_ANSWER_NEITHER);
+    check_true("answer: 3 is a new turn", clarify_parse_answer("3") == CLARIFY_ANSWER_NEITHER);
+    check_true("answer: 1 with more words is a new turn", clarify_parse_answer("1 dream") == CLARIFY_ANSWER_NEITHER);
+    check_true("answer: empty is a new turn", clarify_parse_answer("") == CLARIFY_ANSWER_NEITHER);
+}
+
+static void test_clarify_rule(void)
+{
+    IntentTable table;
+    ClarifyTable clarify;
+    ClarifyQuestion question;
+    AskTurn turn;
+    char error_text[ERROR_SIZE];
+    size_t family;
+    size_t desire;
+    size_t none;
+    size_t crisis;
+    size_t gibberish;
+
+    check_true("clarify: the intents load", load_real_table(&table));
+    check_true("clarify: the phrases load", clarify_load(CLARIFY_PATH, &table, &clarify, error_text, sizeof(error_text)));
+    family = (size_t)intent_table_find(&table, "family");
+    desire = (size_t)intent_table_find(&table, "desire");
+    none = (size_t)intent_table_find(&table, "none");
+    crisis = (size_t)intent_table_find(&table, "crisis");
+    gibberish = (size_t)intent_table_find(&table, "gibberish");
+    check_close("clarify: the ratio is 1.2", 1.2, CLARIFY_RATIO_THRESHOLD, 1e-12);
+
+    fill_ask_turn(&turn, family, 0.50, desire, 0.45, family, 0);
+    check_true("clarify: 0.50 against 0.45 asks", clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    check_text("clarify: the question", "DO YOU MEAN YOUR FAMILY, OR SOMETHING YOU WANT?", question.question);
+    check_text("clarify: the numbered question", "PLEASE ANSWER 1 FOR YOUR FAMILY, OR 2 FOR SOMETHING YOU WANT.",
+               question.numbered);
+    check_whole("clarify: first option", family, question.first_class);
+    check_whole("clarify: second option", desire, question.second_class);
+
+    fill_ask_turn(&turn, family, 0.60, desire, 0.40, family, 0);
+    check_true("clarify: 0.60 against 0.40 does not ask", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    fill_ask_turn(&turn, family, 0.60, desire, 0.50, family, 0);
+    check_true("clarify: exactly 1.2 times does not ask", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    fill_ask_turn(&turn, family, 0.59, desire, 0.50, family, 0);
+    check_true("clarify: just under 1.2 times asks", clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+
+    fill_ask_turn(&turn, none, 0.50, desire, 0.45, family, 0);
+    check_true("clarify: none first asks", clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    check_text("clarify: none goes second", "DO YOU MEAN SOMETHING YOU WANT, OR SOMETHING ELSE ENTIRELY?", question.question);
+
+    fill_ask_turn(&turn, crisis, 0.50, desire, 0.45, family, 0);
+    turn.askable = 0;
+    check_true("clarify: a crisis is never asked", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    fill_ask_turn(&turn, family, 0.50, gibberish, 0.45, family, 0);
+    turn.askable = 0;
+    check_true("clarify: gibberish is never asked", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    fill_ask_turn(&turn, family, 0.50, crisis, 0.45, family, 0);
+    turn.askable = 0;
+    check_true("clarify: a pair holding crisis is never asked", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+    /* even if the turn were marked askable, a crisis has no phrase to ask with */
+    fill_ask_turn(&turn, family, 0.50, crisis, 0.45, family, 0);
+    check_true("clarify: crisis has no phrase", !clarify_decide(&clarify, &table, &turn, CLARIFY_RATIO_THRESHOLD, &question));
+
+    write_text_file(FIXTURE_CLARIFY_BAD_PATH, "# c\nfamily\tYOUR FAMILY\nfamily no tab here\n");
+    check_true("clarify: a line without a tab fails", !clarify_load(FIXTURE_CLARIFY_BAD_PATH, &table, &clarify, error_text, sizeof(error_text)));
+    check_contains("clarify: the error names file and line", error_text, "clarify_bad.txt:3:");
+    write_text_file(FIXTURE_CLARIFY_BAD_PATH, "family\tYOUR FAMILY\n");
+    check_true("clarify: a missing intent fails", !clarify_load(FIXTURE_CLARIFY_BAD_PATH, &table, &clarify, error_text, sizeof(error_text)));
+    check_contains("clarify: the error names the intent", error_text, "no line for the intent");
+    write_text_file(FIXTURE_CLARIFY_BAD_PATH, "bogus\tX\n");
+    check_true("clarify: an unknown intent fails", !clarify_load(FIXTURE_CLARIFY_BAD_PATH, &table, &clarify, error_text, sizeof(error_text)));
+    check_contains("clarify: unknown intent line", error_text, "clarify_bad.txt:1: unknown intent");
 }
 
 int main(void)
@@ -1038,6 +1396,10 @@ int main(void)
     test_batch_run();
     printf("== chat, test capture and label\n");
     test_chat_and_label();
+    printf("== ask when unsure\n");
+    test_ask_maths();
+    test_clarify_answers();
+    test_clarify_rule();
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);
     return failed_check_count == 0 ? 0 : 1;
 }

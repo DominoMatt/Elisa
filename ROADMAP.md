@@ -204,6 +204,11 @@ what's best where.
   `PROBE/logs/doctor/` (git-ignored). Crisis is never offered or logged; a
   fixed hash-chosen share goes to a held-out file. GATE trains on these
   logs; FRANKENSTEIN copies the mode later.
+- **When to ask "DO YOU MEAN X, OR Y?"** (user, 2026-12-16): ask when the
+  cascade's top reading is less than 1.2 times the second (ratio rule,
+  measured by `probe asktune`: about 2% of turns on train CV, about 1% on
+  test; 79% of asked pairs hold a right label). Never for crisis, a pair
+  holding crisis, or gibberish. Otherwise the person walks the readings.
 
 ### 9. GATE/: the learned gate
 
