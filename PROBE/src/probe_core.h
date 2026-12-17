@@ -13,20 +13,20 @@
  *   3. CASCADE   the cascade's verdict from the three answers already
  *                computed (as `probe cascadeeval` simulates it): which models
  *                it used, why it stopped, its reading, undecided or not.
- *   4. REPLIES   after every routing model is freed: one conversation
- *                (ReplyContext) per model column and one for the cascade, so
- *                each column's reassembly cycling is independent. Each column
- *                answers its top reading with router_reply, step 3 on unless
- *                use_standin is 0 (step 3 may load DistilBERT, the only model
- *                in memory then). A column whose verdict is crisis gets the
- *                one fixed crisis reply and nothing else. The cascade column
- *                follows the models: when the cascade stopped on one model
- *                (confident or agree), its reply IS that model column's reply
- *                (same text, step and reply number, from that model's
- *                conversation; the cascade's own conversation does not
- *                advance). Only an undecided turn (averaged readings) is
- *                answered in the cascade's own conversation; a crisis is the
- *                fixed reply.
+ *   4. REPLIES   after every routing model is freed: ONE conversation
+ *                (the spoken ReplyContext) for the whole session. Each
+ *                model column's reply is a PREVIEW: what that model's
+ *                reading would say from where the conversation stands, made
+ *                and then taken back (the conversation is restored), so a
+ *                preview advances nothing. The cascade column is the reply
+ *                actually given: its reading's reply is made last and kept,
+ *                so the conversation advances once per turn, by the reply
+ *                shown. When the cascade stopped on a model, that model's
+ *                column shows the same reply (same text, step, reply
+ *                number), because both come from the same state. Step 3 on
+ *                unless use_standin is 0 (it may load DistilBERT, the only
+ *                model in memory then). A column whose verdict is crisis
+ *                gets the one fixed crisis reply and nothing else.
  *
  * probe_analyse_turns runs all four phases for any number of turns: a batch
  * file passes them all, the interactive probe passes one typed turn at a
@@ -52,7 +52,6 @@
 
 #define PROBE_ERROR_TEXT_SIZE 480
 #define PROBE_PATH_SIZE 512
-#define PROBE_REPLY_COLUMN_COUNT 4   /* the three models and the cascade */
 
 typedef struct {
     const char *data_directory;      /* holds guard/ and the script's folder, default "data" */
@@ -142,14 +141,16 @@ typedef struct {
     ProbeReplyStats replies;
 } ProbeStats;
 
-/* One conversation per column that answers with replies. */
+/* ONE conversation with ELIZA for the whole session: the spoken one. Every
+ * column's reply is a preview made from where this conversation stands; only
+ * the reply shown (the cascade column's) advances it. */
 typedef struct {
-    ReplyContext contexts[PROBE_REPLY_COLUMN_COUNT];   /* index = column - 1 */
+    ReplyContext spoken;
     ElizaEngine *eliza_engine;   /* NULL: the ELIZA column uses a fresh engine per turn (a batch) */
     int is_open;
 } ProbeConversations;
 
-/* Builds the four conversations (loads no model). */
+/* Builds the spoken conversation (loads no model). */
 int probe_conversations_open(const Probe *probe,
                              ProbeConversations *conversations,
                              char *error_text,
@@ -167,15 +168,15 @@ int probe_conversations_enable_persistent_eliza(const Probe *probe,
 void probe_conversations_close(ProbeConversations *conversations);
 
 /* A copy of what a turn changes in the conversations: the ELIZA 1966 engine
- * (when the session has one), and for each reply conversation its ELIZA and
+ * (when the session has one), and for the spoken conversation its ELIZA and
  * guard-script engines (reassembly cycling, LIMIT, MEMORY) and the reply
  * rotation of every intent. Lets the interactive probe take a reply back. */
 typedef struct {
     int is_saved;
     ElizaState *plain_engine;                                         /* NULL: no persistent ELIZA 1966 */
-    ElizaState *reply_engines[PROBE_REPLY_COLUMN_COUNT];
-    ElizaState *guard_engines[PROBE_REPLY_COLUMN_COUNT];
-    size_t next_index[PROBE_REPLY_COLUMN_COUNT][ROUTER_MAX_INTENTS];
+    ElizaState *reply_engine;
+    ElizaState *guard_engine;
+    size_t next_index[ROUTER_MAX_INTENTS];
 } ProbeConversationState;
 
 /* Copies the state of every conversation. Returns 0 when memory runs out
@@ -185,10 +186,8 @@ int probe_conversations_save_state(const ProbeConversations *conversations, Prob
 /* Puts every conversation, the ELIZA 1966 one too, back as the state holds it. */
 void probe_conversations_restore_state(ProbeConversations *conversations, const ProbeConversationState *state);
 
-/* Puts back only the reply conversation of column_index (a model column or the cascade). */
-void probe_conversation_restore_column(ProbeConversations *conversations,
-                                       const ProbeConversationState *state,
-                                       size_t column_index);
+/* Puts back only the spoken reply conversation (not ELIZA 1966's). */
+void probe_conversation_restore_spoken(ProbeConversations *conversations, const ProbeConversationState *state);
 
 /* Safe on a state that was never saved or already freed. */
 void probe_conversation_state_free(ProbeConversationState *state);
@@ -240,19 +239,17 @@ int probe_cascade_needs_next_model(const CascadeConfig *config,
                                    const CascadeModelOutput *outputs,
                                    size_t stages_done);
 
-/* Whose conversation answers the cascade column. 1 (and the model's index in
+/* Which model's reading the cascade answers with. 1 (and the model's index in
  * *model_index) when the cascade stopped on one model's reading (confident or
- * agree, not a crisis): the cascade's reply is then that model column's own
- * reply, from the model's conversation. 0 for a crisis (the fixed reply) and
- * for an undecided turn (averaged readings): the cascade's own conversation. */
+ * agree, not a crisis). 0 for a crisis (the fixed reply) and for an undecided
+ * turn (averaged readings). Either way the reply is made in the one spoken
+ * conversation; this only says whose reading it was. */
 int probe_cascade_reply_model_index(const ProbeTurnResult *result, size_t *model_index);
 
-/* Where the reply cycle of a conversation (column_index: PROBE_COLUMN_FIRST_MODEL
- * up to PROBE_COLUMN_CASCADE) for the intent stands after the reply just made:
- * position (1-based) of the reply used, of count replies. 0 when the intent has
- * no reply list. */
+/* Where the spoken conversation's reply cycle for the intent stands after the
+ * reply just given: position (1-based) of the reply used, of count replies.
+ * 0 when the intent has no reply list. */
 int probe_reply_cycle_position(const ProbeConversations *conversations,
-                               size_t column_index,
                                int intent_index,
                                size_t *position,
                                size_t *count);
@@ -289,8 +286,7 @@ int probe_analyse_turns(const Probe *probe,
                         char *error_text,
                         size_t error_text_size);
 
-/* One more reply in the conversation of column_index (a model column, or the
- * cascade: see probe_cascade_reply_model_index), for the reading
+/* One more reply in the spoken conversation, for the reading
  * intent_name of the turn text (the interactive probe: the answer to an
  * "A or B" question, or a step through the other readings). No routing model
  * may be in memory; step 3 may load DistilBERT, which is freed after. Like
@@ -298,7 +294,6 @@ int probe_analyse_turns(const Probe *probe,
  * cycling and LIMIT, and the intent's reply cycle. */
 int probe_reply_for_reading(const Probe *probe,
                             ProbeConversations *conversations,
-                            size_t column_index,
                             int use_standin,
                             const char *text,
                             const char *intent_name,

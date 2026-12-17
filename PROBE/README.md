@@ -153,9 +153,11 @@ reply, then one line with the time of each model and whether it had to load
 prints first, as `[system] ...`. A column that flags a crisis shows only the one
 fixed crisis reply.
 
-- **One conversation per column, for the whole session**, the ELIZA 1966 column
-  too (a batch gives it a fresh engine every turn; here it keeps its MEMORY and its
-  reassembly cycling, as in a real chat). `:reset` starts every column again.
+- **One conversation with ELIZA for the whole session** (the spoken one), and the ELIZA
+  1966 column keeps its own engine too (a batch gives it a fresh engine every turn;
+  here it keeps its MEMORY and its reassembly cycling, as in a real chat). The model
+  columns are previews of that one conversation (see "Where the answer came from").
+  `:reset` starts both again.
 - **One model in memory at a time, per turn**: MiniLM is loaded, used and freed,
   then e5, then DistilBERT; a model loads only when the store lacks the turn's
   vector, and the new vector is appended to `cache/*.store`, so a repeated turn
@@ -196,24 +198,28 @@ as before. If the models do run, nothing changes.
 
 ### Where the answer came from
 
-Every model column is its own conversation (MiniLM's column may be on greeting reply 3
-of 3 while e5's is on 2 of 3). The cascade has a conversation too, but it uses it only
-when its reading is not one model's. The rule (user decision 2026-12-16):
+There is ONE conversation with ELIZA (user decision 2026-12-17, replacing the
+conversation per column of 2026-12-16). Each model column shows a PREVIEW: the reply that
+model's reading would give from where the conversation stands. A preview is made and
+taken back, so it advances nothing (no reply rotation, no MEMORY, no LIMIT step). The
+cascade column is the reply actually given, made last and kept, so the conversation
+advances once per turn, by the reply shown. So the column of the model the cascade
+stopped on always shows the same reply as the final `ELIZA:` line (same text, same step,
+same "reply N of M"), and a column's "reply N of M" is the one that column's reading
+would give next, not a count of its own.
 
 - **The cascade stopped on one model** (confident, or two models agree; the model is the
-  one the cascade reports, `stop_stage`): the cascade's reply and the final `ELIZA:` line
-  are EXACTLY that model column's reply: same text, same step, same "reply N of M". That
-  column's rotation and memory are the ones that advance; the cascade's own conversation
-  does not advance a second time for the turn. (Rare case: that model's own column
-  flagged a crisis the cascade did not accept; the reply is then made in the model's
-  conversation for the cascade's intent, and the source line says so.)
+  one the cascade reports, `stop_stage`): the cascade's reading is that model's, so the
+  reply is the same as that model's column. If that model's own column flagged a crisis
+  the cascade did not accept, the preview was the fixed crisis reply, but the cascade
+  speaks the reply for its own intent.
   On an agree stop the cascade's ranked readings are the average of the TWO agreeing
   models only, so the agreed intent is first (a third model that disagreed, say e5 with
   dream at 65% against minilm and distilbert agreeing on family at 40%, no longer outvotes
   the pair; before 2026-12-16 the average ran over every stage, and the answer could
   contradict the "agree on" line).
-- **The cascade ended undecided** (averaged readings): its own conversation answers, as
-  before.
+- **The cascade ended undecided** (averaged readings): the same conversation answers,
+  with the averaged reading.
 - **A crisis** keeps the one fixed crisis reply, never rotated.
 
 The full view says where the answer came from:
@@ -232,10 +238,10 @@ The full view says where the answer came from:
   and the source line;
 - an undecided path names the pair the answer reads (the crisis intent is never named
   unless the verdict is crisis), the same pair the cascade column shows;
-- just above `ELIZA:` a line says `reading from minilm (uncertainty 97.7%); minilm's reply
+- just above `ELIZA:` a line says `reading from minilm (uncertainty 97.7%); reply
   2 of 4` (the same reply the minilm column shows), `reading from e5, agreed with minilm
-  (goodbye 55.0% averaged); e5's reply 1 of 3`, `reading averaged over minilm, e5,
-  distilbert (greeting 40.0%); reply 2 of 3 in the cascade's own conversation`, or
+  (goodbye 55.0% averaged); reply 1 of 3`, `reading averaged over minilm, e5,
+  distilbert (greeting 40.0%); reply 2 of 3`, or
   `crisis flagged by minilm; the fixed crisis reply`.
 
 ### --cascade-only
@@ -292,10 +298,9 @@ it stood before the turn's replies, and what is left behind is that state plus t
 reply shown last. So walking past a reading and back leaves no second MEMORY entry, no
 extra LIMIT step and no skipped reply, and a reading always shows the same reply (a
 reply depends only on the state before the turn, the turn's text and the intent), so going
-back to reading 1 shows what reading 1 first said. The other columns' conversations are
-not touched by a walk. (One consequence: the answering model's column row in the block
-shows the reply it made for its own top intent; a walk then replaces that reply's
-advance with the shown one, it does not add to it.)
+back to reading 1 shows what reading 1 first said. The model columns' previews advance nothing, so a walk
+touches only the one conversation: the reply shown by a walk replaces the turn's first
+reply, it does not add to it.
 
 A turn that fails to analyse (a model that cannot load, a missing file) leaves no trace:
 ELIZA 1966's MEMORY and cycling and every reply conversation are put back, the turn
@@ -311,11 +316,9 @@ step, then `ELIZA: <reply>`. The position starts at the reading that answered
 (the top one, or the one picked in an ask); at either end the command says so and
 stays. A crisis turn has no other readings, and says so. Each step calls
 router_reply from the state before the turn, so the conversation has advanced once for the turn,
-by the reply shown last (see "The reply rule"). Which
-conversation: the one that answered the turn, as above (the model's it stopped on,
-else the cascade's own), so a walk moves that column's rotation, the same one its
-column row and later turns use; the full view names it after the step
-(`(minilm's conversation)`). `:wrong` picks use the same conversation.
+by the reply shown last (see "The reply rule"). There is only
+the one conversation, so a walk moves its rotation, the same one later turns use.
+`:wrong` picks use it too.
 
 ### Measuring the rule: `probe asktune` and `probe askeval`
 

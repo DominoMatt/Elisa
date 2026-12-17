@@ -556,7 +556,7 @@ static void test_batch_run(void)
     check_text("run: turn 4, e5", "dream", probe_column_intent_name(&probe, &results[3].columns[2]));
     check_true("run: turn 4, the cascade ran at least two models", results[3].cascade.stages_run >= 1);
 
-    /* each column is its own conversation: the same turn twice gets the cycled reply per column */
+    /* one conversation: the same turn twice moves its rotation on once per turn */
     {
         ProbeTurnResult again[FAKE_TURN_COUNT];
         ProbeStats again_stats;
@@ -564,7 +564,7 @@ static void test_batch_run(void)
         check_true("run: a second run in the same conversations works",
                    probe_analyse_turns(&probe, &conversations, 0, texts, 1, again, &again_stats, error_text,
                                        sizeof(error_text)));
-        check_true("run: the same turn again may cycle to another reply, in each column apart",
+        check_true("run: the same turn again still gives replies in the model columns",
                    again[0].columns[1].has_reply && again[0].columns[2].has_reply);
     }
 
@@ -1983,58 +1983,49 @@ static void test_cascade_follows_model_conversation(const Probe *probe)
     size_t count = 0;
     size_t model_index = 99;
     const int hypothetical = intent_table_find(&probe->table, "hypothetical");
-    const ReplyContext *cascade_context;
+    const ReplyContext *spoken;
 
     texts[0] = CONVERSATION_TEXT;
-    check_true("follow: the conversations open",
+    check_true("one conversation: it opens",
                probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
-    cascade_context = &conversations.contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    spoken = &conversations.spoken;
 
-    /* minilm's conversation has already used its family reply 1 (as a walk or a pick would) */
-    check_true("follow: minilm's reply 1 is used",
-               probe_reply_for_reading(probe, &conversations, PROBE_COLUMN_FIRST_MODEL, 0, CONVERSATION_TEXT,
-                                       "hypothetical", &walked_reply, error_text, sizeof(error_text)));
-    check_true("follow: the turn runs",
+    /* the one conversation has already used its family reply 1 (as a walk or a pick would) */
+    check_true("one conversation: reply 1 is used",
+               probe_reply_for_reading(probe, &conversations, 0, CONVERSATION_TEXT, "hypothetical", &walked_reply,
+                                       error_text, sizeof(error_text)));
+    check_whole("one conversation: the rotation stands at 1", 1, spoken->lists[hypothetical].next_index);
+    check_true("one conversation: the turn runs",
                probe_analyse_turns(probe, &conversations, 0, texts, 1, &result, &stats, error_text,
                                    sizeof(error_text)));
-    check_true("follow: the cascade stopped confident on minilm",
+    check_true("one conversation: the cascade stopped confident on minilm",
                result.cascade.stop == CASCADE_STOP_CONFIDENT && result.cascade.stop_stage == 0);
-    check_true("follow: the cascade reply comes from a model", probe_cascade_reply_model_index(&result, &model_index)
-                                                                   && model_index == 0);
-    check_text("follow: the cascade's reply is exactly minilm's column reply", result.columns[1].reply.text,
+    check_true("one conversation: the cascade reply comes from a model reading",
+               probe_cascade_reply_model_index(&result, &model_index) && model_index == 0);
+    check_text("one conversation: the cascade's reply is exactly minilm's column reply", result.columns[1].reply.text,
                result.columns[4].reply.text);
-    check_text("follow: the same detail (reply N of M)", result.columns[1].reply.detail,
+    check_text("one conversation: the same detail (reply N of M)", result.columns[1].reply.detail,
                result.columns[4].reply.detail);
-    check_true("follow: the same step", result.columns[1].reply.step == result.columns[4].reply.step);
-    check_true("follow: minilm's column is on reply 2, not 1",
-               strcmp(walked_reply.text, result.columns[1].reply.text) != 0);
-    check_whole("follow: the cascade's own conversation did not advance", 0,
-                cascade_context->lists[hypothetical].next_index);
-    check_true("follow: minilm's cycle position is known",
-               probe_reply_cycle_position(&conversations, PROBE_COLUMN_FIRST_MODEL, hypothetical, &position, &count));
-    check_whole("follow: minilm is at reply 2", 2, position);
-    sprintf(expected_source, "reading from minilm (hypothetical %.1f%%); minilm's reply 2 of %lu",
+    check_true("one conversation: the same step", result.columns[1].reply.step == result.columns[4].reply.step);
+    check_true("one conversation: the turn gave reply 2, not 1",
+               strcmp(walked_reply.text, result.columns[4].reply.text) != 0);
+    check_whole("one conversation: the turn advanced it once (previews advance nothing)", 2,
+                spoken->lists[hypothetical].next_index);
+    check_true("one conversation: the cycle position is known",
+               probe_reply_cycle_position(&conversations, hypothetical, &position, &count));
+    check_whole("one conversation: it is at reply 2", 2, position);
+    sprintf(expected_source, "reading from minilm (hypothetical %.1f%%); reply 2 of %lu",
             100.0 * result.columns[PROBE_COLUMN_CASCADE].probability, (unsigned long)count);
     report_describe_reply_source(probe, &result, position, count, source_text, sizeof(source_text));
-    check_text("follow: the source line names minilm's reply number", expected_source, source_text);
+    check_text("one conversation: the source line gives the reply number", expected_source, source_text);
 
-    /* the other columns keep their own rotation: e5 answered another intent, so its list for this one is untouched */
-    check_whole("follow: e5's conversation did not use this intent's list", 0,
-                conversations.contexts[1].lists[hypothetical].next_index);
-
-    /* the walk uses the same conversation: minilm's rotation moves on, the cascade's still does not */
-    check_true("follow: a walked reading in minilm's conversation",
-               probe_reply_for_reading(probe, &conversations, PROBE_COLUMN_FIRST_MODEL, 0, CONVERSATION_TEXT,
-                                       "hypothetical", &other_reply, error_text, sizeof(error_text)));
-    check_true("follow: minilm's rotation moved on", probe_reply_cycle_position(&conversations,
-                                                                                 PROBE_COLUMN_FIRST_MODEL, hypothetical,
-                                                                                 &position, &count));
-    check_true("follow: it is not reply 2 any more", position != 2 || count == 1);
-    check_whole("follow: the cascade's own conversation still did not advance", 0,
-                cascade_context->lists[hypothetical].next_index);
-    check_true("follow: an unknown conversation is refused",
-               !probe_reply_for_reading(probe, &conversations, PROBE_COLUMN_ELIZA, 0, CONVERSATION_TEXT, "hypothetical",
-                                        &other_reply, error_text, sizeof(error_text)));
+    /* a walk uses the same conversation: its rotation moves on */
+    check_true("one conversation: a walked reading",
+               probe_reply_for_reading(probe, &conversations, 0, CONVERSATION_TEXT, "hypothetical", &other_reply,
+                                       error_text, sizeof(error_text)));
+    check_true("one conversation: the rotation moved on",
+               probe_reply_cycle_position(&conversations, hypothetical, &position, &count));
+    check_true("one conversation: it is not reply 2 any more", position != 2 || count == 1);
     probe_conversations_close(&conversations);
 }
 
@@ -2060,10 +2051,10 @@ static void test_cascade_source_kinds(const Probe *probe)
     check_true("kinds: agree answers from the stop stage", probe_cascade_reply_model_index(&result, &model_index)
                                                                && model_index == 1);
     report_describe_reply_source(probe, &result, 1, 3, source_text, sizeof(source_text));
-    check_text("kinds: agree says which model", "reading from e5, agreed with minilm (goodbye 55.0% averaged); e5's reply 1 of 3",
+    check_text("kinds: agree says which model", "reading from e5, agreed with minilm (goodbye 55.0% averaged); reply 1 of 3",
                source_text);
 
-    /* undecided: the cascade's own conversation, and the line says averaged */
+    /* undecided: averaged readings, and the line says so */
     memset(&result, 0, sizeof(result));
     result.cascade.stages_run = 3;
     result.cascade.stop = CASCADE_STOP_UNDECIDED;
@@ -2076,8 +2067,8 @@ static void test_cascade_source_kinds(const Probe *probe)
     result.columns[PROBE_COLUMN_CASCADE].reply.step = REPLY_STEP_INTENT_REPLY;
     check_true("kinds: undecided has no model", !probe_cascade_reply_model_index(&result, &model_index));
     report_describe_reply_source(probe, &result, 2, 3, source_text, sizeof(source_text));
-    check_text("kinds: undecided is averaged, in the cascade's own conversation",
-               "reading averaged over minilm, e5, distilbert (greeting 40.0%); reply 2 of 3 in the cascade's own conversation",
+    check_text("kinds: undecided is averaged",
+               "reading averaged over minilm, e5, distilbert (greeting 40.0%); reply 2 of 3",
                source_text);
 
     /* crisis: no model reply, the fixed crisis reply */
@@ -2102,10 +2093,8 @@ static void test_chat_follows_model(const Probe *probe)
 
     /* the same confident turn twice: the second block's ELIZA line is minilm's second reply */
     output = run_chat_on(probe, &options, CONVERSATION_TEXT "\n" CONVERSATION_TEXT "\n:next\n");
-    check_contains("chat follows: the source line names minilm's reply", output, "; minilm's reply 2 of ");
-    check_absent("chat follows: no cascade-own conversation on a stopped turn", output,
-                 "in the cascade's own conversation");
-    check_contains("chat follows: a walked reading names the conversation it used", output, "(minilm's conversation)");
+    check_contains("chat follows: the source line names minilm's reply", output, "; reply 2 of ");
+    check_absent("chat follows: no per-column conversation named", output, "'s conversation");
 }
 
 static void test_cascade_path_and_marks(const Probe *probe)
@@ -2140,10 +2129,10 @@ static void test_cascade_path_and_marks(const Probe *probe)
     result.columns[PROBE_COLUMN_CASCADE].reply.step = REPLY_STEP_INTENT_REPLY;
     report_describe_reply_source(probe, &result, 2, 3, source_text, sizeof(source_text));
     check_text("source: the reading, the model and the reply cycle",
-               "reading from minilm (greeting 100.0%); minilm's reply 2 of 3", source_text);
+               "reading from minilm (greeting 100.0%); reply 2 of 3", source_text);
     report_describe_reply_source(probe, &result, 0, 0, source_text, sizeof(source_text));
     check_text("source: no cycle known names the step",
-               "reading from minilm (greeting 100.0%); minilm's intent_reply step",
+               "reading from minilm (greeting 100.0%); intent_reply step",
                source_text);
 
     /* the model columns: minilm used, e5 and distilbert not used by the cascade */

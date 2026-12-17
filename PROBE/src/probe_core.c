@@ -845,23 +845,16 @@ int probe_cascade_reply_model_index(const ProbeTurnResult *result, size_t *model
 }
 
 int probe_reply_cycle_position(const ProbeConversations *conversations,
-                               size_t column_index,
                                int intent_index,
                                size_t *position,
                                size_t *count)
 {
-    const ReplyContext *context;
     const ReplyList *list;
-
-    if (column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
-        return 0;
-    }
-    context = &conversations->contexts[column_index - PROBE_COLUMN_FIRST_MODEL];
 
     if (intent_index < 0 || (size_t)intent_index >= ROUTER_MAX_INTENTS) {
         return 0;
     }
-    list = &context->lists[intent_index];
+    list = &conversations->spoken.lists[intent_index];
     if (list->count == 0) {
         return 0;
     }
@@ -883,7 +876,6 @@ int probe_conversations_open(const Probe *probe,
     char guard_replies_path[PROBE_PATH_SIZE];
     char script_replies_path[PROBE_PATH_SIZE];
     char guard_script_path[PROBE_PATH_SIZE];
-    size_t context_index;
 
     memset(conversations, 0, sizeof(*conversations));
     if (!tier_file_path(&probe->config, 1, REPLIES_FILE, guard_replies_path, sizeof(guard_replies_path))
@@ -892,16 +884,9 @@ int probe_conversations_open(const Probe *probe,
         set_error(error_text, error_text_size, "the replies path is too long");
         return 0;
     }
-    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
-        if (!reply_context_load(&conversations->contexts[context_index], &probe->table, &probe->baseline,
-                                guard_replies_path, script_replies_path, guard_script_path, error_text,
-                                error_text_size)) {
-            while (context_index > 0) {
-                context_index--;
-                reply_context_free(&conversations->contexts[context_index]);
-            }
-            return 0;
-        }
+    if (!reply_context_load(&conversations->spoken, &probe->table, &probe->baseline, guard_replies_path,
+                            script_replies_path, guard_script_path, error_text, error_text_size)) {
+        return 0;
     }
     conversations->is_open = 1;
     return 1;
@@ -925,14 +910,10 @@ int probe_conversations_enable_persistent_eliza(const Probe *probe,
 
 void probe_conversations_close(ProbeConversations *conversations)
 {
-    size_t context_index;
-
     if (!conversations->is_open) {
         return;
     }
-    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
-        reply_context_free(&conversations->contexts[context_index]);
-    }
+    reply_context_free(&conversations->spoken);
     if (conversations->eliza_engine != NULL) {
         eliza_free(conversations->eliza_engine);
         conversations->eliza_engine = NULL;
@@ -942,7 +923,7 @@ void probe_conversations_close(ProbeConversations *conversations)
 
 int probe_conversations_save_state(const ProbeConversations *conversations, ProbeConversationState *state)
 {
-    size_t context_index;
+    const ReplyContext *context = &conversations->spoken;
     size_t intent_index;
 
     memset(state, 0, sizeof(*state));
@@ -952,87 +933,65 @@ int probe_conversations_save_state(const ProbeConversations *conversations, Prob
             return 0;
         }
     }
-    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
-        const ReplyContext *context = &conversations->contexts[context_index];
-
-        if (context->engine != NULL) {
-            state->reply_engines[context_index] = eliza_state_save(context->engine);
-            if (state->reply_engines[context_index] == NULL) {
-                probe_conversation_state_free(state);
-                return 0;
-            }
+    if (context->engine != NULL) {
+        state->reply_engine = eliza_state_save(context->engine);
+        if (state->reply_engine == NULL) {
+            probe_conversation_state_free(state);
+            return 0;
         }
-        if (context->guard_engine != NULL) {
-            state->guard_engines[context_index] = eliza_state_save(context->guard_engine);
-            if (state->guard_engines[context_index] == NULL) {
-                probe_conversation_state_free(state);
-                return 0;
-            }
+    }
+    if (context->guard_engine != NULL) {
+        state->guard_engine = eliza_state_save(context->guard_engine);
+        if (state->guard_engine == NULL) {
+            probe_conversation_state_free(state);
+            return 0;
         }
-        for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
-            state->next_index[context_index][intent_index] = context->lists[intent_index].next_index;
-        }
+    }
+    for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
+        state->next_index[intent_index] = context->lists[intent_index].next_index;
     }
     state->is_saved = 1;
     return 1;
 }
 
-/* Puts one reply conversation back as the state holds it. */
-static void restore_reply_context(ReplyContext *context, const ProbeConversationState *state, size_t context_index)
+void probe_conversation_restore_spoken(ProbeConversations *conversations, const ProbeConversationState *state)
 {
+    ReplyContext *context = &conversations->spoken;
     size_t intent_index;
 
+    if (!state->is_saved) {
+        return;
+    }
     if (context->engine != NULL) {
-        eliza_state_restore(context->engine, state->reply_engines[context_index]);
+        eliza_state_restore(context->engine, state->reply_engine);
     }
     if (context->guard_engine != NULL) {
-        eliza_state_restore(context->guard_engine, state->guard_engines[context_index]);
+        eliza_state_restore(context->guard_engine, state->guard_engine);
     }
     for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
-        context->lists[intent_index].next_index = state->next_index[context_index][intent_index];
+        context->lists[intent_index].next_index = state->next_index[intent_index];
     }
 }
 
 void probe_conversations_restore_state(ProbeConversations *conversations, const ProbeConversationState *state)
 {
-    size_t context_index;
-
     if (!state->is_saved) {
         return;
     }
     if (conversations->eliza_engine != NULL) {
         eliza_state_restore(conversations->eliza_engine, state->plain_engine);
     }
-    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
-        restore_reply_context(&conversations->contexts[context_index], state, context_index);
-    }
-}
-
-void probe_conversation_restore_column(ProbeConversations *conversations,
-                                       const ProbeConversationState *state,
-                                       size_t column_index)
-{
-    size_t context_index;
-
-    if (!state->is_saved || column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
-        return;
-    }
-    context_index = column_index - PROBE_COLUMN_FIRST_MODEL;
-    restore_reply_context(&conversations->contexts[context_index], state, context_index);
+    probe_conversation_restore_spoken(conversations, state);
 }
 
 void probe_conversation_state_free(ProbeConversationState *state)
 {
-    size_t context_index;
-
     eliza_state_free(state->plain_engine);
     state->plain_engine = NULL;
-    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
-        eliza_state_free(state->reply_engines[context_index]);
-        state->reply_engines[context_index] = NULL;
-        eliza_state_free(state->guard_engines[context_index]);
-        state->guard_engines[context_index] = NULL;
-    }
+    eliza_state_free(state->reply_engine);
+    state->reply_engine = NULL;
+    eliza_state_free(state->guard_engine);
+    state->guard_engine = NULL;
     state->is_saved = 0;
 }
 
@@ -1080,83 +1039,36 @@ static void reply_for_one_turn(const Probe *probe, ReplyContext *context, ProbeC
     }
 }
 
-/* The turn's answers for one column, in turn order, in the column's own conversation. */
-static void reply_for_column(const Probe *probe, ReplyContext *context, size_t column_index,
-                             const char *const *texts, size_t text_count, ProbeTurnResult *results)
+/* The turn's replies: the model columns preview, the cascade column speaks.
+ * Every preview is made from the conversation as it stands before the turn
+ * and then taken back, so a preview advances nothing; the cascade column's
+ * reply is made last, from the same state, and kept. The conversation thus
+ * advances once per turn, by the reply the user is shown, and the model that
+ * the cascade stopped on shows that very reply. */
+static int reply_for_turns(const Probe *probe, ProbeConversations *conversations, const char *const *texts,
+                           size_t text_count, ProbeTurnResult *results, char *error_text, size_t error_text_size)
 {
+    ReplyContext *spoken = &conversations->spoken;
     size_t text_index;
 
-    for (text_index = 0; text_index < text_count; text_index++) {
-        ProbeColumn *column = &results[text_index].columns[column_index];
-
-        reply_for_one_turn(probe, context, column, texts[text_index]);
-    }
-}
-
-/* 1 when the model's column already holds the reply the cascade would give: a
- * real (non-crisis) reply for the same intent. */
-static int model_column_reply_fits_cascade(const ProbeColumn *model_column, const ProbeColumn *cascade_column)
-{
-    if (!model_column->has_reading || !model_column->has_reply || model_column->is_crisis) {
-        return 0;
-    }
-    return model_column->intent_index == cascade_column->intent_index;
-}
-
-/* The cascade column's answers. When the cascade stopped on one model, the
- * reply is that model column's own reply (same text, step and reply number,
- * from the model's conversation, so the cascade's conversation does not
- * advance). Only when that column answered something else (it flagged a crisis
- * the cascade did not accept) is a reply made in the model's conversation for
- * the cascade's intent. Any other turn (undecided, crisis) uses the cascade's
- * own conversation. */
-static int reply_for_cascade_column(const Probe *probe, ProbeConversations *conversations, int use_standin,
-                                    const char *const *texts, size_t text_count, ProbeTurnResult *results,
-                                    char *error_text, size_t error_text_size)
-{
-    ReplyContext *own_context = &conversations->contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
-    size_t text_index;
-
-    if (use_standin) {
-        if (!enable_standin_step(probe, own_context, error_text, error_text_size)) {
-            return 0;
-        }
-    } else {
-        reply_context_set_standin_enabled(own_context, 0);
-    }
     for (text_index = 0; text_index < text_count; text_index++) {
         ProbeTurnResult *result = &results[text_index];
-        ProbeColumn *cascade_column = &result->columns[PROBE_COLUMN_CASCADE];
-        size_t model_index = 0;
+        ProbeConversationState state_before_turn;
+        size_t model_index;
 
-        if (!probe_cascade_reply_model_index(result, &model_index)) {
-            reply_for_one_turn(probe, own_context, cascade_column, texts[text_index]);
-            continue;
+        if (!probe_conversations_save_state(conversations, &state_before_turn)) {
+            set_error(error_text, error_text_size, "Out of memory: the replies could not be made.");
+            return 0;
         }
-        {
-            const ProbeColumn *model_column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
+        for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+            ProbeColumn *model_column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
 
-            if (model_column_reply_fits_cascade(model_column, cascade_column)) {
-                cascade_column->reply = model_column->reply;
-                cascade_column->has_reply = 1;
-                continue;
-            }
+            reply_for_one_turn(probe, spoken, model_column, texts[text_index]);
+            probe_conversation_restore_spoken(conversations, &state_before_turn);
         }
-        {
-            ReplyContext *model_context = &conversations->contexts[model_index];
-
-            if (use_standin) {
-                if (!enable_standin_step(probe, model_context, error_text, error_text_size)) {
-                    return 0;
-                }
-            } else {
-                reply_context_set_standin_enabled(model_context, 0);
-            }
-            reply_for_one_turn(probe, model_context, cascade_column, texts[text_index]);
-            reply_context_release_model(model_context);
-        }
+        reply_for_one_turn(probe, spoken, &result->columns[PROBE_COLUMN_CASCADE], texts[text_index]);
+        probe_conversation_state_free(&state_before_turn);
     }
-    reply_context_release_model(own_context);
     return 1;
 }
 
@@ -1170,11 +1082,11 @@ int probe_phase_replies(const Probe *probe,
                         char *error_text,
                         size_t error_text_size)
 {
+    ReplyContext *spoken = &conversations->spoken;
     char word_cache_path[PROBE_PATH_SIZE];
     clock_t start = clock();
     long word_cache_size_before = 0;
     long word_cache_size_after = 0;
-    size_t reply_column_index;
 
     memset(stats, 0, sizeof(*stats));
     stats->standin_enabled = use_standin;
@@ -1183,32 +1095,22 @@ int probe_phase_replies(const Probe *probe,
                          STANDIN_WORD_CACHE_NAME)) {
         word_cache_size_before = file_size_or_zero(word_cache_path);
     }
-    for (reply_column_index = 0; reply_column_index < PROBE_MODEL_COUNT; reply_column_index++) {
-        ReplyContext *context = &conversations->contexts[reply_column_index];
-        size_t column_index = reply_column_index + PROBE_COLUMN_FIRST_MODEL;
-
-        if (use_standin) {
-            if (!enable_standin_step(probe, context, error_text, error_text_size)) {
-                return 0;
-            }
-        } else {
-            reply_context_set_standin_enabled(context, 0);
+    if (use_standin) {
+        if (!enable_standin_step(probe, spoken, error_text, error_text_size)) {
+            return 0;
         }
-        if (probe->config.progress != NULL) {
-            fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "replies, step 3 %s\n",
-                    probe_column_name(column_index), use_standin ? "on" : "off");
-        }
-        reply_for_column(probe, context, column_index, texts, text_count, results);
-        reply_context_release_model(context);
+    } else {
+        reply_context_set_standin_enabled(spoken, 0);
     }
     if (probe->config.progress != NULL) {
-        fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "replies, step 3 %s\n",
-                probe_column_name(PROBE_COLUMN_CASCADE), use_standin ? "on" : "off");
+        fprintf(probe->config.progress, PROGRESS_MODEL_FORMAT "replies, step 3 %s\n", "spoken conversation",
+                use_standin ? "on" : "off");
     }
-    if (!reply_for_cascade_column(probe, conversations, use_standin, texts, text_count, results, error_text,
-                                  error_text_size)) {
+    if (!reply_for_turns(probe, conversations, texts, text_count, results, error_text, error_text_size)) {
+        reply_context_release_model(spoken);
         return 0;
     }
+    reply_context_release_model(spoken);
     if (router_join_path(word_cache_path, sizeof(word_cache_path), probe->config.cache_directory,
                          STANDIN_WORD_CACHE_NAME)) {
         word_cache_size_after = file_size_or_zero(word_cache_path);
@@ -1221,7 +1123,6 @@ int probe_phase_replies(const Probe *probe,
 
 int probe_reply_for_reading(const Probe *probe,
                             ProbeConversations *conversations,
-                            size_t column_index,
                             int use_standin,
                             const char *text,
                             const char *intent_name,
@@ -1229,14 +1130,9 @@ int probe_reply_for_reading(const Probe *probe,
                             char *error_text,
                             size_t error_text_size)
 {
-    ReplyContext *context;
+    ReplyContext *context = &conversations->spoken;
     int replied;
 
-    if (column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
-        set_error(error_text, error_text_size, "no such conversation");
-        return 0;
-    }
-    context = &conversations->contexts[column_index - PROBE_COLUMN_FIRST_MODEL];
     if (use_standin) {
         if (!enable_standin_step(probe, context, error_text, error_text_size)) {
             return 0;

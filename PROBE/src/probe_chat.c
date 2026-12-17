@@ -537,7 +537,6 @@ typedef struct {
     RouterChoice readings[ROUTER_MAX_INTENTS];
     size_t reading_count;
     size_t reading_position;
-    size_t reading_conversation_column;   /* whose conversation answers the readings: a model column or the cascade */
     RouterChoice wrong_choices[CHAT_WRONG_SHOWN_READINGS];   /* what :wrong lists: the ranked readings, no crisis */
     size_t wrong_count;
     /* training mode: the last turn, written when the next one is typed, on :reset and at the end */
@@ -824,18 +823,6 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
     fprintf(output, "\n");
 }
 
-/* The conversation that answers the cascade's readings of a turn: the model's
- * when the cascade stopped on one model, else the cascade's own. */
-static size_t answering_conversation_column(const ProbeTurnResult *result)
-{
-    size_t model_index = 0;
-
-    if (probe_cascade_reply_model_index(result, &model_index)) {
-        return PROBE_COLUMN_FIRST_MODEL + model_index;
-    }
-    return PROBE_COLUMN_CASCADE;
-}
-
 /* Full view: where the final ELIZA line came from, just above it. */
 static void print_reply_source_line(const ChatSession *session, const ProbeTurnResult *result)
 {
@@ -847,8 +834,8 @@ static void print_reply_source_line(const ChatSession *session, const ProbeTurnR
     if (session->options->quiet || !column->has_reading) {
         return;
     }
-    if (!probe_reply_cycle_position(&session->conversations, answering_conversation_column(result),
-                                    column->intent_index, &cycle_position, &cycle_count)) {
+    if (!probe_reply_cycle_position(&session->conversations, column->intent_index, &cycle_position,
+                                    &cycle_count)) {
         cycle_count = 0;
     }
     report_describe_reply_source(session->probe, result, cycle_position, cycle_count, source_text,
@@ -882,7 +869,6 @@ static void remember_turn(ChatSession *session, const char *text, const ProbeTur
     session->reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict,
                                              session->readings, ROUTER_MAX_INTENTS);
     session->reading_position = 0;
-    session->reading_conversation_column = answering_conversation_column(result);
     session->wrong_count = router_readings(cascade->choices, cascade->choice_count, NULL, session->wrong_choices,
                                            CHAT_WRONG_SHOWN_READINGS);
 }
@@ -905,11 +891,9 @@ static int make_reading_reply(ChatSession *session, const char *text, const char
         sprintf(error_text, "Out of memory: the reply could not be made.");
         return 0;
     }
-    probe_conversation_restore_column(&session->conversations, &session->turn_start_state,
-                                      session->reading_conversation_column);
-    replied = probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
-                                      session->options->use_standin, text, intent_name, reply, error_text,
-                                      error_text_size);
+    probe_conversation_restore_spoken(&session->conversations, &session->turn_start_state);
+    replied = probe_reply_for_reading(session->probe, &session->conversations, session->options->use_standin, text,
+                                      intent_name, reply, error_text, error_text_size);
     if (!replied) {
         /* a failed reply leaves the walk as it was: the reply shown last is still the state */
         probe_conversations_restore_state(&session->conversations, &state_before_call);
@@ -930,8 +914,7 @@ static void show_reading(const ChatSession *session, size_t position, const Repl
             (unsigned long)session->reading_count, intent_name, PERCENT_SCALE * reading->probability,
             reply_step_name(reply->step));
     if (!session->options->quiet) {
-        fprintf(output, " %s (%s's conversation)", reply->detail,
-                probe_column_name(session->reading_conversation_column));
+        fprintf(output, " %s", reply->detail);
     }
     fprintf(output, "\n");
     print_eliza_line(output, reply->text);
@@ -1085,7 +1068,7 @@ static void report_failed_turn(ChatSession *session, const char *error_text);
 static int fixed_crisis_reply(const ChatSession *session, ReplyResult *reply)
 {
     const Probe *probe = session->probe;
-    const ReplyContext *context = &session->conversations.contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    const ReplyContext *context = &session->conversations.spoken;
     const ReplyList *crisis_list;
     char error_text[PROBE_ERROR_TEXT_SIZE];
 
@@ -1134,7 +1117,6 @@ static void remember_crisis_only_turn(ChatSession *session, const char *text)
     session->reading_count = 0;
     session->reading_position = 0;
     session->wrong_count = 0;
-    session->reading_conversation_column = PROBE_COLUMN_CASCADE;
 }
 
 /* Saves a turn the models could not analyse but the term net flagged: it goes to crisis_flags.txt with capture on. */
@@ -1284,8 +1266,7 @@ static void answer_turn(ChatSession *session, const char *typed_text)
     }
     if (turn_is_asked) {
         /* the reply the cascade made for its top reading is only a preview: it is not spoken */
-        probe_conversation_restore_column(&session->conversations, &session->turn_start_state,
-                                          session->reading_conversation_column);
+        probe_conversation_restore_spoken(&session->conversations, &session->turn_start_state);
         ask_about_turn(session, text, &result, &question);
         return;
     }
@@ -1414,8 +1395,7 @@ static void show_picked_reply(ChatSession *session, const char *intent_name, dou
     }
     fprintf(output, "  [%s]", reply_step_name(reply.step));
     if (!session->options->quiet) {
-        fprintf(output, " %s (%s's conversation)", reply.detail,
-                probe_column_name(session->reading_conversation_column));
+        fprintf(output, " %s", reply.detail);
     }
     fprintf(output, "\n");
     print_eliza_line(output, reply.text);

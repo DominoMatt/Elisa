@@ -325,10 +325,9 @@ void report_describe_reply_source(const Probe *probe,
             return;
         }
         if (cycle_count > 0 && column->reply.step == REPLY_STEP_INTENT_REPLY) {
-            sprintf(piece, "; %s's reply %lu of %lu", model_name, (unsigned long)cycle_position,
-                    (unsigned long)cycle_count);
+            sprintf(piece, "; reply %lu of %lu", (unsigned long)cycle_position, (unsigned long)cycle_count);
         } else {
-            sprintf(piece, "; %s's %s step", model_name, reply_step_name(column->reply.step));
+            sprintf(piece, "; %s step", reply_step_name(column->reply.step));
         }
         append_to(out, out_size, piece);
         if (model_column->is_crisis) {
@@ -350,10 +349,9 @@ void report_describe_reply_source(const Probe *probe,
         return;
     }
     if (cycle_count > 0 && column->reply.step == REPLY_STEP_INTENT_REPLY) {
-        sprintf(piece, "; reply %lu of %lu in the cascade's own conversation", (unsigned long)cycle_position,
-                (unsigned long)cycle_count);
+        sprintf(piece, "; reply %lu of %lu", (unsigned long)cycle_position, (unsigned long)cycle_count);
     } else {
-        sprintf(piece, "; %s step in the cascade's own conversation", reply_step_name(column->reply.step));
+        sprintf(piece, "; %s step", reply_step_name(column->reply.step));
     }
     append_to(out, out_size, piece);
 }
