@@ -152,6 +152,7 @@
 #define CHAT_NOTE_ASKED "asked"
 #define CHAT_NOTE_NONE "none"
 #define CHAT_NOTE_UNANSWERED "unanswered"
+#define CHAT_NOTE_IGNORED "ignored"   /* :wrong then i: label -, kept in the file, skipped by training and scoring */
 #define CHAT_EVIDENCE_MISSED_CRISIS "missed: the person labeled it crisis with :wrong"
 #define CHAT_EVIDENCE_RELABELED_CRISIS "labeled crisis with :wrong, then relabeled "
 #define CHAT_CLARIFY_FILE_NAME "clarify.txt"

@@ -831,6 +831,10 @@ static void test_chat_session(const Probe *probe)
     check_contains("chat --test: the note names the columns that gave the answer", saved, "cascade");
     check_whole("chat --test: a four-field line when an answer was picked", 3, (unsigned long)count_occurrences(saved, TAB));
     remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, "my mother never listens to me\n:wrong\nignore\n:quit\n");
+    check_text("chat --test: an ignored turn is a four-field line with the note ignored",
+               "-" TAB "user" TAB "my mother never listens to me" TAB "ignored\n", read_whole_file(FIXTURE_TEST_FILE));
+    remove(FIXTURE_TEST_FILE);
     output = run_chat_on(probe, &options, "my mother never listens to me\n:other\n0\n:quit\n");
     check_contains("chat --test: :other lists the intent names", output, "Which reading was right?");
     check_text("chat --test: 0 leaves the label unknown", "-" TAB "user" TAB "my mother never listens to me\n",
@@ -973,6 +977,12 @@ static void test_label_lines_and_file(void)
     check_text("label line: the text starts after the tags", "some text", text_start);
     check_true("label line: an empty label field is unlabeled", label_line_is_unlabeled(TAB "user" TAB "t", &text_start));
     check_true("label line: a labeled line is left", !label_line_is_unlabeled("family" TAB "user" TAB "t", &text_start));
+    check_true("label line: an ignored turn is not offered",
+               !label_line_is_unlabeled("-" TAB "user" TAB "t" TAB "ignored", &text_start));
+    check_true("label line: an ignored crisis flag is not offered",
+               !label_line_is_unlabeled("-" TAB "crisis_flag" TAB "t" TAB "flags: x; ignored", &text_start));
+    check_true("label line: a note that only ends in the letters is still offered",
+               label_line_is_unlabeled("-" TAB "user" TAB "t" TAB "notignored", &text_start));
     check_true("label line: a comment is left", !label_line_is_unlabeled("# -" TAB "a" TAB "b", &text_start));
     check_true("label line: a bare text is left", !label_line_is_unlabeled("just some text", &text_start));
     check_true("label line: two fields are left", !label_line_is_unlabeled("-" TAB "text", &text_start));
@@ -2585,7 +2595,7 @@ static void test_train_session(const Probe *probe)
     check_contains("train: the list has a 0 line that says no reading fits", output, "    0  no reading fits");
     check_absent("train: the old none of these wording is gone", output, "none of these");
     check_contains("train: the list says how to answer", output,
-                   "(a number, or an intent name; 0 means no reading fits; Enter cancels)");
+                   "(a number, or an intent name; 0 means no reading fits; i ignores the turn; Enter cancels)");
     check_contains("train: a pick shows its reply", output, "  picked: family ");
     check_contains("train: a pick says the label changed", output, "The label of the last turn is now family");
     check_text("train: label family, note picked",
@@ -2599,7 +2609,8 @@ static void test_train_session(const Probe *probe)
     check_contains("train: each answer says which columns gave it", output, "(family: ");
     check_contains("train: the answer of the cascade is named in its group", output, "cascade)");
     check_contains("train: the plain list says how to answer", output,
-                   "(a number; 0 means none of these; Enter cancels)");
+                   "(a number; 0 means none of these; i ignores the turn; Enter cancels)");
+    check_contains("train: the list has an ignore line", output, "    i  IGNORE THIS TURN");
     check_absent("train: the plain list shows no probabilities", output, "Which reading was right?");
     check_contains("train: a plain pick shows its reply", output, "  picked: family ");
     check_contains("train: a plain pick labels the turn, note picked: and the columns that gave it",
@@ -2610,6 +2621,25 @@ static void test_train_session(const Probe *probe)
     run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n0\n:quit\n");
     check_text("train: 0 at the plain list gives label - and note none",
                "-" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "none\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+
+    /* i (or ignore): the turn is kept with label - and the note ignored */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ni\n:quit\n");
+    check_contains("train: ignore says the turn is marked", output, "marked ignored");
+    check_text("train: an ignored turn is saved with - and the note ignored",
+               "-" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "ignored\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\nIgnore\n:quit\n");
+    check_text("train: :other also ignores, in any letter case",
+               "-" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "ignored\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ni\n:wrong\n1\n:quit\n");
+    check_contains("train: a pick after ignoring undoes it", read_file_or_empty(FIXTURE_TRAIN_FILE),
+                   "family" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked:");
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:wrong\ni\n:quit\n");
+    check_contains("train: an ignored crisis turn keeps its evidence and ends with ; ignored",
+                   read_file_or_empty(FIXTURE_CRISIS_FILE), "; ignored\n");
 
     /* a pick of another reading: the second listed one */
     remove_train_fixture_files();

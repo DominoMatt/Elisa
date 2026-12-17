@@ -364,7 +364,12 @@ with its reply and the columns that gave it:
 
 A number picks that answer: its reading is shown (as `:next` does) and the turn's label
 becomes its intent. `0` sets the label to `-` (unknown, to fix later with `probe label`),
-Enter cancels, and a sentence is the next turn. Crisis is never offered. Picking among the
+`i` (or `ignore`) marks the turn ignored, Enter cancels, and a sentence is the next turn.
+**Ignored:** the turn stays in its file with the label `-` and the note `ignored` (a
+crisis-file turn keeps its evidence and gets `; ignored` at the end). Training and scoring
+skip it, and `probe label` does not offer it. Use it for a message to the developer or a test
+of the program that should not count, while you keep chatting; a later `:wrong` pick on the
+same turn undoes it. It is also in the `:other` list. Crisis is never offered. Picking among the
 columns also says which model you trusted for the turn. A turn with no answers to offer (the
 models failed) gets the ranked readings in plain words (the phrases of `data/clarify.txt`)
 instead. `:other` is the older fix: the cascade's top 5 ranked readings with intent names and

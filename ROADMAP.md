@@ -301,6 +301,13 @@ what's best where.
   with confidence and missed. Only these extras are NOT built, and are
   optional: more than two options in the uncertain dialog, a wider
   "uncertain" bar in train, an `aside` entry.
+- **`:wrong` has an `i` / `ignore` entry (user, 2026-12-17).** It marks the turn
+  `-` + note `ignored` (crisis file: `; ignored` on the evidence); `probe label`
+  skips it, and GATE/training must skip it too (nothing reads the logs yet). The
+  user's view: typos and asides are normal data and are kept when the label is
+  right; `ignored` is for the few that should not count. Not built: the review
+  pass over `accepted` lines, and not trusting undecided / `none` accepted
+  turns (audit items 1-3, 2026-12-17).
 - **Record WHICH COLUMN the person picked (user decision, 2026-12-17: "this is the
   important stuff to be training with"; `:next` / `:prev` / `:other` matter less).**
   Prompted by the observation that ELIZA 1966's own reply is sometimes the best

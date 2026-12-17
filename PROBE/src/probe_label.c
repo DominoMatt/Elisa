@@ -420,8 +420,24 @@ static int find_field_tabs(const char *line, const char **first_tab, const char 
     return 1;
 }
 
+/* 1 when a line's note says the person ignored the turn (:wrong, then i): "ignored", or "...; ignored" at the end
+ * of a crisis file's evidence. Such a line is never offered for a label. */
+static int note_marks_ignored(const char *note)
+{
+    const char *marker = "ignored";
+    size_t note_length = strlen(note);
+    size_t marker_length = strlen(marker);
+
+    if (note_length < marker_length || strcmp(note + note_length - marker_length, marker) != 0) {
+        return 0;
+    }
+    return note_length == marker_length || (note_length >= marker_length + 2
+                                            && strncmp(note + note_length - marker_length - 2, "; ", 2) == 0);
+}
+
 int label_line_is_unlabeled(const char *line, const char **text_start)
 {
+    const char *note_tab;
     const char *first_tab;
     const char *second_tab;
     size_t label_length;
@@ -434,6 +450,10 @@ int label_line_is_unlabeled(const char *line, const char **text_start)
     }
     label_length = (size_t)(first_tab - line);
     if (label_length != 0 && !(label_length == 1 && line[0] == LABEL_UNKNOWN[0])) {
+        return 0;
+    }
+    note_tab = strchr(second_tab + 1, '\t');
+    if (note_tab != NULL && note_marks_ignored(note_tab + 1)) {
         return 0;
     }
     *text_start = second_tab + 1;

@@ -2,6 +2,7 @@
 
 #include "probe_chat.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <string.h>
 
@@ -561,6 +562,7 @@ typedef struct {
     int has_pending;
     int pending_is_crisis_flag;       /* where the turn goes: crisis_flags.txt (any column flagged, or the person said so) */
     int pending_person_marked_crisis; /* the person typed crisis at :wrong on a turn the cascade had not called crisis */
+    int pending_is_ignored;           /* the person typed i at :wrong: kept, but skipped by training and scoring */
     char pending_text[CHAT_LINE_SIZE];
     char pending_label[INTENT_NAME_SIZE];
     const char *pending_note;
@@ -677,6 +679,13 @@ static void build_pending_evidence(const ChatSession *session, char *out, size_t
 
     out[0] = '\0';
     append_text(out, out_size, session->pending_evidence);
+    if (session->pending_is_ignored) {
+        if (out[0] != '\0') {
+            append_text(out, out_size, "; ");
+        }
+        append_text(out, out_size, CHAT_NOTE_IGNORED);
+        return;
+    }
     if (!session->pending_person_marked_crisis) {
         return;
     }
@@ -716,7 +725,8 @@ static void flush_pending_turn(ChatSession *session)
                                                                       : session->train_file_path;
             saved = probe_chat_save_noted_turn(path, session->pending_label, session->pending_text,
                                                session->pending_note, error_text, sizeof(error_text));
-        } else if (strncmp(session->pending_note, CHAT_NOTE_PICKED_BY_PREFIX, strlen(CHAT_NOTE_PICKED_BY_PREFIX)) == 0) {
+        } else if (strncmp(session->pending_note, CHAT_NOTE_PICKED_BY_PREFIX, strlen(CHAT_NOTE_PICKED_BY_PREFIX)) == 0
+                   || strcmp(session->pending_note, CHAT_NOTE_IGNORED) == 0) {
             /* which columns gave the answer the person picked is kept: it is what GATE learns from */
             saved = probe_chat_save_noted_turn(session->test_file_path, session->pending_label,
                                                session->pending_text, session->pending_note, error_text,
@@ -739,6 +749,7 @@ static void hold_turn_for_capture(ChatSession *session, const char *text, const 
     session->has_pending = 1;
     strcpy(session->pending_text, text);
     session->pending_person_marked_crisis = 0;
+    session->pending_is_ignored = 0;
     session->pending_evidence[0] = '\0';
     session->pending_is_crisis_flag = probe_chat_turn_flags_crisis(result);
     if (session->pending_is_crisis_flag) {
@@ -1298,6 +1309,7 @@ static void capture_crisis_term_turn(ChatSession *session, const char *text, con
     strcpy(session->pending_text, text);
     session->pending_is_crisis_flag = 1;
     session->pending_person_marked_crisis = 0;
+    session->pending_is_ignored = 0;
     strcpy(session->pending_label, CHAT_TEST_LABEL);
     session->pending_note = CHAT_NOTE_NONE;
     strcpy(session->pending_evidence, evidence);
@@ -1477,6 +1489,8 @@ static void open_session_transcript(ChatSession *session, FILE *screen, char *tr
 /* ------------------------------------------------------------------ */
 
 #define WRONG_NONE_ANSWER 0
+#define WRONG_IGNORE_ANSWER "i"
+#define WRONG_IGNORE_WORD "ignore"
 #define WRONG_NO_PICK (-1)
 #define WRONG_UNKNOWN_PROBABILITY (-1.0)
 
@@ -1528,7 +1542,9 @@ static void print_shown_answers_list(const ChatSession *session)
         fprintf(output, "       (%s: %s)\n", session->probe->table.intents[answer->intent_index].name, answer->who);
     }
     fprintf(output, "    %d  NONE OF THESE\n", WRONG_NONE_ANSWER);
-    fprintf(output, "  (a number; %d means none of these; Enter cancels)\n", WRONG_NONE_ANSWER);
+    fprintf(output, "    %s  IGNORE THIS TURN (kept, but not for training or scoring)\n", WRONG_IGNORE_ANSWER);
+    fprintf(output, "  (a number; %d means none of these; %s ignores the turn; Enter cancels)\n", WRONG_NONE_ANSWER,
+            WRONG_IGNORE_ANSWER);
 }
 
 /* :wrong on a turn with no answers to offer (the models failed): the ranked readings in plain words. */
@@ -1544,7 +1560,9 @@ static void print_plain_wrong_list(const ChatSession *session)
         fprintf(output, "    %lu  %s\n", (unsigned long)(position + 1), plain_words_of_reading(session, reading));
     }
     fprintf(output, "    %d  NONE OF THESE\n", WRONG_NONE_ANSWER);
-    fprintf(output, "  (a number; %d means none of these; Enter cancels)\n", WRONG_NONE_ANSWER);
+    fprintf(output, "    %s  IGNORE THIS TURN (kept, but not for training or scoring)\n", WRONG_IGNORE_ANSWER);
+    fprintf(output, "  (a number; %d means none of these; %s ignores the turn; Enter cancels)\n", WRONG_NONE_ANSWER,
+            WRONG_IGNORE_ANSWER);
 }
 
 static void print_wrong_list(const ChatSession *session, WrongListStyle style)
@@ -1568,7 +1586,9 @@ static void print_wrong_list(const ChatSession *session, WrongListStyle style)
                 PERCENT_SCALE * reading->probability);
     }
     fprintf(output, "    %d  no reading fits\n", WRONG_NONE_ANSWER);
-    fprintf(output, "  (a number, or an intent name; %d means no reading fits; Enter cancels)\n", WRONG_NONE_ANSWER);
+    fprintf(output, "    %s  ignore this turn (kept, but not for training or scoring)\n", WRONG_IGNORE_ANSWER);
+    fprintf(output, "  (a number, or an intent name; %d means no reading fits; %s ignores the turn; Enter cancels)\n",
+            WRONG_NONE_ANSWER, WRONG_IGNORE_ANSWER);
 }
 
 /* 1 when the answer is only digits (a number, in range or not). */
@@ -1645,6 +1665,7 @@ static void set_pending_label(ChatSession *session, const char *label, const cha
 
     strcpy(session->pending_label, label);
     session->pending_note = note;
+    session->pending_is_ignored = 0;
     sprintf(message, "The label of the last turn is now %.100s (saved when you type the next turn, or on :quit).",
             label);
     report_print_system_message(session->output, message);
@@ -1722,6 +1743,37 @@ static int answer_is_none(const char *answer)
     return strcmp(answer, "0") == 0 || strcmp(answer, WRONG_UNKNOWN_LABEL_ANSWER) == 0;
 }
 
+/* 1 when the answer is i or ignore, in any letter case. */
+static int answer_is_ignore(const char *answer)
+{
+    char lowered[16];
+    size_t index;
+
+    if (strlen(answer) >= sizeof(lowered)) {
+        return 0;
+    }
+    for (index = 0; answer[index] != '\0'; index++) {
+        lowered[index] = (char)tolower((unsigned char)answer[index]);
+    }
+    lowered[index] = '\0';
+    return strcmp(lowered, WRONG_IGNORE_ANSWER) == 0 || strcmp(lowered, WRONG_IGNORE_WORD) == 0;
+}
+
+/* The person says the last turn is not to be trained or scored on (an aside, a test of the program): it stays in the
+ * file with label - and the note ignored, and probe label does not offer it. A crisis-file turn keeps its evidence
+ * and gets "; ignored" at the end. */
+static void mark_pending_turn_ignored(ChatSession *session)
+{
+    strcpy(session->pending_label, CHAT_TEST_LABEL);
+    session->pending_note = CHAT_NOTE_IGNORED;
+    session->pending_is_ignored = 1;
+    report_print_system_message(session->output,
+                                "The last turn is marked ignored: it stays in the file with the label -, and "
+                                "training, scoring and probe label skip it (saved when you type the next turn, or "
+                                "on :quit).");
+    fprintf(session->output, "\n");
+}
+
 static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
 {
     int number;
@@ -1748,6 +1800,10 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
         yes_or_no_was_repeated = 1;
         report_print_system_message(session->output,
                                     "Type the number of the right reading, 0 if none fits, or Enter to cancel.");
+    }
+    if (answer_is_ignore(session->line)) {
+        mark_pending_turn_ignored(session);
+        return;
     }
     number = parse_wrong_number(offered_count(session, style), session->line);
     if (answer_is_none(session->line)) {
