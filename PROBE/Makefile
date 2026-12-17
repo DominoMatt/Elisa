@@ -62,18 +62,24 @@ $(BUILD_DIR)/test_router_sanitized: tests/test_router.c $(LIBRARY_SOURCES) $(LIB
 $(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
+# Tests can load a real model, so they run under the shared model lock (one model in
+# memory at a time, across all programs). If a chat or another run holds it, the tests
+# say so and wait.
+MODEL_LOCK = ../.model.lock
+WITH_MODEL_LOCK = flock -n $(MODEL_LOCK) true || echo "waiting for $(MODEL_LOCK): another program has a model loaded"; flock $(MODEL_LOCK)
+
 FIXTURE_DIRECTORIES = $(BUILD_DIR)/probe_fixture/cache $(BUILD_DIR)/probe_fixture/heads
 
 test: $(TEST_BINARIES)
 	mkdir -p $(FIXTURE_DIRECTORIES)
-	./$(BUILD_DIR)/test_router
-	./$(BUILD_DIR)/test_probe
+	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_router
+	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_probe
 
 # make check runs the same tests under the sanitizers (slower).
 check: $(SANITIZED_TEST_BINARIES)
 	mkdir -p $(FIXTURE_DIRECTORIES)
-	./$(BUILD_DIR)/test_router_sanitized
-	./$(BUILD_DIR)/test_probe_sanitized
+	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_router_sanitized
+	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_probe_sanitized
 
 clean:
 	rm -rf probe $(BUILD_DIR)

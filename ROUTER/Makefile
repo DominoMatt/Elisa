@@ -48,15 +48,21 @@ $(BUILD_DIR):
 $(TEST_BINARY): tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
+# Tests can load a real model, so they run under the shared model lock (one model in
+# memory at a time, across all programs). If a chat or another run holds it, the tests
+# say so and wait.
+MODEL_LOCK = ../.model.lock
+WITH_MODEL_LOCK = flock -n $(MODEL_LOCK) true || echo "waiting for $(MODEL_LOCK): another program has a model loaded"; flock $(MODEL_LOCK)
+
 $(SANITIZED_TEST_BINARY): tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 test: $(TEST_BINARY)
-	./$(TEST_BINARY)
+	$(WITH_MODEL_LOCK) ./$(TEST_BINARY)
 
 # make check runs the same tests under the sanitizers (slower).
 check: $(SANITIZED_TEST_BINARY)
-	./$(SANITIZED_TEST_BINARY)
+	$(WITH_MODEL_LOCK) ./$(SANITIZED_TEST_BINARY)
 
 clean:
 	rm -rf router $(BUILD_DIR)

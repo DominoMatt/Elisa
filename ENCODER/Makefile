@@ -34,13 +34,19 @@ $(TEST_BINARY): tests/test_encoder.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(B
 $(SANITIZED_TEST_BINARY): tests/test_encoder.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_encoder.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
+# Tests can load a real model, so they run under the shared model lock (one model in
+# memory at a time, across all programs). If a chat or another run holds it, the tests
+# say so and wait.
+MODEL_LOCK = ../.model.lock
+WITH_MODEL_LOCK = flock -n $(MODEL_LOCK) true || echo "waiting for $(MODEL_LOCK): another program has a model loaded"; flock $(MODEL_LOCK)
+
 # make test runs every reference sentence; make check (sanitizers, much
 # slower) skips the two very long ones, s29 and s30.
 test: $(TEST_BINARY)
-	./$(TEST_BINARY)
+	$(WITH_MODEL_LOCK) ./$(TEST_BINARY)
 
 check: $(SANITIZED_TEST_BINARY)
-	./$(SANITIZED_TEST_BINARY) --skip-long
+	$(WITH_MODEL_LOCK) ./$(SANITIZED_TEST_BINARY) --skip-long
 
 clean:
 	rm -rf encoder $(BUILD_DIR)
