@@ -64,7 +64,7 @@ Under the one-model rule run every command that may load a model, `batch`,
 
 ## probe batch
 
-    flock ../.model.lock ./probe batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]
+    flock ../.model.lock ./probe batch FILE [--script NAME] [--no-standin] [--cascade-only] [--conversations] [--out FILE]
 
 Runs every turn of FILE through all five columns and prints a report; `--out FILE`
 writes the same report to a file too (`results/` is git-ignored). Progress lines
@@ -126,6 +126,28 @@ when turns carry labels, the accuracy of each column overall and per tag (any la
 counts), the models' top-pick-only accuracy (no crisis rules; this is the number
 `probe eval` prints), and the most frequent wrong pairs per column (first label ->
 answered).
+
+**--conversations and the flow block.** Without the option the whole file is one
+spoken conversation (the replies' rotation and the flow rules run from the first turn
+to the last). With `--conversations` a conversation is a run of turns with equal tags
+(a turn with no tag counts as the tag `""`): whenever a turn's tag differs from the
+previous turn's, the spoken conversation restarts (ELIZA, the reply rotations and the
+flow memory start again), so a file of several invented conversations can be told apart
+by giving each its own tag. Only then, after the summary, the report prints a `flow`
+block, counted on the spoken (cascade) replies:
+
+- `turns`, `conversations`: how many of each.
+- `repeated replies`: turns whose reply text equals an earlier reply of the same
+  conversation (crisis replies excluded).
+- `goodbyes not on the last turn of their conversation`: turns the cascade read as
+  goodbye that are not the last turn of their conversation. The second number,
+  `(N against the label)`, counts those whose label does not include goodbye (false
+  goodbyes). Turns without a label do not count in it.
+- `generic replies`: ELIZA's NONE rules or a memory, no keyword.
+- `rules fired`: how often each conversation-flow rule changed a reply: weak goodbye,
+  repeat avoided, repeat kept (every retry still repeated), welcome back, second hello.
+
+Without `--conversations` nothing of this is printed.
 
 **How to read the numbers.**
 
@@ -339,6 +361,11 @@ Four rules shape the reply that is SPOKEN (the cascade column: what `chat`, `cha
 2. **Weak goodbye.** A cascade reading of goodbye (not crisis) below `GOODBYE_SURE_BAR`
    (0.90) in a turn with no farewell cue is answered with the cascade's next reading. The
    cascade column's intent and probability change, so reports and accuracy show it.
+   **This rule is in doubt.** A 5-fold held-out check on the training data (2026-12-17)
+   scored it -5 at 0.90 (8 switches: 0 fixed, 5 broken, real goodbyes the cue list
+   missed), while on the test sets it fired 3 times, all for the better. See ROADMAP
+   section 8 for the next step (look at the 8 turns, then extend the cue list, lower the
+   bar or drop the rule).
 3. **Welcome back.** After a spoken goodbye, a greeting reading is answered "WELCOME BACK.
    WHAT WOULD YOU LIKE TO TALK ABOUT"; any other reading (not goodbye, not crisis) gets
    "WELCOME BACK. " in front of its reply (if it fits).

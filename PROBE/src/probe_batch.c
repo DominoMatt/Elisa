@@ -358,3 +358,21 @@ int batch_turn_label_matches(const BatchTurn *turn, size_t predicted_index)
     }
     return 0;
 }
+
+void batch_turns_find_conversation_starts(const BatchTurnSet *set, int *starts)
+{
+    size_t turn_index;
+
+    for (turn_index = 0; turn_index < set->count; turn_index++) {
+        int is_first_turn = turn_index == 0;
+        int tag_changed = 0;
+
+        if (!is_first_turn) {
+            const char *previous_tag = set->items[turn_index - 1].tag;
+            const char *this_tag = set->items[turn_index].tag;
+
+            tag_changed = strcmp(previous_tag, this_tag) != 0;
+        }
+        starts[turn_index] = is_first_turn || tag_changed;
+    }
+}

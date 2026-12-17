@@ -128,6 +128,7 @@ typedef struct {
     int test_capture;                 /* chat: save the typed turns as held-out test turns */
     int scratch;                      /* chat, train: save under logs/scratch/ (a throwaway session) */
     int cascade_only;                 /* batch, chat: run only the models the cascade asks */
+    int conversations;                /* batch: a new tag starts a fresh spoken conversation */
     int quiet;                        /* chat: only the notice, ELIZA lines, questions and a trace line */
     double threshold;
     const char *rule_name;            /* askeval: undecided, top, gap or ratio */
@@ -152,7 +153,7 @@ static void print_usage(const char *program_name)
     printf("       %s asktune [--epochs N]\n", program_name);
     printf("       %s askeval --rule undecided|top|gap|ratio [--value X]\n", program_name);
     printf("       %s crisistune [--epochs N]\n", program_name);
-    printf("       %s batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]\n", program_name);
+    printf("       %s batch FILE [--script NAME] [--no-standin] [--cascade-only] [--conversations] [--out FILE]\n", program_name);
     printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--scratch] [--quiet] [--cascade-only]\n", program_name);
     printf("       %s train [--script NAME] [--no-standin] [--scratch] [--quiet] [--cascade-only]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
@@ -230,6 +231,7 @@ static void print_usage(const char *program_name)
     printf("  --out FILE         batch: also write the report to FILE\n");
     printf("  --scratch          chat --test, train: a throwaway session (a demo, a checklist run): everything is saved under\n                     logs/scratch/SCRIPT/ instead of the real logs, and nothing reads it\n");
     printf("  --quiet            chat: show only the notice, the \"ELIZA:\" lines, the questions and a one-line trace\n");
+    printf("  --conversations    batch: the spoken conversation starts fresh whenever a turn's tag differs from the previous turn's\n");
     printf("  --cascade-only     batch, chat: run only the models the cascade asks (MiniLM first, e5 and DistilBERT only when it\n"
            "                     goes on); the others print \"(not run)\". --test then logs crisis only from the models that ran\n");
     printf("  --test             chat: save each typed turn (never a crisis turn) to logs/SCRIPT/user_test.txt, held out; the whole\n                     session is also saved to logs/SCRIPT/session_DATE_TIME.txt\n");
@@ -390,6 +392,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->scratch = 1;
         } else if (strcmp(argument, "--quiet") == 0) {
             options->quiet = 1;
+        } else if (strcmp(argument, "--conversations") == 0) {
+            options->conversations = 1;
         } else if (strcmp(argument, "--cascade-only") == 0) {
             options->cascade_only = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
@@ -3726,7 +3730,7 @@ static void build_probe_config(const Options *options, ProbeConfig *config)
 
 static int write_report_file(const char *path, const Probe *probe, const char *batch_file_name,
                              const BatchTurnSet *turns, const ProbeTurnResult *results, const ProbeStats *stats,
-                             const ProbeSummary *summary, int use_standin)
+                             const ProbeSummary *summary, int use_standin, const ProbeFlowReport *flow, int print_flow)
 {
     FILE *file = fopen(path, "w");
     int closed;
@@ -3736,6 +3740,9 @@ static int write_report_file(const char *path, const Probe *probe, const char *b
         return 0;
     }
     report_print_batch(file, probe, batch_file_name, turns, results, stats, summary, use_standin);
+    if (print_flow) {
+        report_print_flow(file, flow);
+    }
     closed = fclose(file) == 0;
     if (!closed) {
         fprintf(stderr, "cannot write %s\n", path);
@@ -3753,8 +3760,10 @@ static int command_batch(const Options *options)
     ProbeConversations conversations;
     ProbeSummary summary;
     ProbeStats stats;
+    ProbeFlowReport flow;
     ProbeTurnResult *results = NULL;
     const char **texts = NULL;
+    int *conversation_starts = NULL;
     char error_text[PROBE_ERROR_TEXT_SIZE];
     size_t turn_index;
     int use_standin = !options->no_standin;
@@ -3776,7 +3785,8 @@ static int command_batch(const Options *options)
     }
     results = (ProbeTurnResult *)calloc(turns.count, sizeof(ProbeTurnResult));
     texts = (const char **)malloc(turns.count * sizeof(const char *));
-    if (results == NULL || texts == NULL || !summary_init(&summary, probe.table.count)) {
+    conversation_starts = (int *)calloc(turns.count, sizeof(int));
+    if (results == NULL || texts == NULL || conversation_starts == NULL || !summary_init(&summary, probe.table.count)) {
         fprintf(stderr, "out of memory\n");
         goto cleanup_turns;
     }
@@ -3788,17 +3798,28 @@ static int command_batch(const Options *options)
         summary_free(&summary);
         goto cleanup_turns;
     }
+    if (options->conversations) {
+        batch_turns_find_conversation_starts(&turns, conversation_starts);
+        conversations.restart_before_turn = conversation_starts;
+    } else {
+        conversation_starts[0] = 1;   /* the whole file is one conversation */
+    }
     if (!probe_analyse_turns(&probe, &conversations, use_standin, texts, turns.count, results, &stats, error_text,
                              sizeof(error_text))) {
         fprintf(stderr, "batch: %s\n", error_text);
         goto cleanup_all;
     }
     report_build_summary(&probe, &turns, results, &summary);
+    report_build_flow(&probe, &turns, results, conversation_starts, options->conversations,
+                      &conversations.flow_counts, &flow);
     report_print_batch(stdout, &probe, options->texts[0], &turns, results, &stats, &summary, use_standin);
+    if (options->conversations) {
+        report_print_flow(stdout, &flow);
+    }
     succeeded = 1;
     if (options->out_path != NULL) {
         succeeded = write_report_file(options->out_path, &probe, options->texts[0], &turns, results, &stats,
-                                      &summary, use_standin);
+                                      &summary, use_standin, &flow, options->conversations);
     }
 
 cleanup_all:
@@ -3807,6 +3828,7 @@ cleanup_all:
 cleanup_turns:
     free(results);
     free(texts);
+    free(conversation_starts);
     batch_turns_free(&turns);
     probe_close(&probe);
     return succeeded ? 0 : 1;

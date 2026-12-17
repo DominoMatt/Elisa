@@ -66,6 +66,11 @@ int batch_turns_load(const char *path,
 
 void batch_turns_free(BatchTurnSet *set);
 
+/* Where a new conversation starts (`probe batch --conversations`): starts[i]
+ * is 1 when turn i is the first turn or its tag differs from turn i-1's (a
+ * turn with no tag counts as the tag ""). starts has set->count entries. */
+void batch_turns_find_conversation_starts(const BatchTurnSet *set, int *starts);
+
 /* How many turns carry at least one label. */
 size_t batch_turns_labeled_count(const BatchTurnSet *set);
 

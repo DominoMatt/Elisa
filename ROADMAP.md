@@ -294,6 +294,59 @@ what's best where.
     why (crisis untouched): 1.5-2x no change, 3x 83.7%, 10x 83.0%. People
     rarely answer ELIZA's question (about 5 of 36 such turns), and those
     were already right. The flow broke in the replies, not the reading.
+  - *Also tried and thrown away, later the same day: "costly readings must
+    be sure".* The weak-goodbye bar extended to the intents whose replies
+    talk about the conversation itself (about_eliza, gibberish,
+    task_request, meta_identity, hostility, jailbreak): below the bar, the
+    cascade's next reading answers. Worse almost everywhere: bar 0.90 gave
+    the 443-turn test 86.0% (from 88.3%), flow 84.2% (from 84.9%), idioms
+    72.8% (from 72.0%); bar 0.70 86.9% / 84.2% / 72.8%; bar 0.50 neutral.
+    On 5-fold held-out training predictions (a throwaway `probe costlytune`)
+    every intent was negative at 0.90 (about_eliza -7, meta_identity -6,
+    gibberish -5, task_request -3, hostility -3, jailbreak -2); the best
+    bars found were net +1 on 3-11 switches, which is noise. Why: when the
+    cascade is wrong on these intents its next reading is usually wrong too
+    (10-30%), and when it is right at 50-80% the switch breaks it; most
+    changed replies read worse ("stfu": I AM ONLY A PROGRAM. PLEASE
+    CONTINUE -> I AM NOT SURE I UNDERSTAND YOU FULLY). Crisis identical in
+    every run. The lesson of the day: tweaks that second-guess the
+    cascade's reading lose; the gains came from how ELIZA replies. A
+    better aim for these intents is gentler wording of their own replies
+    when they may be wrong, not a switch of reading (not tried).
+  - *The weak-goodbye rule itself is in doubt.* The same held-out training
+    check scores it -5 at 0.90 (8 switches: 0 fixed, 5 broken, real
+    goodbyes the cue list missed); on the test sets it fires 3 times, all
+    for the better. A missed goodbye costs less than a false one, which a
+    net count ignores. To do: look at those 8 training turns, then extend
+    the cue list, lower the bar (0.50 switches 2) or drop the rule.
+  - *To try next (noted 2026-12-17, not decided; work on the reply side,
+    not the reading).*
+    1. Settle the weak-goodbye rule (see above: the 8 training turns).
+    2. Gentler wording for the replies that accuse or deflect when they
+       may be wrong (gibberish: THAT DID NOT COME OUT AS WORDS TO ME;
+       about_eliza: WE WERE DISCUSSING YOU - NOT ME; hostility), for
+       example only when the reading is not sure. Changes wording, never
+       a reading.
+    3. A neutral reply for unsure turns (PLEASE GO ON, I SEE, or ELIZA
+       1966's own reply), including a "carry on" case for turns like "ok
+       lets continue"; ties in with the `aside` idea.
+    4. Carry the topic: keep the last solid subject (ELIZA keyword or
+       stand-in word) in the flow memory and use it in place of a generic
+       reply (EARLIER YOU MENTIONED YOUR SISTER), and after a welcome back
+       (WELCOME BACK. YOU WERE TELLING ME ABOUT YOUR SISTER). A first step
+       toward "Memory for characters". Pairs with 3: no sure reading ->
+       the topic -> else PLEASE GO ON.
+    5. Notice a returning theme: the same intent 3 times in the window ->
+       YOU KEEP COMING BACK TO YOUR FAMILY.
+    6. Real data: a `probe chat --test` session talking naturally, and the
+       user's session logs replayed as conversations with `probe batch
+       --conversations`; the user reviews the flow file's labels (most are
+       Claude's guesses) so its numbers can be trusted.
+    7. Clumsy 1966 echoes (DOES THINKING OF MOST IS THE SOUND OF RAIN ON
+       THE TIN ROOF BRING ANYTHING ELSE TO MIND): length is not the signal;
+       collect `:wrong` picks first to see how often it matters.
+    8. Crisis false alarms remain the biggest break in flow; they wait for
+       the tune the user schedules (context must never switch crisis off).
   - *Regression, old build vs new.* 443-turn test 88.3% -> 88.3%, no
     reading changed (crisis 16/16, 16 false alarms in both); idioms (232)
     71.6% -> 72.0% (only change: "Good day to you." goodbye -> greeting,

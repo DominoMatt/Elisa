@@ -1096,13 +1096,14 @@ static int switch_weak_goodbye(const Probe *probe, const ProbeConversations *con
  * that is new; keeps the last one when every try repeats. Returns 1 and the
  * trace note when the first reply was a repeat. */
 static int avoid_repeated_reply(const Probe *probe, ProbeConversations *conversations, ProbeColumn *column,
-                                const char *text, char *note)
+                                const char *text, char *note, int *repeat_was_kept)
 {
     const ProbeFlowState *flow_state = &conversations->flow_state;
     char repeated_text[REPLY_TEXT_SIZE];
     size_t retry_count = 0;
     int was_repeat = probe_flow_reply_was_recent(flow_state, column->reply.text);
 
+    *repeat_was_kept = 0;
     if (!was_repeat) {
         return 0;
     }
@@ -1114,6 +1115,7 @@ static int avoid_repeated_reply(const Probe *probe, ProbeConversations *conversa
     }
     if (column->has_reply && probe_flow_reply_was_recent(flow_state, column->reply.text)) {
         sprintf(note, "repeat of \"%.100s\" kept after %d tries", repeated_text, FLOW_REPEAT_RETRIES);
+        *repeat_was_kept = 1;
     } else {
         sprintf(note, "repeat of \"%.100s\" avoided", repeated_text);
     }
@@ -1121,8 +1123,9 @@ static int avoid_repeated_reply(const Probe *probe, ProbeConversations *conversa
 }
 
 /* Rules welcome back and second hello, on the reply the column speaks. */
-static void apply_stage_rules(const Probe *probe, const ProbeConversations *conversations, ProbeColumn *column)
+static void apply_stage_rules(const Probe *probe, ProbeConversations *conversations, ProbeColumn *column)
 {
+    ProbeFlowCounts *flow_counts = &conversations->flow_counts;
     const ProbeFlowData *flow_data = &conversations->flow_data;
     const ProbeFlowState *flow_state = &conversations->flow_state;
     int is_goodbye = intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
@@ -1133,13 +1136,16 @@ static void apply_stage_rules(const Probe *probe, const ProbeConversations *conv
         if (is_greeting && flow_data->has_welcome_back) {
             strcpy(column->reply.text, flow_data->welcome_back);
             probe_flow_append_detail(&column->reply, "welcome back after a goodbye");
+            flow_counts->welcome_back++;
         } else if (!is_greeting && flow_data->has_welcome_back_prefix
                    && probe_flow_prefix_reply(&column->reply, flow_data->welcome_back_prefix)) {
             probe_flow_append_detail(&column->reply, "welcome back after a goodbye");
+            flow_counts->welcome_back++;
         }
     } else if (is_greeting && !is_first_turn && !flow_state->previous_was_goodbye && flow_data->has_hello_again) {
         strcpy(column->reply.text, flow_data->hello_again);
         probe_flow_append_detail(&column->reply, "second hello");
+        flow_counts->second_hello++;
     }
 }
 
@@ -1154,18 +1160,25 @@ static void speak_cascade_turn(const Probe *probe, ProbeConversations *conversat
     char repeat_note[FLOW_NOTE_SIZE];
     int did_switch = switch_weak_goodbye(probe, conversations, result, text, switch_note);
     int did_avoid_repeat = 0;
+    int repeat_was_kept = 0;
 
     reply_for_one_turn(probe, &conversations->spoken, column, text);
     if (column->has_reply && !column->is_crisis) {
-        did_avoid_repeat = avoid_repeated_reply(probe, conversations, column, text, repeat_note);
+        did_avoid_repeat = avoid_repeated_reply(probe, conversations, column, text, repeat_note, &repeat_was_kept);
     }
     if (column->has_reply) {
         probe_flow_remember_reply(flow_state, column->reply.text);
         if (did_switch) {
             probe_flow_append_detail(&column->reply, switch_note);
+            conversations->flow_counts.weak_goodbye++;
         }
         if (did_avoid_repeat) {
             probe_flow_append_detail(&column->reply, repeat_note);
+            if (repeat_was_kept) {
+                conversations->flow_counts.repeat_kept++;
+            } else {
+                conversations->flow_counts.repeat_avoided++;
+            }
         }
         if (!column->is_crisis) {
             apply_stage_rules(probe, conversations, column);
@@ -1174,6 +1187,14 @@ static void speak_cascade_turn(const Probe *probe, ProbeConversations *conversat
     flow_state->previous_was_goodbye = column->has_reading && !column->is_crisis
                                        && intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
     flow_state->spoken_turn_count++;
+}
+
+/* A fresh conversation in the middle of a run: ELIZA's engines, the reply
+ * rotations and the flow memory start again. The flow counts keep counting. */
+static int start_fresh_conversation(ProbeConversations *conversations, char *error_text, size_t error_text_size)
+{
+    memset(&conversations->flow_state, 0, sizeof(conversations->flow_state));
+    return reply_context_reset(&conversations->spoken, error_text, error_text_size);
 }
 
 /* The turn's replies: the model columns preview, the cascade column speaks.
@@ -1192,7 +1213,12 @@ static int reply_for_turns(const Probe *probe, ProbeConversations *conversations
         ProbeTurnResult *result = &results[text_index];
         ProbeConversationState state_before_turn;
         size_t model_index;
+        int turn_restarts = conversations->restart_before_turn != NULL
+                            && conversations->restart_before_turn[text_index];
 
+        if (turn_restarts && !start_fresh_conversation(conversations, error_text, error_text_size)) {
+            return 0;
+        }
         if (!probe_conversations_save_state(conversations, &state_before_turn)) {
             set_error(error_text, error_text_size, "Out of memory: the replies could not be made.");
             return 0;

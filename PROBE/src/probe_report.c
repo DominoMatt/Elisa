@@ -659,3 +659,94 @@ void report_print_batch(FILE *out,
     }
     report_print_summary(out, probe, turns, stats, summary, use_standin);
 }
+
+/* ------------------------------------------------------------------ */
+/* The flow block                                                       */
+/* ------------------------------------------------------------------ */
+
+#define NO_KEYWORD_DETAIL_PREFIX "no keyword"
+
+static int reply_is_generic(const ProbeColumn *column)
+{
+    size_t prefix_length = strlen(NO_KEYWORD_DETAIL_PREFIX);
+
+    if (!column->has_reply || column->is_crisis || column->reply.step != REPLY_STEP_ELIZA) {
+        return 0;
+    }
+    return strncmp(column->reply.detail, NO_KEYWORD_DETAIL_PREFIX, prefix_length) == 0;
+}
+
+static int reply_was_spoken_earlier(const ProbeTurnResult *results, size_t conversation_start, size_t turn_index)
+{
+    const char *reply_text = results[turn_index].columns[PROBE_COLUMN_CASCADE].reply.text;
+    size_t earlier_index;
+
+    for (earlier_index = conversation_start; earlier_index < turn_index; earlier_index++) {
+        const ProbeColumn *earlier = &results[earlier_index].columns[PROBE_COLUMN_CASCADE];
+
+        if (earlier->has_reply && !earlier->is_crisis && strcmp(earlier->reply.text, reply_text) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void report_build_flow(const Probe *probe,
+                       const BatchTurnSet *turns,
+                       const ProbeTurnResult *results,
+                       const int *conversation_starts,
+                       int by_tag,
+                       const ProbeFlowCounts *rules,
+                       ProbeFlowReport *flow)
+{
+    size_t conversation_start = 0;
+    size_t turn_index;
+
+    memset(flow, 0, sizeof(*flow));
+    flow->turns = turns->count;
+    flow->by_tag = by_tag;
+    flow->rules = *rules;
+    for (turn_index = 0; turn_index < turns->count; turn_index++) {
+        const ProbeColumn *column = &results[turn_index].columns[PROBE_COLUMN_CASCADE];
+        int turn_starts_conversation = turn_index == 0 || conversation_starts[turn_index];
+        int turn_is_last_of_conversation = turn_index + 1 == turns->count || conversation_starts[turn_index + 1];
+
+        if (turn_starts_conversation) {
+            conversation_start = turn_index;
+            flow->conversations++;
+        }
+        if (column->has_reply && !column->is_crisis && reply_was_spoken_earlier(results, conversation_start, turn_index)) {
+            flow->repeated_replies++;
+        }
+        if (column->has_reading && !column->is_crisis && !turn_is_last_of_conversation
+            && probe_column_intent_name(probe, column) != NULL
+            && strcmp(probe_column_intent_name(probe, column), "goodbye") == 0) {
+            const BatchTurn *turn = &turns->items[turn_index];
+
+            flow->mid_goodbyes++;
+            if (turn->label_count > 0 && !batch_turn_label_matches(turn, (size_t)column->intent_index)) {
+                flow->mid_goodbyes_against_label++;
+            }
+        }
+        if (reply_is_generic(column)) {
+            flow->generic_replies++;
+        }
+    }
+}
+
+void report_print_flow(FILE *out, const ProbeFlowReport *flow)
+{
+    fprintf(out, "\nflow (the spoken cascade replies; %s):\n",
+            flow->by_tag ? "one conversation per tag run, --conversations" : "the whole file is one conversation");
+    fprintf(out, "  turns %lu, conversations %lu\n", (unsigned long)flow->turns, (unsigned long)flow->conversations);
+    fprintf(out, "  repeated replies (same text twice in a conversation, crisis excluded): %lu\n",
+            (unsigned long)flow->repeated_replies);
+    fprintf(out, "  goodbyes not on the last turn of their conversation: %lu (%lu against the label)\n",
+            (unsigned long)flow->mid_goodbyes, (unsigned long)flow->mid_goodbyes_against_label);
+    fprintf(out, "  generic replies (ELIZA's NONE rules or memory, no keyword): %lu\n",
+            (unsigned long)flow->generic_replies);
+    fprintf(out, "  rules fired: weak goodbye %lu, repeat avoided %lu, repeat kept %lu, welcome back %lu, second hello %lu\n",
+            (unsigned long)flow->rules.weak_goodbye, (unsigned long)flow->rules.repeat_avoided,
+            (unsigned long)flow->rules.repeat_kept, (unsigned long)flow->rules.welcome_back,
+            (unsigned long)flow->rules.second_hello);
+}

@@ -150,6 +150,9 @@ typedef struct {
     ProbeFlowData flow_data;     /* farewell cues and flow reply texts, read once when the conversation opens */
     ProbeFlowState flow_state;   /* the spoken conversation's flow memory: :reset (a reopen) clears it */
     ElizaEngine *eliza_engine;   /* NULL: the ELIZA column uses a fresh engine per turn (a batch) */
+    ProbeFlowCounts flow_counts; /* how often each flow rule fired in this run; a reopen clears it */
+    const int *restart_before_turn;   /* NULL, or one flag per turn of the next probe_phase_replies: 1 starts a fresh conversation
+                                         before that turn (batch --conversations). Borrowed; the caller keeps it alive. */
     int is_open;
 } ProbeConversations;
 

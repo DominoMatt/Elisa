@@ -153,6 +153,17 @@ static void test_batch_parsing(void)
     check_true("batch: a good file parses",
                batch_turns_parse(good_file, "turns.txt", &table, &set, error_text, sizeof(error_text)));
     check_whole("batch: comments and blank lines are skipped", 7, set.count);
+    {
+        int starts[7];
+
+        batch_turns_find_conversation_starts(&set, starts);
+        check_whole("batch: the first turn starts a conversation", 1, (unsigned long)starts[0]);
+        check_whole("batch: a new tag starts one", 1, (unsigned long)starts[1]);
+        check_whole("batch: another new tag starts one", 1, (unsigned long)starts[2]);
+        check_whole("batch: going back to no tag starts one", 1, (unsigned long)starts[3]);
+        check_whole("batch: the same (empty) tag continues", 0, (unsigned long)starts[4]);
+        check_whole("batch: still the same tag", 0, (unsigned long)starts[6]);
+    }
     check_text("batch: a bare line is a text", "my mother hates me", set.items[0].text);
     check_whole("batch: a bare line has no label", 0, set.items[0].label_count);
     check_text("batch: a bare line has no tag", BATCH_NO_TAG, set.items[0].tag);
@@ -2291,6 +2302,92 @@ static void test_flow_rules(const Probe *probe)
     probe_conversations_close(&conversations);
 }
 
+/* --conversations: a restart flag clears the rotation, the engines and the flow memory,
+ * and the flow counts and the report numbers follow the conversations. */
+static void test_flow_restart_and_report(const Probe *probe)
+{
+    ProbeConversations conversations;
+    ProbeTurnResult results[FLOW_TURN_CAPACITY];
+    BatchTurnSet turn_set;
+    BatchTurn batch_turns[FLOW_TURN_CAPACITY];
+    ProbeFlowReport flow_report;
+    const char *texts[FLOW_TURN_CAPACITY];
+    int restart_flags[FLOW_TURN_CAPACITY] = {0, 1, 0, 0};
+    int starts_for_report[FLOW_TURN_CAPACITY] = {1, 1, 0, 0};
+    char error_text[ERROR_SIZE];
+    size_t turn_index;
+    char first_reply[REPLY_TEXT_SIZE];
+
+    texts[0] = "bye";
+    texts[1] = "bye";
+    texts[2] = "what about my sister";
+    texts[3] = "bye";
+
+    /* without a restart the second sure goodbye is a repeat and is answered differently */
+    check_true("flow restart: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[1], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    check_true("flow restart: speaks without restart", flow_speak(probe, &conversations, texts, 2, results));
+    check_true("flow restart: no restart, the second reply differs",
+               strcmp(results[0].columns[PROBE_COLUMN_CASCADE].reply.text,
+                      results[1].columns[PROBE_COLUMN_CASCADE].reply.text) != 0);
+    probe_conversations_close(&conversations);
+
+    /* with a restart before turn 2 it starts over: the same first reply, no repeat note, no welcome back */
+    check_true("flow restart: reopens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[1], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[2], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
+    flow_set_reading(probe, &results[3], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    conversations.restart_before_turn = restart_flags;
+    check_true("flow restart: speaks with a restart", flow_speak(probe, &conversations, texts, 4, results));
+    strcpy(first_reply, results[0].columns[PROBE_COLUMN_CASCADE].reply.text);
+    check_text("flow restart: the rotation started over", first_reply,
+               results[1].columns[PROBE_COLUMN_CASCADE].reply.text);
+    check_true("flow restart: no repeat note", !flow_text_contains(results[1].columns[PROBE_COLUMN_CASCADE].reply.detail,
+                                                                    "repeat"));
+    check_whole("flow counts: the weak goodbye was counted", 1, conversations.flow_counts.weak_goodbye);
+    check_whole("flow counts: no repeat was avoided", 0, conversations.flow_counts.repeat_avoided);
+    check_whole("flow counts: turn 3 follows a goodbye in its conversation: welcome back once", 1,
+                conversations.flow_counts.welcome_back);
+
+    /* the report: conversations {turn 1}, {turns 2 to 4}; the goodbye on turn 2 is followed by turn 3 */
+    memset(batch_turns, 0, sizeof(batch_turns));
+    for (turn_index = 0; turn_index < 4; turn_index++) {
+        batch_turns[turn_index].text = (char *)texts[turn_index];
+    }
+    turn_set.items = batch_turns;
+    turn_set.count = 4;
+    starts_for_report[2] = 0;
+    report_build_flow(probe, &turn_set, results, starts_for_report, 1, &conversations.flow_counts, &flow_report);
+    check_whole("flow report: two conversations", 2, flow_report.conversations);
+    check_whole("flow report: four turns", 4, flow_report.turns);
+    check_whole("flow report: the goodbye on turn 2 is mid-conversation (turn 3 follows it)", 1, flow_report.mid_goodbyes);
+    check_whole("flow report: unlabeled turns are not counted against the label", 0,
+                flow_report.mid_goodbyes_against_label);
+    batch_turns[1].label_count = 1;
+    batch_turns[1].label_indices[0] = (size_t)intent_table_find(&probe->table, "family");
+    report_build_flow(probe, &turn_set, results, starts_for_report, 1, &conversations.flow_counts, &flow_report);
+    check_whole("flow report: a mid goodbye whose label is not goodbye is counted against the label", 1,
+                flow_report.mid_goodbyes_against_label);
+    batch_turns[1].label_indices[0] = (size_t)intent_table_find(&probe->table, "goodbye");
+    report_build_flow(probe, &turn_set, results, starts_for_report, 1, &conversations.flow_counts, &flow_report);
+    check_whole("flow report: a mid goodbye labeled goodbye is not", 0, flow_report.mid_goodbyes_against_label);
+    batch_turns[1].label_count = 0;
+    check_whole("flow report: no repeat across the restart", 0, flow_report.repeated_replies);
+    check_whole("flow report: the rule counts are copied", 1, flow_report.rules.weak_goodbye);
+
+    /* the same turns as ONE conversation: turn 4's reply may equal turn 1's only if the window said so;
+     * the number of conversations is 1 */
+    starts_for_report[1] = 0;
+    report_build_flow(probe, &turn_set, results, starts_for_report, 0, &conversations.flow_counts, &flow_report);
+    check_whole("flow report: one conversation without by_tag", 1, flow_report.conversations);
+    check_true("flow report: turns 1 and 2 now count as a repeat", flow_report.repeated_replies >= 1);
+    probe_conversations_close(&conversations);
+}
+
 static void test_cascade_source_kinds(const Probe *probe)
 {
     ProbeTurnResult result;
@@ -3540,6 +3637,7 @@ static void test_chat_and_label(void)
     test_cascade_source_kinds(&probe);
     test_flow_cues_and_window();
     test_flow_rules(&probe);
+    test_flow_restart_and_report(&probe);
     test_chat_follows_model(&probe);
     test_transcript_writer(&probe);
     test_train_hash();

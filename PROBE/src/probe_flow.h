@@ -46,6 +46,17 @@ typedef struct {
     size_t spoken_turn_count;
 } ProbeFlowState;
 
+/* How often each rule fired. A report counter: it belongs to the whole run
+ * (a batch with --conversations restarts the flow state, not these) and is
+ * not part of the saved conversation state. */
+typedef struct {
+    size_t weak_goodbye;
+    size_t repeat_avoided;
+    size_t repeat_kept;
+    size_t welcome_back;
+    size_t second_hello;
+} ProbeFlowCounts;
+
 /* Loads the cues and the reply texts. Never fails: a file that cannot be
  * opened leaves its part empty (off). */
 void probe_flow_load(const char *data_directory, const char *script_name, ProbeFlowData *data);
