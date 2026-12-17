@@ -594,8 +594,8 @@ static int session_captures_turns(const ChatSession *session)
 static void print_help(FILE *output, int capture_is_on)
 {
     fprintf(output, "[system] Type a turn and press Enter. One conversation: the model columns are previews.\n");
-    fprintf(output, "         :next / :prev  look at the reply for the next / previous reading (for weak models; saves nothing)\n");
     if (capture_is_on) {
+        fprintf(output, "         :next / :prev  look at the reply for the next / previous reading (for weak models; saves nothing)\n");
         fprintf(output, "         :wrong  the last reply was off: pick the best of the answers above (this sets the turn's label)\n");
         fprintf(output, "         :other  the same, listed by intent name and probability (or type an intent name)\n");
         fprintf(output, "         The last turn is saved when you type the next one, or on :reset / :quit.\n");
@@ -1863,12 +1863,15 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
         print_help(session->output, session_captures_turns(session));
         return 1;
     }
-    if (strcmp(line, CHAT_COMMAND_NEXT) == 0) {
-        walk_readings(session, 1);
-        return 1;
-    }
-    if (strcmp(line, CHAT_COMMAND_PREV) == 0) {
-        walk_readings(session, -1);
+    if (strcmp(line, CHAT_COMMAND_NEXT) == 0 || strcmp(line, CHAT_COMMAND_PREV) == 0) {
+        if (!session_captures_turns(session)) {
+            /* a tool for the person testing or training, not for plain chat */
+            report_print_system_message(session->output,
+                                        "Walking the readings is only for --test, or probe train: start one of "
+                                        "those to use this command.");
+            return 1;
+        }
+        walk_readings(session, strcmp(line, CHAT_COMMAND_NEXT) == 0 ? 1 : -1);
         return 1;
     }
     if (strcmp(line, CHAT_COMMAND_WRONG) == 0 || strcmp(line, CHAT_COMMAND_OTHER) == 0) {

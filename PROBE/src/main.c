@@ -197,7 +197,7 @@ static void print_usage(const char *program_name)
     printf("  chat    the interactive probe (also what plain %s starts): type turns, see all five columns, each\n", program_name);
     printf("          column one conversation for the whole session; the cascade's reply ends each block as \"ELIZA: ...\".\n");
     printf("          When the top reading is under %.1f times the second it asks \"DO YOU MEAN X, OR Y?\" (answer 1 or 2);\n", CLARIFY_RATIO_THRESHOLD);
-    printf("          :next and :prev walk the other readings of the last turn. :quit, :reset, :help. Run it, like every\n");
+    printf("          :quit, :reset, :help (with --test or in train also :next, :prev, :wrong, :other). Run it, like every\n");
     printf("          command that may load a model, as: flock ../.model.lock %s chat\n", program_name);
     printf("  train   the DOCTOR training mode: chat (same screen, cascade and commands) that saves every turn with a label, the\n"
            "          cascade's intent, unless you type :wrong after it and pick the reading you meant (0: unknown); :other is the\n"

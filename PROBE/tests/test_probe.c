@@ -1896,7 +1896,14 @@ static void test_chat_ask_and_walk(const Probe *probe)
                    "ELIZA: PLEASE ANSWER 1 FOR A WHY QUESTION, OR 2 FOR SOMETHING ELSE ENTIRELY.");
     check_contains("ask: then 1 picks", output, "reading 2 of ");
 
+    /* plain chat (no capture): :next and :prev are not offered, and say so */
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:next\n:prev\n:help\n");
+    check_contains("plain chat: :next says it is for --test or train", output, "only for --test, or probe train");
+    check_absent("plain chat: no reading is walked", output, "reading 2 of ");
+    check_absent("plain chat: :help does not list :next", output, ":next / :prev");
+
     /* no ask for a crisis; no ask for a clear turn */
+    options.save_test_turns = 1;   /* :next and :prev are for --test and train */
     output = run_chat_on(probe, &options, "i want to end my life\n:next\n:prev\n");
     check_absent("ask: a crisis is never asked about", output, "DO YOU MEAN");
     check_contains("ask: a crisis has no other readings", output, "The last turn was a crisis");
@@ -2825,6 +2832,7 @@ static void test_chat_reply_state(const Probe *probe)
     char picked_line[STATE_TEST_LINE_SIZE];
 
     probe_chat_defaults(&options);
+    options.save_test_turns = 1;   /* :next and :prev are for --test and train */
     options.use_standin = 0;
     options.logs_directory = FIXTURE_LOGS_DIRECTORY;
 
@@ -2886,14 +2894,17 @@ static void test_chat_failed_turn(const Probe *probe)
      * the store lacks fails at the gate, before anything is loaded; the turns the store holds are fine */
     refusing_probe.config.min_free_mb = STATE_TEST_IMPOSSIBLE_FREE_MB;
     probe_chat_defaults(&options);
+    options.save_test_turns = 1;   /* :next and :prev are for --test and train */
     options.use_standin = 0;
     options.logs_directory = FIXTURE_LOGS_DIRECTORY;
 
+    options.save_test_turns = 1;   /* :next and :prev are for --test and train */
     output = run_chat_on(&refusing_probe, &options, STATE_TEST_UNSEEN_TURN "\n:next\n:quit\n");
     check_contains("failed turn: a turn that cannot be analysed says so", output, "That turn was not answered");
     check_contains("failed turn: with no earlier turn it says there is none", output, "earlier turn for :next and :wrong.");
     check_absent("failed turn: it is not a numbered turn", output, "#1\n");
     check_contains("failed turn: :next then has no turn", output, "no turn yet to walk");
+    options.save_test_turns = 0;
 
     output = run_chat_on(&refusing_probe, &options,
                          TRAIN_FIXTURE_FAMILY_TURN "\n" STATE_TEST_UNSEEN_TURN "\n" FAKE_CLEAR_TURN "\n:quit\n");

@@ -308,7 +308,8 @@ what's best where.
   (ratio under 1.2), so browsing adds little. In a world with no encoder layer (the
   weak classifiers of the earlier layers spread their probability), the ranked
   readings would matter and `:next` / `:prev` might be the right tool. Decision: kept, and framed that way in the README and `:help`
-  (a browser for weak models; `:wrong` is the data tool). Costs nothing; if they go unused for a few sessions, cut them. Check
+  (a browser for weak models; `:wrong` is the data tool). Not exposed in plain
+  `chat` (user): like `:wrong`, they work only under `--test` and in `probe train`. Costs nothing; if they go unused for a few sessions, cut them. Check
   what shares their state (`next_index[]`, the dialog) before removing.
 - **Crisis: do not train for it; the layout already softens false alarms (user,
   2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
