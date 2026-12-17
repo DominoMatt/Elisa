@@ -342,6 +342,12 @@ still unknown:
 
     -<TAB>user<TAB>my sister borrowed my car again
 
+Not every saved turn is meant for ELIZA. In a test or training session the person may
+also be talking to someone else (a developer, or an AI agent that will read the
+transcript), and a later turn can correct an earlier one (a typo). That is not always so,
+and one line cannot tell you. Read the turns around a line before you label it, train on
+it or count it as a model miss (see ROADMAP section 8 and `../CLAUDE.md`).
+
 The rules:
 
 - **Held out.** The file is never read by `heads`, `tune` or `cascadetune`, which read
