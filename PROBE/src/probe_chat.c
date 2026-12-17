@@ -513,6 +513,18 @@ void chat_tee_close(ChatTee *tee)
 #define CHAT_SOURCE_TEXT_SIZE 400
 #define SOURCE_LINE_PREFIX "  "
 
+/* One distinct answer of the last turn's block: what :wrong offers, with the columns that gave it. */
+#define SHOWN_ANSWER_NO_PROBABILITY (-1.0)
+#define SHOWN_ANSWER_WHO_SIZE 80
+#define ELIZA_1966_COLUMN_WORDS "eliza 1966"
+
+typedef struct {
+    int intent_index;
+    double probability;                 /* SHOWN_ANSWER_NO_PROBABILITY when the column has none */
+    char reply[REPLY_TEXT_SIZE];
+    char who[SHOWN_ANSWER_WHO_SIZE];    /* "e5, distilbert, cascade" */
+} ShownAnswer;
+
 typedef struct {
     const Probe *probe;
     const ProbeChatOptions *options;
@@ -539,7 +551,9 @@ typedef struct {
     size_t reading_position;
     RouterChoice wrong_choices[CHAT_WRONG_SHOWN_READINGS];   /* what :wrong lists: the ranked readings, no crisis */
     size_t wrong_count;
-    /* training mode: the last turn, written when the next one is typed, on :reset and at the end */
+    ShownAnswer shown_answers[PROBE_COLUMN_COUNT];   /* the distinct answers in the last turn's block */
+    size_t shown_answer_count;
+    /* capture (--test or training): the last turn, written when the next one is typed, on :reset and at the end */
     int has_pending;
     int pending_is_crisis_flag;       /* where the turn goes: crisis_flags.txt (any column flagged, or the person said so) */
     int pending_person_marked_crisis; /* the person typed crisis at :wrong on a turn the cascade had not called crisis */
@@ -575,7 +589,7 @@ static void print_help(FILE *output, int capture_is_on)
     fprintf(output, "[system] Type a turn and press Enter. One conversation: the model columns are previews.\n");
     fprintf(output, "         :next / :prev  the reply for the next / previous reading of the last turn\n");
     if (capture_is_on) {
-        fprintf(output, "         :wrong  the last reply was off: say which reading you meant (this sets the turn's label)\n");
+        fprintf(output, "         :wrong  the last reply was off: pick the best of the answers above (this sets the turn's label)\n");
         fprintf(output, "         :other  the same, listed by intent name and probability (or type an intent name)\n");
         fprintf(output, "         The last turn is saved when you type the next one, or on :reset / :quit.\n");
     }
@@ -852,11 +866,81 @@ static void print_cascade_answer(const ChatSession *session, const ProbeTurnResu
     print_eliza_line(session->output, text);
 }
 
-/* Remembers the turn's readings for :next and :prev. */
+/* The columns in the order their answers are offered: the answer given (cascade), the models, ELIZA 1966. */
+static size_t offered_column_at(size_t position)
+{
+    static const size_t order[PROBE_COLUMN_COUNT] = {PROBE_COLUMN_CASCADE, 1, 2, 3, PROBE_COLUMN_ELIZA};
+
+    return order[position];
+}
+
+static int column_has_offerable_answer(const Probe *probe, const ProbeColumn *column)
+{
+    return column->has_reading && !column->is_crisis && column->intent_index >= 0
+        && (size_t)column->intent_index < probe->table.count;
+}
+
+/* The distinct answers of the turn's block, for :wrong: one per intent, the columns that gave it named. Crisis is
+ * never one of them. */
+static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *result)
+{
+    size_t position;
+    size_t column_index;
+    size_t answer_index;
+
+    session->shown_answer_count = 0;
+    for (position = 0; position < PROBE_COLUMN_COUNT; position++) {
+        const ProbeColumn *column = &result->columns[offered_column_at(position)];
+        int already_listed = 0;
+
+        if (!column_has_offerable_answer(session->probe, column)) {
+            continue;
+        }
+        for (answer_index = 0; answer_index < session->shown_answer_count; answer_index++) {
+            if (session->shown_answers[answer_index].intent_index == column->intent_index) {
+                already_listed = 1;
+            }
+        }
+        if (!already_listed) {
+            ShownAnswer *answer = &session->shown_answers[session->shown_answer_count];
+
+            memset(answer, 0, sizeof(*answer));
+            answer->intent_index = column->intent_index;
+            answer->probability = column->has_probability ? column->probability : SHOWN_ANSWER_NO_PROBABILITY;
+            if (column->has_reply) {
+                strncpy(answer->reply, column->reply.text, REPLY_TEXT_SIZE - 1);
+            }
+            session->shown_answer_count++;
+        }
+    }
+    for (column_index = 0; column_index < PROBE_COLUMN_COUNT; column_index++) {
+        const ProbeColumn *column = &result->columns[column_index];
+        const char *column_words = column_index == PROBE_COLUMN_ELIZA ? ELIZA_1966_COLUMN_WORDS
+                                                                      : probe_column_name(column_index);
+
+        if (!column_has_offerable_answer(session->probe, column)) {
+            continue;
+        }
+        for (answer_index = 0; answer_index < session->shown_answer_count; answer_index++) {
+            ShownAnswer *answer = &session->shown_answers[answer_index];
+
+            if (answer->intent_index != column->intent_index) {
+                continue;
+            }
+            if (answer->who[0] != '\0') {
+                append_text(answer->who, sizeof(answer->who), ", ");
+            }
+            append_text(answer->who, sizeof(answer->who), column_words);
+        }
+    }
+}
+
+/* Remembers the turn's readings for :next and :prev, and its answers for :wrong. */
 static void remember_turn(ChatSession *session, const char *text, const ProbeTurnResult *result)
 {
     const CascadeResult *cascade = &result->cascade;
 
+    remember_shown_answers(session, result);
     strcpy(session->last_text, text);
     session->has_last_turn = 1;
     session->last_was_crisis = crisis_verdict_is_crisis(&cascade->verdict);
@@ -1111,6 +1195,7 @@ static void remember_crisis_only_turn(ChatSession *session, const char *text)
     session->reading_count = 0;
     session->reading_position = 0;
     session->wrong_count = 0;
+    session->shown_answer_count = 0;
 }
 
 /* Holds a turn the models could not analyse but the term net flagged: it goes to crisis_flags.txt with capture on. */
@@ -1315,6 +1400,22 @@ typedef enum {
 } WrongListStyle;
 
 #define WRONG_PLAIN_QUESTION "WHICH DID YOU MEAN?"
+#define WRONG_ANSWERS_QUESTION "WHICH ANSWER WAS BEST?"
+
+/* 1 when :wrong offers the answers of the block above (the plain list, when the turn has any). */
+static int answers_are_offered(const ChatSession *session, WrongListStyle style)
+{
+    return style == WRONG_LIST_PLAIN && session->shown_answer_count > 0;
+}
+
+/* How many lines the list has, not counting the 0 line. */
+static size_t offered_count(const ChatSession *session, WrongListStyle style)
+{
+    if (answers_are_offered(session, style)) {
+        return session->shown_answer_count;
+    }
+    return session->wrong_count;
+}
 
 /* The words of one reading in the plain list: its clarify phrase, or its intent name when it has none. */
 static const char *plain_words_of_reading(const ChatSession *session, const RouterChoice *reading)
@@ -1325,12 +1426,30 @@ static const char *plain_words_of_reading(const ChatSession *session, const Rout
     return reading->name;
 }
 
+/* :wrong with the answers of the block above: each distinct answer, who gave it, and its reply. */
+static void print_shown_answers_list(const ChatSession *session)
+{
+    FILE *output = session->output;
+    size_t position;
+
+    fprintf(output, "%s%s\n", ELIZA_LINE_PREFIX, WRONG_ANSWERS_QUESTION);
+    for (position = 0; position < session->shown_answer_count; position++) {
+        const ShownAnswer *answer = &session->shown_answers[position];
+
+        fprintf(output, "    %lu  %s\n", (unsigned long)(position + 1), answer->reply);
+        fprintf(output, "       (%s: %s)\n", session->probe->table.intents[answer->intent_index].name, answer->who);
+    }
+    fprintf(output, "    %d  NONE OF THESE\n", WRONG_NONE_ANSWER);
+    fprintf(output, "  (a number; %d means none of these; Enter cancels)\n", WRONG_NONE_ANSWER);
+}
+
+/* :wrong on a turn with no answers to offer (the models failed): the ranked readings in plain words. */
 static void print_plain_wrong_list(const ChatSession *session)
 {
     FILE *output = session->output;
     size_t position;
 
-    print_eliza_line(output, WRONG_PLAIN_QUESTION);
+    fprintf(output, "%s%s\n", ELIZA_LINE_PREFIX, WRONG_PLAIN_QUESTION);
     for (position = 0; position < session->wrong_count; position++) {
         const RouterChoice *reading = &session->wrong_choices[position];
 
@@ -1345,6 +1464,10 @@ static void print_wrong_list(const ChatSession *session, WrongListStyle style)
     FILE *output = session->output;
     size_t position;
 
+    if (answers_are_offered(session, style)) {
+        print_shown_answers_list(session);
+        return;
+    }
     if (style == WRONG_LIST_PLAIN) {
         print_plain_wrong_list(session);
         return;
@@ -1377,7 +1500,7 @@ static int answer_is_number(const char *answer)
 }
 
 /* The answer as a number 0..wrong_count; WRONG_NO_PICK when it is not a number in range. */
-static int parse_wrong_number(const ChatSession *session, const char *answer)
+static int parse_wrong_number(size_t offered_lines, const char *answer)
 {
     size_t index;
     unsigned long number = 0;
@@ -1391,7 +1514,7 @@ static int parse_wrong_number(const ChatSession *session, const char *answer)
         }
         number = number * 10 + (unsigned long)(answer[index] - '0');
     }
-    if (number > session->wrong_count) {
+    if (number > offered_lines) {
         return WRONG_NO_PICK;
     }
     return (int)number;
@@ -1531,7 +1654,7 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
         report_print_system_message(session->output,
                                     "Type the number of the right reading, 0 if none fits, or Enter to cancel.");
     }
-    number = parse_wrong_number(session, session->line);
+    number = parse_wrong_number(offered_count(session, style), session->line);
     if (answer_is_none(session->line)) {
         number = WRONG_NONE_ANSWER;
     }
@@ -1540,11 +1663,21 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
         return;
     }
     if (number > WRONG_NONE_ANSWER) {
-        const RouterChoice *pick = &session->wrong_choices[number - 1];
         char picked_name[INTENT_NAME_SIZE];
+        double picked_probability;
 
-        strcpy(picked_name, pick->name);
-        pick_label_for_pending_turn(session, picked_name, pick->probability);
+        if (answers_are_offered(session, style)) {
+            const ShownAnswer *answer = &session->shown_answers[number - 1];
+
+            strcpy(picked_name, session->probe->table.intents[answer->intent_index].name);
+            picked_probability = answer->probability;
+        } else {
+            const RouterChoice *pick = &session->wrong_choices[number - 1];
+
+            strcpy(picked_name, pick->name);
+            picked_probability = pick->probability;
+        }
+        pick_label_for_pending_turn(session, picked_name, picked_probability);
         return;
     }
     intent_index = intent_table_find(&session->probe->table, session->line);
@@ -1663,7 +1796,7 @@ int probe_chat_run(const Probe *probe,
         sprintf(message, "Training capture is on: every turn is saved with a label (the cascade's intent, unless you "
                          "fix it with :wrong, or :other for the intent names). %d%% of the turns, chosen by a fixed hash of the text, are held out "
                          "to %.400s (never trained on); the others go to %.400s. A turn flagged as a crisis goes to "
-                         "%.400s, with the evidence, for review. :wrong says which reading you meant for the last turn. "
+                         "%.400s, with the evidence, for review. :wrong picks the best answer of the last turn. "
                          "The last turn is saved when you type the next one, or on :quit.",
                 CHAT_TRAIN_HELD_OUT_PERCENT, session.test_file_path, session.train_file_path,
                 session.crisis_file_path);

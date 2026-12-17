@@ -334,28 +334,36 @@ of turns asked on train CV, about 1% on the test set (4 of 443 turns), 79% of
 asked pairs holding a right label on train CV (2 of 4 on test); run `./probe asktune` for
 the whole table.
 
-### `:wrong` and `:other`: say which reading you meant
+### `:wrong` and `:other`: pick the best answer of the block above
 
-With `--test` and in `probe train`, `:wrong` says which reading of the LAST turn you
-meant, in the plain words of the DO YOU MEAN question (the phrases of `data/clarify.txt`;
-the intent name when a reading has none):
+With `--test` and in `probe train`, `:wrong` lists the DISTINCT answers of the last turn's
+block (one line per intent, in the order: the answer given, the models, ELIZA 1966), each
+with its reply and the columns that gave it:
 
-    ELIZA: WHICH DID YOU MEAN?
-        1  THE WAY I TALK TO YOU
-        2  SOMETHING YOU BELIEVE
+    ELIZA: WHICH ANSWER WAS BEST?
+        1  HOW DO YOU DO.  PLEASE TELL ME YOUR PROBLEM
+           (greeting: e5, distilbert, cascade)
+        2  WHY ARE YOU INTERESTED IN WHETHER I AM OR NOT
+           (about_eliza: minilm)
+        3  WHY DO YOU ASK
+           (question: eliza 1966)
         0  NONE OF THESE
       (a number; 0 means none of these; Enter cancels)
 
-A number picks that reading: its reply is shown (as `:next` does) and the turn's label
-becomes that intent. `0` sets the label to `-` (unknown, to fix later with `probe
-label`), Enter cancels, and a sentence is the next turn. `:other` is the same fix with
-the intent names and probabilities (`1  about_eliza 31.7%`), and an intent name can be
-typed at it. Neither changes the others: `:next` and `:prev` only look and save nothing.
+A number picks that answer: its reading is shown (as `:next` does) and the turn's label
+becomes its intent. `0` sets the label to `-` (unknown, to fix later with `probe label`),
+Enter cancels, and a sentence is the next turn. Crisis is never offered. Picking among the
+columns also says which model you trusted for the turn. A turn with no answers to offer (the
+models failed) gets the ranked readings in plain words (the phrases of `data/clarify.txt`)
+instead. `:other` is the older fix: the cascade's top 5 ranked readings with intent names and
+probabilities, where an intent name can also be typed. This list is NOT the one of the
+"DO YOU MEAN X, OR Y?" question, which takes the cascade's top two ranked readings (the
+averaged scores), not the columns' answers. `:next` and `:prev` only look and save nothing.
 Under `--test` the turn is written to `user_test.txt` as a plain three-field line with the
-label; in `probe train` it is written to the train or held-out file with the note
-`picked`. In plain `chat` (no capture) both say that labels are only saved with `--test`
-or in `probe train`. Before 2026-12-17 `:wrong` was the intent-name list and worked only
-in `probe train`; that list is now `:other`.
+label; in `probe train` it is written to the train or held-out file with the note `picked`.
+In plain `chat` (no capture) both commands say that labels are only saved with `--test` or in
+`probe train`. Before 2026-12-17 `:wrong` was the intent-name list and worked only in
+`probe train`; that list is now `:other`.
 
 ### --test: your own held-out test turns
 

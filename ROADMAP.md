@@ -285,8 +285,13 @@ what's best where.
   stays out of the list.
 - **Built 2026-12-17 (user decision): `:wrong` in `--test` and train, the old
   list is `:other`.** `:next` / `:prev` stay as they are (browse, save
-  nothing). `:wrong` shows the readings in the plain words of the DO YOU MEAN
-  question and records the person's pick as the turn's label; it works under
+  nothing). `:wrong` lists the distinct answers of the block above (each
+  with its reply and the columns that gave it; the user's wording: "select
+  the best one from the above choices") and records the pick as the turn's
+  label, which also says which model was trusted (GATE data). NOTE: this is
+  not the list of the DO YOU MEAN question, which takes the cascade's top two
+  ranked readings, not the columns' answers (corrected 2026-12-17, I had
+  first said they were the same). It works under
   `--test` (the last turn is held until the next turn, so it can be labelled)
   and in `probe train`. The former `:wrong` (intent names and probabilities,
   an intent name may be typed) is now `:other`. The uncertain-turn dialog

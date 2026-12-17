@@ -820,7 +820,7 @@ static void test_chat_session(const Probe *probe)
     /* --test: :wrong says which reading was meant; the turn is saved with that label, as a three-field line */
     remove(FIXTURE_TEST_FILE);
     output = run_chat_on(probe, &options, "my mother never listens to me\n:wrong\n1\n:quit\n");
-    check_contains("chat --test: :wrong asks in plain words", output, "ELIZA: WHICH DID YOU MEAN?");
+    check_contains("chat --test: :wrong asks in plain words", output, "ELIZA: WHICH ANSWER WAS BEST?");
     check_contains("chat --test: a pick shows its reply", output, "  picked: ");
     check_contains("chat --test: a pick says the label changed", output, "The label of the last turn is now ");
     saved = read_whole_file(FIXTURE_TEST_FILE);
@@ -2538,8 +2538,8 @@ static void test_train_session(const Probe *probe)
     check_contains("train: it names the train file", output, "logs/doctor/user_train.txt");
     check_contains("train: it names the held-out file and the share", output, "30%");
     check_contains("train: it names the crisis file", output, "logs/doctor/crisis_flags.txt");
-    check_contains("train: it says :wrong says which reading you meant", output,
-                   ":wrong says which reading");
+    check_contains("train: it says :wrong picks the best answer", output,
+                   ":wrong picks the best");
     check_contains("train: it says when the last turn is saved", output, "The last turn is saved when you type");
     check_contains("train: :help lists :wrong", output, ":wrong  the last reply was off");
     check_contains("train: :help lists :other", output, ":other  the same, listed by intent name");
@@ -2590,8 +2590,10 @@ static void test_train_session(const Probe *probe)
     /* :wrong is the same fix, worded in plain language like the DO YOU MEAN question */
     remove_train_fixture_files();
     output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n1\n:quit\n");
-    check_contains("train: :wrong asks in plain words", output, "ELIZA: WHICH DID YOU MEAN?");
+    check_contains("train: :wrong asks in plain words", output, "ELIZA: WHICH ANSWER WAS BEST?");
     check_contains("train: the plain list has a 0 line", output, "    0  NONE OF THESE");
+    check_contains("train: each answer says which columns gave it", output, "(family: ");
+    check_contains("train: the answer of the cascade is named in its group", output, "cascade)");
     check_contains("train: the plain list says how to answer", output,
                    "(a number; 0 means none of these; Enter cancels)");
     check_absent("train: the plain list shows no probabilities", output, "Which reading was right?");
@@ -3094,6 +3096,10 @@ static void test_chat_audit_fixes(const Probe *probe)
                  AUDIT_TERM_TURN);
     options.save_test_turns = 0;
     options.train_mode = 1;
+    remove_train_fixture_files();
+    output = run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:wrong\n:quit\n");
+    check_contains("term without models: :wrong has no answers above, so it lists the readings in plain words",
+                   output, "ELIZA: WHICH DID YOU MEAN?");
     remove_train_fixture_files();
     run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:other\nfamily\n:quit\n");
     check_contains("term without models, train: :wrong labels the crisis line", read_file_or_empty(FIXTURE_CRISIS_FILE),
