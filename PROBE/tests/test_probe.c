@@ -826,8 +826,10 @@ static void test_chat_session(const Probe *probe)
     saved = read_whole_file(FIXTURE_TEST_FILE);
     check_whole("chat --test: the labelled turn is one line", 1, (unsigned long)count_occurrences(saved, "\n"));
     check_absent("chat --test: the label is no longer unknown", saved, "-" TAB "user" TAB);
-    check_contains("chat --test: the line still ends with the text", saved, TAB "user" TAB "my mother never listens to me\n");
-    check_whole("chat --test: a three-field line, no note", 2, (unsigned long)count_occurrences(saved, TAB));
+    check_contains("chat --test: the line keeps the text, then the picked-by note", saved,
+                   TAB "user" TAB "my mother never listens to me" TAB "picked:");
+    check_contains("chat --test: the note names the columns that gave the answer", saved, "cascade");
+    check_whole("chat --test: a four-field line when an answer was picked", 3, (unsigned long)count_occurrences(saved, TAB));
     remove(FIXTURE_TEST_FILE);
     output = run_chat_on(probe, &options, "my mother never listens to me\n:other\n0\n:quit\n");
     check_contains("chat --test: :other lists the intent names", output, "Which reading was right?");
@@ -2600,8 +2602,10 @@ static void test_train_session(const Probe *probe)
                    "(a number; 0 means none of these; Enter cancels)");
     check_absent("train: the plain list shows no probabilities", output, "Which reading was right?");
     check_contains("train: a plain pick shows its reply", output, "  picked: family ");
-    check_text("train: a plain pick labels the turn, note picked",
-               "family" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    check_contains("train: a plain pick labels the turn, note picked: and the columns that gave it",
+                   read_file_or_empty(FIXTURE_TRAIN_FILE),
+                   "family" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked:");
+    check_contains("train: the picked-by note names the cascade", read_file_or_empty(FIXTURE_TRAIN_FILE), "cascade");
     remove_train_fixture_files();
     run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n0\n:quit\n");
     check_text("train: 0 at the plain list gives label - and note none",

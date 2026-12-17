@@ -371,8 +371,13 @@ instead. `:other` is the older fix: the cascade's top 5 ranked readings with int
 probabilities, where an intent name can also be typed. This list is NOT the one of the
 "DO YOU MEAN X, OR Y?" question, which takes the cascade's top two ranked readings (the
 averaged scores), not the columns' answers. `:next` and `:prev` only look and save nothing.
-Under `--test` the turn is written to `user_test.txt` as a plain three-field line with the
-label; in `probe train` it is written to the train or held-out file with the note `picked`.
+The pick is saved with WHICH COLUMNS gave that answer, in the note: `picked:e5+distilbert+cascade`,
+or `picked:eliza` when you chose ELIZA 1966's answer (the columns are named as in the block:
+`eliza`, `minilm`, `e5`, `distilbert`, `cascade`). That note is the training signal for GATE (which
+model to trust on which turn). A pick from `:other`, or a typed intent name, has the plain note
+`picked`. Under `--test` the turn is written to `user_test.txt` as a three-field line with the label,
+and as a four-field line when the note is `picked:...`; in `probe train` it is written to the train
+or held-out file with the note.
 In plain `chat` (no capture) both commands say that labels are only saved with `--test` or in
 `probe train`. Before 2026-12-17 `:wrong` was the intent-name list and worked only in
 `probe train`; that list is now `:other`.

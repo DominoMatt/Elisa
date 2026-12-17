@@ -301,6 +301,14 @@ what's best where.
   with confidence and missed. Only these extras are NOT built, and are
   optional: more than two options in the uncertain dialog, a wider
   "uncertain" bar in train, an `aside` entry.
+- **Record WHICH COLUMN the person picked (user decision, 2026-12-17: "this is the
+  important stuff to be training with"; `:next` / `:prev` / `:other` matter less).**
+  Prompted by the observation that ELIZA 1966's own reply is sometimes the best
+  (it keeps the user's words). A `:wrong` pick is saved with the note
+  `picked:e5+distilbert+cascade` (or `picked:eliza`); under `--test` such a line
+  gets a 4th field. This is the data for GATE and for the "which expert to trust"
+  idea (section 9). The label alone only said the intent. Not built: using the
+  note in `probe tune` / GATE training.
 - **Crisis answer layout changed (user decision, 2026-12-17; commit after
   31925f9).** Triggered by a false alarm on "nevermind" (full 988 text, the
   conversation lost). A cascade-crisis turn in PROBE chat now prints

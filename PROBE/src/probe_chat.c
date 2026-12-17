@@ -523,7 +523,11 @@ typedef struct {
     double probability;                 /* SHOWN_ANSWER_NO_PROBABILITY when the column has none */
     char reply[REPLY_TEXT_SIZE];
     char who[SHOWN_ANSWER_WHO_SIZE];    /* "e5, distilbert, cascade" */
+    char columns[SHOWN_ANSWER_WHO_SIZE];   /* the same for the saved note: "e5+distilbert+cascade" */
 } ShownAnswer;
+
+#define CHAT_NOTE_TEXT_SIZE 112
+#define CHAT_NOTE_PICKED_BY_PREFIX "picked:"
 
 typedef struct {
     const Probe *probe;
@@ -560,6 +564,7 @@ typedef struct {
     char pending_text[CHAT_LINE_SIZE];
     char pending_label[INTENT_NAME_SIZE];
     const char *pending_note;
+    char pending_note_text[CHAT_NOTE_TEXT_SIZE];   /* the note when it is built: picked:e5+distilbert+cascade */
     char pending_evidence[CHAT_EVIDENCE_SIZE];
 } ChatSession;
 
@@ -711,6 +716,11 @@ static void flush_pending_turn(ChatSession *session)
                                                                       : session->train_file_path;
             saved = probe_chat_save_noted_turn(path, session->pending_label, session->pending_text,
                                                session->pending_note, error_text, sizeof(error_text));
+        } else if (strncmp(session->pending_note, CHAT_NOTE_PICKED_BY_PREFIX, strlen(CHAT_NOTE_PICKED_BY_PREFIX)) == 0) {
+            /* which columns gave the answer the person picked is kept: it is what GATE learns from */
+            saved = probe_chat_save_noted_turn(session->test_file_path, session->pending_label,
+                                               session->pending_text, session->pending_note, error_text,
+                                               sizeof(error_text));
         } else {
             saved = probe_chat_save_labeled_test_turn(session->test_file_path, session->pending_label,
                                                       session->pending_text, error_text, sizeof(error_text));
@@ -994,8 +1004,10 @@ static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *
             }
             if (answer->who[0] != '\0') {
                 append_text(answer->who, sizeof(answer->who), ", ");
+                append_text(answer->columns, sizeof(answer->columns), "+");
             }
             append_text(answer->who, sizeof(answer->who), column_words);
+            append_text(answer->columns, sizeof(answer->columns), probe_column_name(column_index));
         }
     }
 }
@@ -1669,8 +1681,11 @@ static void mark_pending_turn_as_missed_crisis(ChatSession *session)
 }
 
 /* The person picked an intent for the pending turn (from the list or by name). */
-static void pick_label_for_pending_turn(ChatSession *session, const char *picked_name, double probability)
+static void pick_label_for_pending_turn(ChatSession *session, const char *picked_name, double probability,
+                                        const char *picked_by_columns)
 {
+    const char *note = CHAT_NOTE_PICKED;
+
     int picked_index = intent_table_find(&session->probe->table, picked_name);
     int picked_is_crisis = session->probe->crisis_index >= 0 && picked_index == session->probe->crisis_index;
 
@@ -1682,7 +1697,11 @@ static void pick_label_for_pending_turn(ChatSession *session, const char *picked
     if (!session->last_was_crisis) {
         show_picked_reply(session, picked_name, probability);
     }
-    set_pending_label(session, picked_name, CHAT_NOTE_PICKED);
+    if (picked_by_columns != NULL && picked_by_columns[0] != '\0') {
+        sprintf(session->pending_note_text, CHAT_NOTE_PICKED_BY_PREFIX "%.80s", picked_by_columns);
+        note = session->pending_note_text;
+    }
+    set_pending_label(session, picked_name, note);
 }
 
 #define WRONG_UNKNOWN_LABEL_ANSWER "-"
@@ -1729,12 +1748,15 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
     }
     if (number > WRONG_NONE_ANSWER) {
         char picked_name[INTENT_NAME_SIZE];
+        char picked_by_columns[SHOWN_ANSWER_WHO_SIZE];
         double picked_probability;
 
+        picked_by_columns[0] = '\0';
         if (answers_are_offered(session, style)) {
             const ShownAnswer *answer = &session->shown_answers[number - 1];
 
             strcpy(picked_name, session->probe->table.intents[answer->intent_index].name);
+            strcpy(picked_by_columns, answer->columns);
             picked_probability = answer->probability;
         } else {
             const RouterChoice *pick = &session->wrong_choices[number - 1];
@@ -1742,7 +1764,7 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
             strcpy(picked_name, pick->name);
             picked_probability = pick->probability;
         }
-        pick_label_for_pending_turn(session, picked_name, picked_probability);
+        pick_label_for_pending_turn(session, picked_name, picked_probability, picked_by_columns);
         return;
     }
     intent_index = intent_table_find(&session->probe->table, session->line);
@@ -1750,7 +1772,7 @@ static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
         char picked_name[INTENT_NAME_SIZE];
 
         strcpy(picked_name, session->probe->table.intents[intent_index].name);
-        pick_label_for_pending_turn(session, picked_name, WRONG_UNKNOWN_PROBABILITY);
+        pick_label_for_pending_turn(session, picked_name, WRONG_UNKNOWN_PROBABILITY, NULL);
         return;
     }
     report_print_system_message(session->output, "Not changed.");
