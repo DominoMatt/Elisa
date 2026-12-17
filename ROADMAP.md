@@ -277,7 +277,8 @@ what's best where.
   skip) for review, and keeping labelled asides out of test scoring.
 - **Built: conversation-flow rules in PROBE (2026-12-17).** No repeats
   (window of 6 spoken replies, 3 retries), weak goodbye (below 0.90 and no
-  farewell cue: answer the cascade's next reading), welcome back after a
+  farewell cue: answer the cascade's next reading; REMOVED later the same
+  day, see below), welcome back after a
   goodbye and a second hello now apply to the spoken reply, see
   PROBE/README.md. On the 152-turn flow file (`eval_flow_claude.txt`) the
   prototype took repeats within a conversation from 5 to 1 and
@@ -313,15 +314,24 @@ what's best where.
     cascade's reading lose; the gains came from how ELIZA replies. A
     better aim for these intents is gentler wording of their own replies
     when they may be wrong, not a switch of reading (not tried).
-  - *The weak-goodbye rule itself is in doubt.* The same held-out training
-    check scores it -5 at 0.90 (8 switches: 0 fixed, 5 broken, real
-    goodbyes the cue list missed); on the test sets it fires 3 times, all
-    for the better. A missed goodbye costs less than a false one, which a
-    net count ignores. To do: look at those 8 training turns, then extend
-    the cue list, lower the bar (0.50 switches 2) or drop the rule.
+  - *The weak-goodbye rule was a dud too: REMOVED (user decision,
+    2026-12-17).* The same held-out check on the 1454 training turns never
+    found a bar where it helps: 0.50 -1 (2 switches), 0.70 -4 (6), 0.75 -4
+    (7), 0.80 -5 (8), 0.90 -5 (8 switches, 0 fixed, 5 broken: real goodbyes
+    the farewell list missed). On the test suites 0.75 to 0.90 were
+    identical (443 88.3%, idioms 72.0%, flow 84.9%) and 0.70 let "Maybe I
+    should just call her tonight" back; its only wins were 3 test turns,
+    two of them Claude-written. The rule, its farewell list
+    (data/guard/farewell_cues.txt) and its counter are gone from PROBE; the
+    flow block still counts goodbyes not on a conversation's last turn
+    (and how many are against the label), so false goodbyes stay visible.
+    The two false goodbyes in the flow file come back (flow 84.9% ->
+    84.2%). If false goodbyes are taken up again, aim at the reply (for
+    example a goodbye reply that leaves the door open) rather than a
+    switch of reading; a missed goodbye costs less than a false one.
   - *To try next (noted 2026-12-17, not decided; work on the reply side,
     not the reading).*
-    1. Settle the weak-goodbye rule (see above: the 8 training turns).
+    1. (Done: the weak-goodbye rule was removed, see above.)
     2. Gentler wording for the replies that accuse or deflect when they
        may be wrong (gibberish: THAT DID NOT COME OUT AS WORDS TO ME;
        about_eliza: WE WERE DISCUSSING YOU - NOT ME; hostility), for

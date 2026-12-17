@@ -1048,7 +1048,6 @@ static void reply_for_one_turn(const Probe *probe, ReplyContext *context, ProbeC
 
 #define GOODBYE_INTENT_NAME "goodbye"
 #define GREETING_INTENT_NAME "greeting"
-#define PERCENT_FACTOR 100.0
 #define FLOW_NOTE_SIZE 200
 
 static int intent_has_name(const Probe *probe, int intent_index, const char *name)
@@ -1057,38 +1056,6 @@ static int intent_has_name(const Probe *probe, int intent_index, const char *nam
         return 0;
     }
     return strcmp(probe->table.intents[intent_index].name, name) == 0;
-}
-
-/* Rule: a goodbye the cascade is not sure of, in a turn with no farewell cue,
- * takes the cascade's next reading. Changes the column so reports show it.
- * Returns 1 and writes the trace note when it switched. */
-static int switch_weak_goodbye(const Probe *probe, const ProbeConversations *conversations,
-                               ProbeTurnResult *result, const char *text, char *note)
-{
-    ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
-    const RouterChoice *next_reading;
-    double goodbye_probability;
-    int reading_is_goodbye;
-    int below_bar;
-    int has_cue;
-
-    reading_is_goodbye = column->has_reading && !column->is_crisis
-                         && intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
-    if (!reading_is_goodbye || result->cascade.choice_count < 2) {
-        return 0;
-    }
-    goodbye_probability = column->probability;
-    below_bar = goodbye_probability < GOODBYE_SURE_BAR;
-    has_cue = probe_flow_has_farewell_cue(&conversations->flow_data, text);
-    next_reading = &result->cascade.choices[1];
-    if (!below_bar || has_cue || (int)next_reading->class_index == probe->crisis_index) {
-        return 0;
-    }
-    column->intent_index = (int)next_reading->class_index;
-    column->probability = next_reading->probability;
-    sprintf(note, "goodbye %.1f%% below %.2f and no farewell cue: answered %.60s",
-            PERCENT_FACTOR * goodbye_probability, GOODBYE_SURE_BAR, next_reading->name);
-    return 1;
 }
 
 /* Rule: no spoken reply twice within the window. Asks the reply step again
@@ -1156,9 +1123,7 @@ static void speak_cascade_turn(const Probe *probe, ProbeConversations *conversat
 {
     ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
     ProbeFlowState *flow_state = &conversations->flow_state;
-    char switch_note[FLOW_NOTE_SIZE];
     char repeat_note[FLOW_NOTE_SIZE];
-    int did_switch = switch_weak_goodbye(probe, conversations, result, text, switch_note);
     int did_avoid_repeat = 0;
     int repeat_was_kept = 0;
 
@@ -1168,10 +1133,6 @@ static void speak_cascade_turn(const Probe *probe, ProbeConversations *conversat
     }
     if (column->has_reply) {
         probe_flow_remember_reply(flow_state, column->reply.text);
-        if (did_switch) {
-            probe_flow_append_detail(&column->reply, switch_note);
-            conversations->flow_counts.weak_goodbye++;
-        }
         if (did_avoid_repeat) {
             probe_flow_append_detail(&column->reply, repeat_note);
             if (repeat_was_kept) {

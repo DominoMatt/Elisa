@@ -147,7 +147,7 @@ typedef struct {
  * the reply shown (the cascade column's) advances it. */
 typedef struct {
     ReplyContext spoken;
-    ProbeFlowData flow_data;     /* farewell cues and flow reply texts, read once when the conversation opens */
+    ProbeFlowData flow_data;     /* flow reply texts, read once when the conversation opens */
     ProbeFlowState flow_state;   /* the spoken conversation's flow memory: :reset (a reopen) clears it */
     ElizaEngine *eliza_engine;   /* NULL: the ELIZA column uses a fresh engine per turn (a batch) */
     ProbeFlowCounts flow_counts; /* how often each flow rule fired in this run; a reopen clears it */

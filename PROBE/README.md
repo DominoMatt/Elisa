@@ -144,7 +144,7 @@ block, counted on the spoken (cascade) replies:
   `(N against the label)`, counts those whose label does not include goodbye (false
   goodbyes). Turns without a label do not count in it.
 - `generic replies`: ELIZA's NONE rules or a memory, no keyword.
-- `rules fired`: how often each conversation-flow rule changed a reply: weak goodbye,
+- `rules fired`: how often each conversation-flow rule changed a reply:
   repeat avoided, repeat kept (every retry still repeated), welcome back, second hello.
 
 Without `--conversations` nothing of this is printed.
@@ -350,7 +350,7 @@ refer to (or that there is none). Turn numbers are counted over the whole sessio
 
 ### Conversation-flow rules: the spoken reply only
 
-Four rules shape the reply that is SPOKEN (the cascade column: what `chat`, `chat --test`,
+Three rules shape the reply that is SPOKEN (the cascade column: what `chat`, `chat --test`,
 `train` and `batch` say). The model columns' previews are left as they are. The code is
 `src/probe_flow.[ch]` and `speak_cascade_turn` in `src/probe_core.c`; they are always on.
 
@@ -358,28 +358,20 @@ Four rules shape the reply that is SPOKEN (the cascade column: what `chat`, `cha
    one equals one of them, the reply step is asked again (the rotation or the ELIZA
    reassembly moves on), up to `FLOW_REPEAT_RETRIES` (3) times; the first new reply is
    taken, the last one when all repeat. Never for a crisis reply.
-2. **Weak goodbye.** A cascade reading of goodbye (not crisis) below `GOODBYE_SURE_BAR`
-   (0.90) in a turn with no farewell cue is answered with the cascade's next reading. The
-   cascade column's intent and probability change, so reports and accuracy show it.
-   **This rule is in doubt.** A 5-fold held-out check on the training data (2026-12-17)
-   scored it -5 at 0.90 (8 switches: 0 fixed, 5 broken, real goodbyes the cue list
-   missed), while on the test sets it fired 3 times, all for the better. See ROADMAP
-   section 8 for the next step (look at the 8 turns, then extend the cue list, lower the
-   bar or drop the rule).
-3. **Welcome back.** After a spoken goodbye, a greeting reading is answered "WELCOME BACK.
+2. **Welcome back.** After a spoken goodbye, a greeting reading is answered "WELCOME BACK.
    WHAT WOULD YOU LIKE TO TALK ABOUT"; any other reading (not goodbye, not crisis) gets
    "WELCOME BACK. " in front of its reply (if it fits).
-4. **Second hello.** A greeting that is not the first spoken turn (and not right after a
+3. **Second hello.** A greeting that is not the first spoken turn (and not right after a
    goodbye) is answered "HELLO AGAIN. WHAT IS ON YOUR MIND".
 
-Data: `data/guard/farewell_cues.txt` (one cue per line, `#` comments; whole words or phrases
-on the lowercased turn, anything but letters, digits and the apostrophe counts as a space,
-so "later" matches "see you later!" but not "translate") and `data/doctor/flow_replies.txt`
-(`key<TAB>text`, keys `welcome_back`, `welcome_back_prefix`, `hello_again`). A missing file
-switches its part off (no cues: rule 2 works by the bar alone; no texts: rules 3 and 4 are off).
+Data: `data/doctor/flow_replies.txt` (`key<TAB>text`, keys `welcome_back`,
+`welcome_back_prefix`, `hello_again`). A missing file switches rules 2 and 3 off.
 
-The trace is appended to the reply's detail, for example `goodbye 70.5% below 0.90 and no
-farewell cue: answered uncertainty`, `repeat of "YOU ARE SURE" avoided` (or `kept after 3
+A weak-goodbye rule (a goodbye reading below a probability bar and without a farewell cue
+was answered with the next reading) was tried and removed on 2026-12-17: it lost on held-out
+training data. See ROADMAP section 8.
+
+The trace is appended to the reply's detail, for example `repeat of "YOU ARE SURE" avoided` (or `kept after 3
 tries`), `welcome back after a goodbye`, `second hello`.
 
 The flow state (the recent replies, "the last spoken reading was goodbye", the number of

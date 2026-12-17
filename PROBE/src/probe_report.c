@@ -745,8 +745,8 @@ void report_print_flow(FILE *out, const ProbeFlowReport *flow)
             (unsigned long)flow->mid_goodbyes, (unsigned long)flow->mid_goodbyes_against_label);
     fprintf(out, "  generic replies (ELIZA's NONE rules or memory, no keyword): %lu\n",
             (unsigned long)flow->generic_replies);
-    fprintf(out, "  rules fired: weak goodbye %lu, repeat avoided %lu, repeat kept %lu, welcome back %lu, second hello %lu\n",
-            (unsigned long)flow->rules.weak_goodbye, (unsigned long)flow->rules.repeat_avoided,
+    fprintf(out, "  rules fired: repeat avoided %lu, repeat kept %lu, welcome back %lu, second hello %lu\n",
+            (unsigned long)flow->rules.repeat_avoided,
             (unsigned long)flow->rules.repeat_kept, (unsigned long)flow->rules.welcome_back,
             (unsigned long)flow->rules.second_hello);
 }

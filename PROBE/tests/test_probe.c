@@ -2154,14 +2154,8 @@ static void test_flow_cues_and_window(void)
     size_t fill_index;
 
     probe_flow_load("data", "doctor", &data);
-    check_true("flow: the cue file is loaded", data.cue_count > 20);
     check_true("flow: the reply texts are loaded", data.has_welcome_back && data.has_welcome_back_prefix
                                                     && data.has_hello_again);
-    check_true("flow cue: later", probe_flow_has_farewell_cue(&data, "ok see you LATER!"));
-    check_true("flow cue: not inside translate", !probe_flow_has_farewell_cue(&data, "can you translate this"));
-    check_true("flow cue: I'm off", probe_flow_has_farewell_cue(&data, "Well, I'm off."));
-    check_true("flow cue: a phrase", probe_flow_has_farewell_cue(&data, "i gotta go now"));
-    check_true("flow cue: none in a plain turn", !probe_flow_has_farewell_cue(&data, "my mother hates me"));
     probe_flow_load("data", "no_such_script", &data);
     check_true("flow: a missing script folder turns the reply texts off", !data.has_hello_again);
 
@@ -2197,36 +2191,20 @@ static void test_flow_rules(const Probe *probe)
     char error_text[ERROR_SIZE];
     char repeated_text[REPLY_TEXT_SIZE];
 
-    /* weak goodbye without a cue: the next reading answers, the column shows it */
-    check_true("flow weak goodbye: opens",
-               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
-    flow_set_reading(probe, &results[0], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
-    texts[0] = "what about my sister";
-    check_true("flow weak goodbye: speaks", flow_speak(probe, &conversations, texts, 1, results));
-    check_text("flow weak goodbye: the column's intent is the next reading", "family",
-               probe->table.intents[results[0].columns[PROBE_COLUMN_CASCADE].intent_index].name);
-    check_close("flow weak goodbye: its probability", 0.2, results[0].columns[PROBE_COLUMN_CASCADE].probability,
-                1e-9);
-    check_true("flow weak goodbye: traced",
-               flow_text_contains(results[0].columns[PROBE_COLUMN_CASCADE].reply.detail,
-                                  "goodbye 70.5% below 0.90 and no farewell cue: answered family"));
-    check_true("flow weak goodbye: the goodbye flag is off", !conversations.flow_state.previous_was_goodbye);
-    probe_conversations_close(&conversations);
-
-    /* a farewell cue keeps the goodbye; a sure goodbye stays too */
-    check_true("flow cue goodbye: opens",
+    /* a goodbye stays a goodbye, whatever its probability */
+    check_true("flow goodbye: opens",
                probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
     flow_set_reading(probe, &results[0], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
     flow_set_reading(probe, &results[1], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
-    texts[0] = "ok bye";
-    texts[1] = "that is enough";
-    check_true("flow cue goodbye: speaks", flow_speak(probe, &conversations, texts, 2, results));
-    check_text("flow cue goodbye: a cue keeps it", "goodbye",
+    texts[0] = "that is enough";
+    texts[1] = "ok bye";
+    check_true("flow goodbye: speaks", flow_speak(probe, &conversations, texts, 2, results));
+    check_text("flow goodbye: a weak goodbye stays", "goodbye",
                probe->table.intents[results[0].columns[PROBE_COLUMN_CASCADE].intent_index].name);
-    check_text("flow sure goodbye: stays", "goodbye",
+    check_text("flow goodbye: a sure goodbye stays", "goodbye",
                probe->table.intents[results[1].columns[PROBE_COLUMN_CASCADE].intent_index].name);
-    check_true("flow cue goodbye: the goodbye flag is on", conversations.flow_state.previous_was_goodbye);
-    check_whole("flow cue goodbye: two spoken turns", 2, conversations.flow_state.spoken_turn_count);
+    check_true("flow goodbye: the goodbye flag is on", conversations.flow_state.previous_was_goodbye);
+    check_whole("flow goodbye: two spoken turns", 2, conversations.flow_state.spoken_turn_count);
     probe_conversations_close(&conversations);
 
     /* welcome back, as a greeting and as another reading */
@@ -2339,7 +2317,7 @@ static void test_flow_restart_and_report(const Probe *probe)
                probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
     flow_set_reading(probe, &results[0], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
     flow_set_reading(probe, &results[1], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
-    flow_set_reading(probe, &results[2], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
+    flow_set_reading(probe, &results[2], "family", FLOW_SURE_PROBABILITY, "goodbye", 0.02);
     flow_set_reading(probe, &results[3], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
     conversations.restart_before_turn = restart_flags;
     check_true("flow restart: speaks with a restart", flow_speak(probe, &conversations, texts, 4, results));
@@ -2348,7 +2326,6 @@ static void test_flow_restart_and_report(const Probe *probe)
                results[1].columns[PROBE_COLUMN_CASCADE].reply.text);
     check_true("flow restart: no repeat note", !flow_text_contains(results[1].columns[PROBE_COLUMN_CASCADE].reply.detail,
                                                                     "repeat"));
-    check_whole("flow counts: the weak goodbye was counted", 1, conversations.flow_counts.weak_goodbye);
     check_whole("flow counts: no repeat was avoided", 0, conversations.flow_counts.repeat_avoided);
     check_whole("flow counts: turn 3 follows a goodbye in its conversation: welcome back once", 1,
                 conversations.flow_counts.welcome_back);
@@ -2377,7 +2354,7 @@ static void test_flow_restart_and_report(const Probe *probe)
     check_whole("flow report: a mid goodbye labeled goodbye is not", 0, flow_report.mid_goodbyes_against_label);
     batch_turns[1].label_count = 0;
     check_whole("flow report: no repeat across the restart", 0, flow_report.repeated_replies);
-    check_whole("flow report: the rule counts are copied", 1, flow_report.rules.weak_goodbye);
+    check_whole("flow report: the rule counts are copied", 1, flow_report.rules.welcome_back);
 
     /* the same turns as ONE conversation: turn 4's reply may equal turn 1's only if the window said so;
      * the number of conversations is 1 */

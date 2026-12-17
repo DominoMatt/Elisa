@@ -6,7 +6,6 @@
 
 #include "router_data.h"
 
-#define FLOW_CUES_FILE "farewell_cues.txt"
 #define FLOW_REPLIES_FILE "flow_replies.txt"
 #define GUARD_FOLDER_NAME "guard"
 #define FLOW_LINE_SIZE 512
@@ -16,7 +15,6 @@
 #define FLOW_KEY_WELCOME_BACK "welcome_back"
 #define FLOW_KEY_WELCOME_BACK_PREFIX "welcome_back_prefix"
 #define FLOW_KEY_HELLO_AGAIN "hello_again"
-#define FLOW_LOWER_TEXT_SIZE 1024
 #define FLOW_DETAIL_SEPARATOR "; "
 
 static void strip_line_end(char *line)
@@ -27,75 +25,6 @@ static void strip_line_end(char *line)
         length--;
     }
     line[length] = '\0';
-}
-
-static char lowercase_letter(char letter)
-{
-    if (letter >= 'A' && letter <= 'Z') {
-        return (char)(letter - 'A' + 'a');
-    }
-    return letter;
-}
-
-static int is_word_character(char letter)
-{
-    int is_letter = letter >= 'a' && letter <= 'z';
-    int is_digit = letter >= '0' && letter <= '9';
-    int is_apostrophe = letter == '\'';
-
-    return is_letter || is_digit || is_apostrophe;
-}
-
-/* Lowercase; every other character becomes a space; one space at each end. */
-static void normalise_text(const char *text, char *out, size_t out_size)
-{
-    size_t index = 0;
-
-    out[index] = ' ';
-    index++;
-    while (*text != '\0' && index + 2 < out_size) {
-        char letter = lowercase_letter(*text);
-
-        if (!is_word_character(letter)) {
-            letter = ' ';
-        }
-        out[index] = letter;
-        index++;
-        text++;
-    }
-    out[index] = ' ';
-    index++;
-    out[index] = '\0';
-}
-
-static void load_cues(const char *data_directory, ProbeFlowData *data)
-{
-    char folder[FLOW_PATH_SIZE];
-    char path[FLOW_PATH_SIZE];
-    char line[FLOW_LINE_SIZE];
-    FILE *file;
-
-    if (!router_join_path(folder, sizeof(folder), data_directory, GUARD_FOLDER_NAME)
-        || !router_join_path(path, sizeof(path), folder, FLOW_CUES_FILE)) {
-        return;
-    }
-    file = fopen(path, "r");
-    if (file == NULL) {
-        return;
-    }
-    while (data->cue_count < FLOW_MAX_CUES && fgets(line, sizeof(line), file) != NULL) {
-        char cue_text[FLOW_CUE_SIZE];
-
-        strip_line_end(line);
-        if (line[0] == '\0' || line[0] == FLOW_COMMENT_START) {
-            continue;
-        }
-        /* the same normalisation as the turn text, so "I'm off" and "i'm  off" are one cue */
-        normalise_text(line, cue_text, sizeof(cue_text));
-        strcpy(data->cues[data->cue_count], cue_text);
-        data->cue_count++;
-    }
-    fclose(file);
 }
 
 static void store_text(char *target, const char *value)
@@ -150,22 +79,7 @@ static void load_reply_texts(const char *data_directory, const char *script_name
 void probe_flow_load(const char *data_directory, const char *script_name, ProbeFlowData *data)
 {
     memset(data, 0, sizeof(*data));
-    load_cues(data_directory, data);
     load_reply_texts(data_directory, script_name, data);
-}
-
-int probe_flow_has_farewell_cue(const ProbeFlowData *data, const char *text)
-{
-    char normalised[FLOW_LOWER_TEXT_SIZE];
-    size_t cue_index;
-
-    normalise_text(text, normalised, sizeof(normalised));
-    for (cue_index = 0; cue_index < data->cue_count; cue_index++) {
-        if (strstr(normalised, data->cues[cue_index]) != NULL) {
-            return 1;
-        }
-    }
-    return 0;
 }
 
 int probe_flow_reply_was_recent(const ProbeFlowState *state, const char *reply_text)
