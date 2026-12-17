@@ -368,6 +368,12 @@ what's best where.
 
 ### 9. GATE/: the learned gate
 
+**Parked (user, 2026-12-17): the gate (MoE) is not on the timeline.** With three
+good encoders the headroom is about 20 of 443 test turns (4.5 points), a ceiling
+and not a forecast. It would matter more with weak or single-encoder models. What
+stays: `./gate headroom`, and the `picked:` notes from `probe train`, which are
+collected in case it comes back. FRANKENSTEIN no longer waits for it.
+
 The probe becomes training data: like epochs for a neural layer.
 
 - For each thought, the user picks the best reply (a single keypress).
@@ -615,7 +621,8 @@ held-out test set and the ELIZA 1966 match as the baseline.
 
 1. ROUTER/ (done: all reply steps, stand-in included)
 2. PROBE/ (in progress: probe train built; reply-selection audit running)
-3. GATE/
+3. GATE/ (PARKED: not on the timeline, user decision 2026-12-17; the headroom
+   measure is done and `picked:` notes keep being collected)
 4. FRANKENSTEIN/
 
 LLAMACPP/ is on hold and comes back only if ENCODER/ falls short.
