@@ -238,6 +238,16 @@ what's best where.
   decision.** The 16 "returning" lines filed under greeting pulled
   "see you tomoorow" from goodbye to greeting; undo that labelling and
   re-check both turns.
+- **One ELIZA (user decision, 2026-12-17; commit c1bd572).** PROBE has ONE
+  spoken conversation instead of one per column. The model columns are
+  previews: each shows the reply its reading would give from where the
+  conversation stands, then the conversation is put back, so a preview
+  advances nothing. The cascade column is the reply given, made last and
+  kept, so the conversation advances once per turn, by the reply shown;
+  the column of the model the cascade stopped on shows exactly that reply.
+  Why: the `ELIZA:` line could say "reply 1 of 4" while the MiniLM column
+  beside it showed reply 2 of 4. `:next`, `:prev`, asks and `:wrong` use the
+  same one conversation. GATE and FRANKENSTEIN build on this design.
 
 ### 9. GATE/: the learned gate
 
@@ -264,6 +274,8 @@ The mash-up that demos every layer.
 - Switches to show the workings: the 1966 trace, the tokens, the route
   scores, and which expert the gate chose.
 - Runs within the memory budget, with one encoder resident at a time.
+- One ELIZA: a single spoken conversation, as PROBE has it since 2026-12-17;
+  model columns are previews that advance nothing, only the reply shown does.
 - A script can declare a `(NOTICE ...)`, and every program that runs the
   script shows it first, as a system message. DOCTOR's notice says it is a
   1966 demonstration, not a doctor or a therapist, gives no advice, and
