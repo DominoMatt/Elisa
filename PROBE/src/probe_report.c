@@ -16,6 +16,9 @@
 #define UNDECIDED_READINGS_NAMED 2
 #define NOT_USED_MARK "(not used by cascade)"
 #define NOT_RUN_MARK "(not run)"
+#define CRISIS_REPLY_MARK "(crisis) "
+#define CRISIS_PREVIEW_MAX_CHARS 40
+#define CRISIS_PREVIEW_ELLIPSIS "..."
 
 void report_print_system_message(FILE *out, const char *message)
 {
@@ -280,6 +283,25 @@ void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size
     append_to(out, out_size, piece);
 }
 
+/* The crisis reply in a column row: "(crisis) " and its first clause, cut at a comma or full stop. The whole fixed
+ * text is printed once, below the block, so three flagging columns do not repeat it. */
+static void describe_crisis_reply_preview(const char *text, char *out, size_t out_size)
+{
+    size_t length = 0;
+
+    while (text[length] != '\0' && text[length] != ',' && text[length] != '.'
+           && length < CRISIS_PREVIEW_MAX_CHARS) {
+        length++;
+    }
+    out[0] = '\0';
+    append_to(out, out_size, CRISIS_REPLY_MARK);
+    if (strlen(out) + length + strlen(CRISIS_PREVIEW_ELLIPSIS) >= out_size) {
+        length = 0;
+    }
+    strncat(out, text, length);
+    append_to(out, out_size, CRISIS_PREVIEW_ELLIPSIS);
+}
+
 void report_describe_reply_source(const Probe *probe,
                                   const ProbeTurnResult *result,
                                   size_t cycle_position,
@@ -445,7 +467,12 @@ void report_print_turn_echo(FILE *out,
                 fprintf(out, "%s%s\n", DETAIL_INDENT, UNDECIDED_MARK);
             }
         }
-        if (column->has_reply) {
+        if (column->has_reply && column->reply.step == REPLY_STEP_CRISIS) {
+            char preview[PATH_PIECE_SIZE];
+
+            describe_crisis_reply_preview(column->reply.text, preview, sizeof(preview));
+            fprintf(out, "%sreply: %s\n", DETAIL_INDENT, preview);
+        } else if (column->has_reply) {
             fprintf(out, "%sreply: %s\n", DETAIL_INDENT, column->reply.text);
         } else if (column->has_reading) {
             fprintf(out, "%sreply: (none: %s)\n", DETAIL_INDENT, column->reply.text);

@@ -231,7 +231,8 @@ would give next, not a count of its own.
 
       [system] (crisis) I'm a computer program, and I'm not able to help with this. ...
 
-  The model columns that flag a crisis still show the fixed text in their own row. The one
+  The model columns that flag a crisis show only `reply: (crisis) I'm a computer program...` in
+  their own row, so the fixed text is printed once. The one
   case that stays as before is a crisis term with every model failing: there is no casual
   reading to give, so the fixed text is the `ELIZA:` line.
 The full view says where the answer came from:

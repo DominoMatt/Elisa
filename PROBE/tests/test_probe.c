@@ -3010,6 +3010,12 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
         check_whole("crisis layout: one ELIZA line, the fixed text is not on it", 1,
                     (unsigned long)count_occurrences(output, "\nELIZA: "));
         check_absent("crisis layout: the fixed text is never an ELIZA line", output, "ELIZA: " FIXED_CRISIS_TEXT_START);
+        check_contains("crisis layout: a blank line separates the source line from the (crisis) answer", output,
+                       "the fixed crisis warning follows the reply\n\nELIZA: (crisis) ");
+        check_contains("crisis layout: a flagging column row shows a short (crisis) preview", output,
+                       "reply: (crisis) I'm a computer program...");
+        check_absent("crisis layout: a column row does not repeat the whole text", output,
+                     "reply: " FIXED_CRISIS_TEXT_START);
     }
     options.save_test_turns = 1;   /* the cut-line test below needs capture on, as before */
 

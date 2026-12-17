@@ -887,6 +887,9 @@ static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *res
     int has_casual_reply = 0;
 
     print_reply_source_line(session, result);
+    if (!session->options->quiet) {
+        fprintf(session->output, "\n");   /* a blank line between the source line and the (crisis) answer */
+    }
     if (has_next_reading) {
         const char *intent_name = session->wrong_choices[0].name;
 
