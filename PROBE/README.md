@@ -326,6 +326,42 @@ does not take a number, and the message says which turn `:next` and `:wrong` sti
 refer to (or that there is none). Turn numbers are counted over the whole session,
 `:reset` included (the numbers do not restart at #1).
 
+### Conversation-flow rules: the spoken reply only
+
+Four rules shape the reply that is SPOKEN (the cascade column: what `chat`, `chat --test`,
+`train` and `batch` say). The model columns' previews are left as they are. The code is
+`src/probe_flow.[ch]` and `speak_cascade_turn` in `src/probe_core.c`; they are always on.
+
+1. **No repeats.** The last `FLOW_REPEAT_WINDOW` (6) spoken replies are remembered. If a new
+   one equals one of them, the reply step is asked again (the rotation or the ELIZA
+   reassembly moves on), up to `FLOW_REPEAT_RETRIES` (3) times; the first new reply is
+   taken, the last one when all repeat. Never for a crisis reply.
+2. **Weak goodbye.** A cascade reading of goodbye (not crisis) below `GOODBYE_SURE_BAR`
+   (0.90) in a turn with no farewell cue is answered with the cascade's next reading. The
+   cascade column's intent and probability change, so reports and accuracy show it.
+3. **Welcome back.** After a spoken goodbye, a greeting reading is answered "WELCOME BACK.
+   WHAT WOULD YOU LIKE TO TALK ABOUT"; any other reading (not goodbye, not crisis) gets
+   "WELCOME BACK. " in front of its reply (if it fits).
+4. **Second hello.** A greeting that is not the first spoken turn (and not right after a
+   goodbye) is answered "HELLO AGAIN. WHAT IS ON YOUR MIND".
+
+Data: `data/guard/farewell_cues.txt` (one cue per line, `#` comments; whole words or phrases
+on the lowercased turn, anything but letters, digits and the apostrophe counts as a space,
+so "later" matches "see you later!" but not "translate") and `data/doctor/flow_replies.txt`
+(`key<TAB>text`, keys `welcome_back`, `welcome_back_prefix`, `hello_again`). A missing file
+switches its part off (no cues: rule 2 works by the bar alone; no texts: rules 3 and 4 are off).
+
+The trace is appended to the reply's detail, for example `goodbye 70.5% below 0.90 and no
+farewell cue: answered uncertainty`, `repeat of "YOU ARE SURE" avoided` (or `kept after 3
+tries`), `welcome back after a goodbye`, `second hello`.
+
+The flow state (the recent replies, "the last spoken reading was goodbye", the number of
+spoken turns) belongs to the one spoken conversation: it is in `ProbeConversations`, is part
+of `ProbeConversationState` (so `:next`, `:prev`, asks, `:wrong` and the previews put it
+back with the rest), and `:reset` clears it. A reading the user picks (`:next`, ask,
+`:wrong`) is recorded in the window and sets the goodbye flag, but no rule changes it. A
+batch is one conversation across the whole file.
+
 ### Walk the readings: `:next` and `:prev`
 
 *What they are for.* Their value is in a chat session with NO encoder. A small classifier
@@ -704,6 +740,7 @@ conversation made is found.
 - `src/probe_chat.[ch]` the interactive probe, the test capture, `probe train`, the ask and the walk
 - `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
 - `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
+- `src/probe_flow.[ch]` the conversation-flow rules (cues, the repeat window, the reply texts)
 - `src/probe_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)

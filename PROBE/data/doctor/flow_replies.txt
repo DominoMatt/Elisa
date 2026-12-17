@@ -1,0 +1,11 @@
+# Conversation-flow reply texts for DOCTOR (src/probe_flow.h).
+#
+# One line per text: key<TAB>text. Lines starting with # are comments.
+#   welcome_back         the whole reply to a greeting right after a goodbye
+#   welcome_back_prefix  put in front of any other reply right after a goodbye
+#   hello_again         the reply to a greeting that is not the first turn
+# welcome_back_prefix keeps its trailing space (the text runs to the end of the line).
+# A missing key (or file) switches that rule off for this script.
+welcome_back	WELCOME BACK. WHAT WOULD YOU LIKE TO TALK ABOUT
+welcome_back_prefix	WELCOME BACK. 
+hello_again	HELLO AGAIN. WHAT IS ON YOUR MIND

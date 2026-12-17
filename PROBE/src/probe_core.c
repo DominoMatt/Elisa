@@ -888,6 +888,7 @@ int probe_conversations_open(const Probe *probe,
                             script_replies_path, guard_script_path, error_text, error_text_size)) {
         return 0;
     }
+    probe_flow_load(probe->config.data_directory, probe->config.script_name, &conversations->flow_data);
     conversations->is_open = 1;
     return 1;
 }
@@ -950,6 +951,7 @@ int probe_conversations_save_state(const ProbeConversations *conversations, Prob
     for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
         state->next_index[intent_index] = context->lists[intent_index].next_index;
     }
+    state->flow_state = conversations->flow_state;
     state->is_saved = 1;
     return 1;
 }
@@ -971,6 +973,7 @@ void probe_conversation_restore_spoken(ProbeConversations *conversations, const 
     for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
         context->lists[intent_index].next_index = state->next_index[intent_index];
     }
+    conversations->flow_state = state->flow_state;
 }
 
 void probe_conversations_restore_state(ProbeConversations *conversations, const ProbeConversationState *state)
@@ -1039,6 +1042,140 @@ static void reply_for_one_turn(const Probe *probe, ReplyContext *context, ProbeC
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* The spoken turn and the conversation-flow rules (probe_flow.h)       */
+/* ------------------------------------------------------------------ */
+
+#define GOODBYE_INTENT_NAME "goodbye"
+#define GREETING_INTENT_NAME "greeting"
+#define PERCENT_FACTOR 100.0
+#define FLOW_NOTE_SIZE 200
+
+static int intent_has_name(const Probe *probe, int intent_index, const char *name)
+{
+    if (intent_index < 0 || (size_t)intent_index >= probe->table.count) {
+        return 0;
+    }
+    return strcmp(probe->table.intents[intent_index].name, name) == 0;
+}
+
+/* Rule: a goodbye the cascade is not sure of, in a turn with no farewell cue,
+ * takes the cascade's next reading. Changes the column so reports show it.
+ * Returns 1 and writes the trace note when it switched. */
+static int switch_weak_goodbye(const Probe *probe, const ProbeConversations *conversations,
+                               ProbeTurnResult *result, const char *text, char *note)
+{
+    ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    const RouterChoice *next_reading;
+    double goodbye_probability;
+    int reading_is_goodbye;
+    int below_bar;
+    int has_cue;
+
+    reading_is_goodbye = column->has_reading && !column->is_crisis
+                         && intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
+    if (!reading_is_goodbye || result->cascade.choice_count < 2) {
+        return 0;
+    }
+    goodbye_probability = column->probability;
+    below_bar = goodbye_probability < GOODBYE_SURE_BAR;
+    has_cue = probe_flow_has_farewell_cue(&conversations->flow_data, text);
+    next_reading = &result->cascade.choices[1];
+    if (!below_bar || has_cue || (int)next_reading->class_index == probe->crisis_index) {
+        return 0;
+    }
+    column->intent_index = (int)next_reading->class_index;
+    column->probability = next_reading->probability;
+    sprintf(note, "goodbye %.1f%% below %.2f and no farewell cue: answered %.60s",
+            PERCENT_FACTOR * goodbye_probability, GOODBYE_SURE_BAR, next_reading->name);
+    return 1;
+}
+
+/* Rule: no spoken reply twice within the window. Asks the reply step again
+ * (the rotation or the ELIZA reassembly moves on) and takes the first reply
+ * that is new; keeps the last one when every try repeats. Returns 1 and the
+ * trace note when the first reply was a repeat. */
+static int avoid_repeated_reply(const Probe *probe, ProbeConversations *conversations, ProbeColumn *column,
+                                const char *text, char *note)
+{
+    const ProbeFlowState *flow_state = &conversations->flow_state;
+    char repeated_text[REPLY_TEXT_SIZE];
+    size_t retry_count = 0;
+    int was_repeat = probe_flow_reply_was_recent(flow_state, column->reply.text);
+
+    if (!was_repeat) {
+        return 0;
+    }
+    strcpy(repeated_text, column->reply.text);
+    while (retry_count < FLOW_REPEAT_RETRIES && column->has_reply
+           && probe_flow_reply_was_recent(flow_state, column->reply.text)) {
+        reply_for_one_turn(probe, &conversations->spoken, column, text);
+        retry_count++;
+    }
+    if (column->has_reply && probe_flow_reply_was_recent(flow_state, column->reply.text)) {
+        sprintf(note, "repeat of \"%.100s\" kept after %d tries", repeated_text, FLOW_REPEAT_RETRIES);
+    } else {
+        sprintf(note, "repeat of \"%.100s\" avoided", repeated_text);
+    }
+    return 1;
+}
+
+/* Rules welcome back and second hello, on the reply the column speaks. */
+static void apply_stage_rules(const Probe *probe, const ProbeConversations *conversations, ProbeColumn *column)
+{
+    const ProbeFlowData *flow_data = &conversations->flow_data;
+    const ProbeFlowState *flow_state = &conversations->flow_state;
+    int is_goodbye = intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
+    int is_greeting = intent_has_name(probe, column->intent_index, GREETING_INTENT_NAME);
+    int is_first_turn = flow_state->spoken_turn_count == 0;
+
+    if (flow_state->previous_was_goodbye && !is_goodbye) {
+        if (is_greeting && flow_data->has_welcome_back) {
+            strcpy(column->reply.text, flow_data->welcome_back);
+            probe_flow_append_detail(&column->reply, "welcome back after a goodbye");
+        } else if (!is_greeting && flow_data->has_welcome_back_prefix
+                   && probe_flow_prefix_reply(&column->reply, flow_data->welcome_back_prefix)) {
+            probe_flow_append_detail(&column->reply, "welcome back after a goodbye");
+        }
+    } else if (is_greeting && !is_first_turn && !flow_state->previous_was_goodbye && flow_data->has_hello_again) {
+        strcpy(column->reply.text, flow_data->hello_again);
+        probe_flow_append_detail(&column->reply, "second hello");
+    }
+}
+
+/* The cascade column's reply, as spoken: the flow rules around one reply
+ * step, then the conversation's flow memory moves on. */
+static void speak_cascade_turn(const Probe *probe, ProbeConversations *conversations, ProbeTurnResult *result,
+                               const char *text)
+{
+    ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    ProbeFlowState *flow_state = &conversations->flow_state;
+    char switch_note[FLOW_NOTE_SIZE];
+    char repeat_note[FLOW_NOTE_SIZE];
+    int did_switch = switch_weak_goodbye(probe, conversations, result, text, switch_note);
+    int did_avoid_repeat = 0;
+
+    reply_for_one_turn(probe, &conversations->spoken, column, text);
+    if (column->has_reply && !column->is_crisis) {
+        did_avoid_repeat = avoid_repeated_reply(probe, conversations, column, text, repeat_note);
+    }
+    if (column->has_reply) {
+        probe_flow_remember_reply(flow_state, column->reply.text);
+        if (did_switch) {
+            probe_flow_append_detail(&column->reply, switch_note);
+        }
+        if (did_avoid_repeat) {
+            probe_flow_append_detail(&column->reply, repeat_note);
+        }
+        if (!column->is_crisis) {
+            apply_stage_rules(probe, conversations, column);
+        }
+    }
+    flow_state->previous_was_goodbye = column->has_reading && !column->is_crisis
+                                       && intent_has_name(probe, column->intent_index, GOODBYE_INTENT_NAME);
+    flow_state->spoken_turn_count++;
+}
+
 /* The turn's replies: the model columns preview, the cascade column speaks.
  * Every preview is made from the conversation as it stands before the turn
  * and then taken back, so a preview advances nothing; the cascade column's
@@ -1066,7 +1203,7 @@ static int reply_for_turns(const Probe *probe, ProbeConversations *conversations
             reply_for_one_turn(probe, spoken, model_column, texts[text_index]);
             probe_conversation_restore_spoken(conversations, &state_before_turn);
         }
-        reply_for_one_turn(probe, spoken, &result->columns[PROBE_COLUMN_CASCADE], texts[text_index]);
+        speak_cascade_turn(probe, conversations, result, texts[text_index]);
         probe_conversation_state_free(&state_before_turn);
     }
     return 1;
@@ -1142,6 +1279,12 @@ int probe_reply_for_reading(const Probe *probe,
     }
     replied = router_reply(context, text, intent_name, result, error_text, error_text_size);
     reply_context_release_model(context);
+    if (replied) {
+        /* the user chose this reading: its reply is spoken as it is, with no flow rule applied */
+        probe_flow_remember_reply(&conversations->flow_state, result->text);
+        conversations->flow_state.previous_was_goodbye = strcmp(intent_name, GOODBYE_INTENT_NAME) == 0;
+        conversations->flow_state.spoken_turn_count++;
+    }
     return replied;
 }
 

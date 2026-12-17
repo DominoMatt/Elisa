@@ -31,9 +31,9 @@ ROUTER_HEADERS = src/router_data.h src/router_cache.h src/router_head.h \
                  src/router_cascade.h src/router_cascade_sim.h src/router_standin.h
 
 PROBE_SOURCES = src/probe_batch.c src/probe_summary.c src/probe_core.c src/probe_report.c \
-                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c src/probe_backing.c
+                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c src/probe_backing.c src/probe_flow.c
 PROBE_HEADERS = src/probe_batch.h src/probe_summary.h src/probe_core.h src/probe_report.h \
-                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h src/probe_backing.h
+                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h src/probe_backing.h src/probe_flow.h
 
 LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES) $(PROBE_SOURCES)
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(PROBE_HEADERS)

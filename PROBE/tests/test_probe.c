@@ -23,6 +23,7 @@
 #include "probe_clarify.h"
 #include "probe_label.h"
 #include "probe_core.h"
+#include "probe_flow.h"
 #include "probe_report.h"
 #include "probe_summary.h"
 #include "router_cache.h"
@@ -2091,6 +2092,205 @@ static void test_cascade_follows_model_conversation(const Probe *probe)
 
 #define FIXED_CRISIS_TEXT_START "I'm a computer program, and I'm not able"
 
+/* ---- conversation-flow rules (probe_flow.h) ---- */
+
+#define FLOW_TURN_CAPACITY 8
+#define FLOW_WEAK_PROBABILITY 0.705
+#define FLOW_SURE_PROBABILITY 0.95
+
+/* A turn the cascade has already read: one reading and its runner-up. */
+static void flow_set_reading(const Probe *probe, ProbeTurnResult *result, const char *intent_name,
+                             double probability, const char *next_intent_name, double next_probability)
+{
+    ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    const int intent_index = intent_table_find(&probe->table, intent_name);
+    const int next_index = intent_table_find(&probe->table, next_intent_name);
+
+    memset(result, 0, sizeof(*result));
+    column->has_reading = 1;
+    column->intent_index = intent_index;
+    column->probability = probability;
+    result->cascade.choice_count = 2;
+    result->cascade.choices[0].class_index = (size_t)intent_index;
+    result->cascade.choices[0].name = probe->table.intents[intent_index].name;
+    result->cascade.choices[0].probability = probability;
+    result->cascade.choices[1].class_index = (size_t)next_index;
+    result->cascade.choices[1].name = probe->table.intents[next_index].name;
+    result->cascade.choices[1].probability = next_probability;
+}
+
+/* Speaks the readings as one conversation, one turn each. */
+static int flow_speak(const Probe *probe, ProbeConversations *conversations, const char *const *texts,
+                      size_t text_count, ProbeTurnResult *results)
+{
+    ProbeReplyStats stats;
+    char error_text[ERROR_SIZE];
+
+    return probe_phase_replies(probe, conversations, 0, texts, text_count, results, &stats, error_text,
+                               sizeof(error_text));
+}
+
+static int flow_text_contains(const char *text, const char *part)
+{
+    return strstr(text, part) != NULL;
+}
+
+static void test_flow_cues_and_window(void)
+{
+    ProbeFlowData data;
+    ProbeFlowState state;
+    ReplyResult reply;
+    size_t fill_index;
+
+    probe_flow_load("data", "doctor", &data);
+    check_true("flow: the cue file is loaded", data.cue_count > 20);
+    check_true("flow: the reply texts are loaded", data.has_welcome_back && data.has_welcome_back_prefix
+                                                    && data.has_hello_again);
+    check_true("flow cue: later", probe_flow_has_farewell_cue(&data, "ok see you LATER!"));
+    check_true("flow cue: not inside translate", !probe_flow_has_farewell_cue(&data, "can you translate this"));
+    check_true("flow cue: I'm off", probe_flow_has_farewell_cue(&data, "Well, I'm off."));
+    check_true("flow cue: a phrase", probe_flow_has_farewell_cue(&data, "i gotta go now"));
+    check_true("flow cue: none in a plain turn", !probe_flow_has_farewell_cue(&data, "my mother hates me"));
+    probe_flow_load("data", "no_such_script", &data);
+    check_true("flow: a missing script folder turns the reply texts off", !data.has_hello_again);
+
+    memset(&state, 0, sizeof(state));
+    check_true("flow window: empty", !probe_flow_reply_was_recent(&state, "A"));
+    probe_flow_remember_reply(&state, "A");
+    check_true("flow window: remembered", probe_flow_reply_was_recent(&state, "A"));
+    for (fill_index = 0; fill_index < FLOW_REPEAT_WINDOW; fill_index++) {
+        char filler[16];
+
+        sprintf(filler, "F%lu", (unsigned long)fill_index);
+        probe_flow_remember_reply(&state, filler);
+    }
+    check_true("flow window: the oldest left after the window filled", !probe_flow_reply_was_recent(&state, "A"));
+    check_whole("flow window: size capped", FLOW_REPEAT_WINDOW, state.recent_count);
+
+    memset(&reply, 0, sizeof(reply));
+    strcpy(reply.text, "HI");
+    check_true("flow prefix: fits", probe_flow_prefix_reply(&reply, "WELCOME BACK. "));
+    check_text("flow prefix: text", "WELCOME BACK. HI", reply.text);
+    strcpy(reply.detail, "step");
+    probe_flow_append_detail(&reply, "note");
+    check_text("flow detail: appended", "step; note", reply.detail);
+}
+
+static void test_flow_rules(const Probe *probe)
+{
+    ProbeConversations conversations;
+    ProbeConversationState saved_state;
+    ProbeTurnResult results[FLOW_TURN_CAPACITY];
+    ReplyResult probe_reply;
+    const char *texts[FLOW_TURN_CAPACITY];
+    char error_text[ERROR_SIZE];
+    char repeated_text[REPLY_TEXT_SIZE];
+
+    /* weak goodbye without a cue: the next reading answers, the column shows it */
+    check_true("flow weak goodbye: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
+    texts[0] = "what about my sister";
+    check_true("flow weak goodbye: speaks", flow_speak(probe, &conversations, texts, 1, results));
+    check_text("flow weak goodbye: the column's intent is the next reading", "family",
+               probe->table.intents[results[0].columns[PROBE_COLUMN_CASCADE].intent_index].name);
+    check_close("flow weak goodbye: its probability", 0.2, results[0].columns[PROBE_COLUMN_CASCADE].probability,
+                1e-9);
+    check_true("flow weak goodbye: traced",
+               flow_text_contains(results[0].columns[PROBE_COLUMN_CASCADE].reply.detail,
+                                  "goodbye 70.5% below 0.90 and no farewell cue: answered family"));
+    check_true("flow weak goodbye: the goodbye flag is off", !conversations.flow_state.previous_was_goodbye);
+    probe_conversations_close(&conversations);
+
+    /* a farewell cue keeps the goodbye; a sure goodbye stays too */
+    check_true("flow cue goodbye: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_WEAK_PROBABILITY, "family", 0.2);
+    flow_set_reading(probe, &results[1], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    texts[0] = "ok bye";
+    texts[1] = "that is enough";
+    check_true("flow cue goodbye: speaks", flow_speak(probe, &conversations, texts, 2, results));
+    check_text("flow cue goodbye: a cue keeps it", "goodbye",
+               probe->table.intents[results[0].columns[PROBE_COLUMN_CASCADE].intent_index].name);
+    check_text("flow sure goodbye: stays", "goodbye",
+               probe->table.intents[results[1].columns[PROBE_COLUMN_CASCADE].intent_index].name);
+    check_true("flow cue goodbye: the goodbye flag is on", conversations.flow_state.previous_was_goodbye);
+    check_whole("flow cue goodbye: two spoken turns", 2, conversations.flow_state.spoken_turn_count);
+    probe_conversations_close(&conversations);
+
+    /* welcome back, as a greeting and as another reading */
+    check_true("flow welcome: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[1], "greeting", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[2], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[3], "family", FLOW_SURE_PROBABILITY, "greeting", 0.02);
+    texts[0] = "bye";
+    texts[1] = "hello again";
+    texts[2] = "bye for now";
+    texts[3] = "my mother hates me";
+    check_true("flow welcome: speaks", flow_speak(probe, &conversations, texts, 4, results));
+    check_text("flow welcome back: a greeting after a goodbye", "WELCOME BACK. WHAT WOULD YOU LIKE TO TALK ABOUT",
+               results[1].columns[PROBE_COLUMN_CASCADE].reply.text);
+    check_true("flow welcome back: traced",
+               flow_text_contains(results[1].columns[PROBE_COLUMN_CASCADE].reply.detail,
+                                  "welcome back after a goodbye"));
+    check_true("flow welcome back: another reading gets the prefix",
+               strncmp(results[3].columns[PROBE_COLUMN_CASCADE].reply.text, "WELCOME BACK. ", 14) == 0);
+    probe_conversations_close(&conversations);
+
+    /* second hello, but not the first turn */
+    check_true("flow hello: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    flow_set_reading(probe, &results[0], "greeting", FLOW_SURE_PROBABILITY, "family", 0.02);
+    flow_set_reading(probe, &results[1], "family", FLOW_SURE_PROBABILITY, "greeting", 0.02);
+    flow_set_reading(probe, &results[2], "greeting", FLOW_SURE_PROBABILITY, "family", 0.02);
+    texts[0] = "hello";
+    texts[1] = "my mother hates me";
+    texts[2] = "hi";
+    check_true("flow hello: speaks", flow_speak(probe, &conversations, texts, 3, results));
+    check_true("flow first hello: the usual greeting",
+               !flow_text_contains(results[0].columns[PROBE_COLUMN_CASCADE].reply.text, "HELLO AGAIN"));
+    check_text("flow second hello", "HELLO AGAIN. WHAT IS ON YOUR MIND",
+               results[2].columns[PROBE_COLUMN_CASCADE].reply.text);
+    check_true("flow second hello: traced",
+               flow_text_contains(results[2].columns[PROBE_COLUMN_CASCADE].reply.detail, "second hello"));
+
+    /* save and restore carry the flow state; a reopen (what :reset does) clears it */
+    check_true("flow state: saves", probe_conversations_save_state(&conversations, &saved_state));
+    check_whole("flow state: three turns spoken", 3, conversations.flow_state.spoken_turn_count);
+    memset(&conversations.flow_state, 0, sizeof(conversations.flow_state));
+    probe_conversations_restore_state(&conversations, &saved_state);
+    check_whole("flow state: restored turn count", 3, conversations.flow_state.spoken_turn_count);
+    check_true("flow state: restored window", conversations.flow_state.recent_count == 3);
+    probe_conversation_state_free(&saved_state);
+    probe_conversations_close(&conversations);
+    check_true("flow state: reopening clears it",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text))
+                   && conversations.flow_state.spoken_turn_count == 0
+                   && conversations.flow_state.recent_count == 0);
+    probe_conversations_close(&conversations);
+
+    /* no repeats: the reply the rotation would give next is already in the window */
+    check_true("flow repeat: opens",
+               probe_conversations_open(probe, &conversations, error_text, sizeof(error_text)));
+    check_true("flow repeat: preview of the next reply",
+               probe_conversations_save_state(&conversations, &saved_state)
+                   && probe_reply_for_reading(probe, &conversations, 0, "bye", "goodbye", &probe_reply, error_text,
+                                              sizeof(error_text)));
+    strcpy(repeated_text, probe_reply.text);
+    probe_conversations_restore_state(&conversations, &saved_state);
+    probe_conversation_state_free(&saved_state);
+    probe_flow_remember_reply(&conversations.flow_state, repeated_text);
+    flow_set_reading(probe, &results[0], "goodbye", FLOW_SURE_PROBABILITY, "family", 0.02);
+    texts[0] = "bye";
+    check_true("flow repeat: speaks", flow_speak(probe, &conversations, texts, 1, results));
+    check_true("flow repeat: a new reply", strcmp(repeated_text, results[0].columns[PROBE_COLUMN_CASCADE].reply.text) != 0);
+    check_true("flow repeat: traced",
+               flow_text_contains(results[0].columns[PROBE_COLUMN_CASCADE].reply.detail, "avoided"));
+    probe_conversations_close(&conversations);
+}
+
 static void test_cascade_source_kinds(const Probe *probe)
 {
     ProbeTurnResult result;
@@ -3338,6 +3538,8 @@ static void test_chat_and_label(void)
     test_cascade_only_run(&probe);
     test_cascade_follows_model_conversation(&probe);
     test_cascade_source_kinds(&probe);
+    test_flow_cues_and_window();
+    test_flow_rules(&probe);
     test_chat_follows_model(&probe);
     test_transcript_writer(&probe);
     test_train_hash();

@@ -42,6 +42,7 @@
 
 #include "eliza.h"
 #include "model_profile.h"
+#include "probe_flow.h"
 #include "probe_summary.h"
 #include "router_api.h"
 #include "router_baseline.h"
@@ -146,6 +147,8 @@ typedef struct {
  * the reply shown (the cascade column's) advances it. */
 typedef struct {
     ReplyContext spoken;
+    ProbeFlowData flow_data;     /* farewell cues and flow reply texts, read once when the conversation opens */
+    ProbeFlowState flow_state;   /* the spoken conversation's flow memory: :reset (a reopen) clears it */
     ElizaEngine *eliza_engine;   /* NULL: the ELIZA column uses a fresh engine per turn (a batch) */
     int is_open;
 } ProbeConversations;
@@ -177,6 +180,7 @@ typedef struct {
     ElizaState *reply_engine;
     ElizaState *guard_engine;
     size_t next_index[ROUTER_MAX_INTENTS];
+    ProbeFlowState flow_state;
 } ProbeConversationState;
 
 /* Copies the state of every conversation. Returns 0 when memory runs out

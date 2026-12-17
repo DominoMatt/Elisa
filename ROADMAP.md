@@ -275,6 +275,38 @@ what's best where.
   should lower the scores or become training data unread. Read the next
   turns before labelling. Possible ideas, undecided: an `aside` label (or
   skip) for review, and keeping labelled asides out of test scoring.
+- **Built: conversation-flow rules in PROBE (2026-12-17).** No repeats
+  (window of 6 spoken replies, 3 retries), weak goodbye (below 0.90 and no
+  farewell cue: answer the cascade's next reading), welcome back after a
+  goodbye and a second hello now apply to the spoken reply, see
+  PROBE/README.md. On the 152-turn flow file (`eval_flow_claude.txt`) the
+  prototype took repeats within a conversation from 5 to 1 and
+  mid-conversation goodbyes from 2 to 0; cascade 84.2% -> 84.9%, crisis
+  untouched (the 443-turn test stays at 88.3%, 16/16, 16/427). Caveat: the
+  0.90 bar and the cue list were chosen on Claude-written flow turns, so
+  they need checking on real session logs.
+  - *Tried and thrown away first (do not retry blindly).* (1) Blending a
+    turn's vector with a share of the previous turn's: every setting was
+    worse (0.2 on turns of 5 words or fewer 83.7%, 0.5 on all 73.2%, 1.0 on
+    all 46.4%, against 84.2%). Short answers were already read right, and a
+    "yes" answers ELIZA's question, not the previous turn. (2) Boosting
+    yes/no/uncertainty after an ELIZA yes/no question and because after a
+    why (crisis untouched): 1.5-2x no change, 3x 83.7%, 10x 83.0%. People
+    rarely answer ELIZA's question (about 5 of 36 such turns), and those
+    were already right. The flow broke in the replies, not the reading.
+  - *Regression, old build vs new.* 443-turn test 88.3% -> 88.3%, no
+    reading changed (crisis 16/16, 16 false alarms in both); idioms (232)
+    71.6% -> 72.0% (only change: "Good day to you." goodbye -> greeting,
+    now right); flow 84.2% -> 84.9%; the user's 2 held-out turns
+    unchanged. Only the weak-goodbye rule can change a reading.
+  - *Open.* Check the bar and cues on real logs. "ok lets continue" is no
+    longer a goodbye but still gets WE WERE DISCUSSING YOU - NOT ME; a
+    "carry on" case answering PLEASE GO ON would fit (tied to the `aside`
+    note above). `probe batch` runs a whole file as one conversation, so on
+    single-turn sets the reply rules fire between unrelated lines (replies
+    only, not scores); a per-conversation reset by tag is an option, not
+    decided. Asking again for a fresh reply also moves that intent's
+    rotation on by one.
 - **Idea: the uncertain-turn dialog as the way to record the person's
   preferred answer (user, 2026-12-17; noted, not decided).** Today a close
   call asks "DO YOU MEAN X, OR Y?" (two options, cascade top/second < 1.2,
