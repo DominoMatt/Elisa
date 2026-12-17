@@ -229,7 +229,7 @@ would give next, not a count of its own.
 
       ELIZA: (crisis) PLEASE GO ON
 
-      [system] I'm a computer program, and I'm not able to help with this. ...
+      [system] (crisis) I'm a computer program, and I'm not able to help with this. ...
 
   The model columns that flag a crisis still show the fixed text in their own row. The one
   case that stays as before is a crisis term with every model failing: there is no casual

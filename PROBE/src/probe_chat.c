@@ -881,6 +881,7 @@ static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *res
     ReplyResult next_reading_reply;
     char error_text[PROBE_ERROR_TEXT_SIZE];
     char line[REPLY_TEXT_SIZE + 32];
+    char warning[REPLY_TEXT_SIZE + 32];
     const char *reply_text = "";
     int has_next_reading = !every_model_flagged_crisis(result) && session->wrong_count > 0;
     int has_casual_reply = 0;
@@ -901,7 +902,9 @@ static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *res
     sprintf(line, CRISIS_LINE_MARK "%s", reply_text);
     print_eliza_line(session->output, line);
     if (cascade_column->has_reply) {
-        report_print_system_message(session->output, cascade_column->reply.text);
+        /* marked (crisis) too, so the two lines are easy to see as one answer */
+        sprintf(warning, CRISIS_LINE_MARK "%s", cascade_column->reply.text);
+        report_print_system_message(session->output, warning);
         fprintf(session->output, "\n");
     }
 }

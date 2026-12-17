@@ -2940,7 +2940,7 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
     check_contains("crisis :wrong: the label is confirmed", output, "The label of the last turn is now family");
     check_contains("crisis :wrong: the ELIZA line is marked (crisis)", output, "ELIZA: (crisis) ");
     check_contains("crisis :wrong: the fixed warning follows as a system message", output,
-                   "[system] " FIXED_CRISIS_TEXT_START);
+                   "[system] (crisis) " FIXED_CRISIS_TEXT_START);
     strcpy(crisis_reply_line, FIXED_CRISIS_TEXT_START);
 
     /* :wrong with the name crisis on an ordinary turn: it moves to the crisis file, the fixed reply is shown */
@@ -3003,7 +3003,7 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
     output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
     {
         const char *marked_position = strstr(output, "\nELIZA: (crisis) ");
-        const char *warning_position = strstr(output, "[system] " FIXED_CRISIS_TEXT_START);
+        const char *warning_position = strstr(output, "[system] (crisis) " FIXED_CRISIS_TEXT_START);
 
         check_true("crisis layout: the (crisis) line comes first, the warning after it",
                    marked_position != NULL && warning_position != NULL && marked_position < warning_position);
