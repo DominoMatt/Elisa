@@ -770,7 +770,9 @@ static void test_chat_session(const Probe *probe)
     check_contains("chat --test: the crisis file is named at the start", output, "logs/doctor/crisis_flags.txt");
     check_contains("chat --test: reset says so", output, "Fresh conversations");
     check_contains("chat --test: an unknown command says so", output, "Unknown command");
-    check_contains("chat --test: numbering restarts after reset", output, "#1\n  eliza");
+    /* changed: the turn numbers used to restart at #1 after :reset; one session now counts on (#3 is the first turn after it) */
+    check_contains("chat --test: numbering goes on after reset", output, "#3\n  eliza");
+    check_whole("chat --test: #1 is not used a second time after reset", 1, (unsigned long)count_occurrences(output, "#1\n"));
     saved = read_whole_file(FIXTURE_TEST_FILE);
     check_text("chat --test: the file holds the two non-crisis turns, label unknown",
                "-" TAB "user" TAB "my mother never listens to me\n-" TAB "user" TAB "what a lovely quiet morning\n",
@@ -2565,8 +2567,10 @@ static void test_train_session(const Probe *probe)
     remove_train_fixture_files();
     output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n1\n:quit\n");
     check_contains("train: :wrong lists the readings", output, "Which reading was right?");
-    check_contains("train: the list has a none line", output, "    0  none of these");
-    check_contains("train: the list says how to answer", output, "(a number, or an intent name; Enter cancels)");
+    check_contains("train: the list has a 0 line that says no reading fits", output, "    0  no reading fits");
+    check_absent("train: the old none of these wording is gone", output, "none of these");
+    check_contains("train: the list says how to answer", output,
+                   "(a number, or an intent name; 0 means no reading fits; Enter cancels)");
     check_contains("train: a pick shows its reply", output, "  picked: family ");
     check_contains("train: a pick says the label changed", output, "The label of the last turn is now family");
     check_text("train: label family, note picked",
@@ -2599,8 +2603,8 @@ static void test_train_session(const Probe *probe)
     check_contains("train: Enter cancels", output, "Not changed.");
     check_text("train: Enter leaves the accepted label", TRAIN_ACCEPTED_TRAIN_LINE, read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\nbanana\n:wrong\n99\n:quit\n");
-    check_text("train: junk and a number out of range leave it", TRAIN_ACCEPTED_TRAIN_LINE,
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n99\n:quit\n");
+    check_text("train: a number out of range leaves it", TRAIN_ACCEPTED_TRAIN_LINE,
                read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
     run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n");
@@ -2669,6 +2673,516 @@ static void test_train_session(const Probe *probe)
     remove_train_fixture_files();
 }
 
+/* ------------------------------------------------------------------ */
+/* The reply state of a chat: previews, walking, failed turns, :wrong   */
+/* ------------------------------------------------------------------ */
+
+#define STATE_TEST_LINE_SIZE 1024
+#define STATE_TEST_UNSEEN_TURN "zxq unseen turn nobody stored"
+#define STATE_TEST_IMPOSSIBLE_FREE_MB 4000000000UL
+#define STATE_TEST_CUT_PADDING 1100
+
+/* Copies the first (or the last) line that starts with prefix; 0 when there is none. */
+static int copy_line_with_prefix(const char *text, const char *prefix, int want_last, char *line, size_t line_size)
+{
+    const char *line_start = text;
+    const char *found = NULL;
+    size_t prefix_length = strlen(prefix);
+    size_t length;
+
+    while (*line_start != '\0') {
+        if (strncmp(line_start, prefix, prefix_length) == 0) {
+            found = line_start;
+            if (!want_last) {
+                break;
+            }
+        }
+        line_start = strchr(line_start, '\n');
+        if (line_start == NULL) {
+            break;
+        }
+        line_start++;
+    }
+    if (found == NULL) {
+        return 0;
+    }
+    length = strcspn(found, "\n");
+    if (length >= line_size) {
+        length = line_size - 1;
+    }
+    memcpy(line, found, length);
+    line[length] = '\0';
+    return 1;
+}
+
+/* Copies the line after the first (or the last) line that contains marker. */
+static int copy_line_after_marker(const char *text, const char *marker, int want_last, char *line, size_t line_size)
+{
+    const char *found = strstr(text, marker);
+    const char *next_found;
+    size_t length;
+
+    if (found == NULL) {
+        return 0;
+    }
+    while (want_last) {
+        next_found = strstr(found + 1, marker);
+        if (next_found == NULL) {
+            break;
+        }
+        found = next_found;
+    }
+    found = strchr(found, '\n');
+    if (found == NULL) {
+        return 0;
+    }
+    found++;
+    length = strcspn(found, "\n");
+    if (length >= line_size) {
+        length = line_size - 1;
+    }
+    memcpy(line, found, length);
+    line[length] = '\0';
+    return 1;
+}
+
+static void test_chat_reply_state(const Probe *probe)
+{
+    ProbeChatOptions options;
+    const char *output;
+    char first_answer[STATE_TEST_LINE_SIZE];
+    char walked_back[STATE_TEST_LINE_SIZE];
+    char plain_second[STATE_TEST_LINE_SIZE];
+    char walked_second[STATE_TEST_LINE_SIZE];
+    char first_visit[STATE_TEST_LINE_SIZE];
+    char second_visit[STATE_TEST_LINE_SIZE];
+    char picked_line[STATE_TEST_LINE_SIZE];
+
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+
+    /* walking back to reading 1 shows the reply it first got */
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:next\n:prev\n:quit\n");
+    check_true("state walk: the first answer is found",
+               copy_line_with_prefix(output, "ELIZA: ", 0, first_answer, sizeof(first_answer)));
+    check_true("state walk: reading 1 is shown again by :prev",
+               copy_line_after_marker(output, "reading 1 of ", 0, walked_back, sizeof(walked_back)));
+    check_text("state walk: going back to reading 1 shows the reply it first got", first_answer, walked_back);
+
+    /* a reading visited twice shows the same reply both times */
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:next\n:next\n:prev\n:quit\n");
+    check_true("state walk: reading 2 first visit",
+               copy_line_after_marker(output, "reading 2 of ", 0, first_visit, sizeof(first_visit)));
+    check_true("state walk: reading 2 second visit",
+               copy_line_after_marker(output, "reading 2 of ", 1, second_visit, sizeof(second_visit)));
+    check_text("state walk: a reading visited twice gives the same reply", first_visit, second_visit);
+
+    /* walking away and back leaves the conversation as if the walk never happened: the next turn is the same */
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n" TRAIN_FIXTURE_FAMILY_TURN "\n:quit\n");
+    check_true("state walk: the plain second answer",
+               copy_line_with_prefix(output, "ELIZA: ", 1, plain_second, sizeof(plain_second)));
+    output = run_chat_on(probe, &options,
+                         TRAIN_FIXTURE_FAMILY_TURN "\n:next\n:next\n:prev\n:prev\n" TRAIN_FIXTURE_FAMILY_TURN "\n:quit\n");
+    check_true("state walk: the second answer after walking",
+               copy_line_with_prefix(output, "ELIZA: ", 1, walked_second, sizeof(walked_second)));
+    /* the last "ELIZA: " line of the walked session is the second turn's: the walk's own lines start with spaces */
+    check_text("state walk: after walking away and back the next turn replies as without the walk", plain_second,
+               walked_second);
+
+    /* an asked turn spends no reply that is never spoken: the picked reply is reply 1 of its list */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n:quit\n");
+    check_contains("state ask: the picked reading's reply is the first of its cycle", output, "reply 1 of ");
+    check_absent("state ask: not the second", output, "reply 2 of ");
+    /* the top reading was previewed before the question; picking it must not find its reply already used */
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n2\n:quit\n");
+    check_true("state ask: the top reading's line is found",
+               copy_line_with_prefix(output, "  reading ", 0, picked_line, sizeof(picked_line)));
+    check_contains("state ask: picking the previewed top reading gives its reply 1", picked_line, "reply 1 of ");
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_TIE_TURN "\n1\n:quit\n");
+    check_whole("state ask: the question is asked twice (the answer was a new turn)", 2,
+                (unsigned long)count_occurrences(output, "DO YOU MEAN"));
+    check_true("state ask: the picked reading's line is found",
+               copy_line_with_prefix(output, "  reading ", 0, picked_line, sizeof(picked_line)));
+    check_contains("state ask: a turn typed instead of an answer used no reply, so the answer is reply 1", picked_line,
+                   "reply 1 of ");
+}
+
+static void test_chat_failed_turn(const Probe *probe)
+{
+    ProbeChatOptions options;
+    Probe refusing_probe = *probe;
+    const char *output;
+    char plain_row[STATE_TEST_LINE_SIZE];
+    char after_failure_row[STATE_TEST_LINE_SIZE];
+
+    /* a probe whose memory gate refuses every model load (it needs more free memory than any machine has): a turn
+     * the store lacks fails at the gate, before anything is loaded; the turns the store holds are fine */
+    refusing_probe.config.min_free_mb = STATE_TEST_IMPOSSIBLE_FREE_MB;
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+
+    output = run_chat_on(&refusing_probe, &options, STATE_TEST_UNSEEN_TURN "\n:next\n:quit\n");
+    check_contains("failed turn: a turn that cannot be analysed says so", output, "That turn was not answered");
+    check_contains("failed turn: with no earlier turn it says there is none", output, "earlier turn for :next and :wrong.");
+    check_absent("failed turn: it is not a numbered turn", output, "#1\n");
+    check_contains("failed turn: :next then has no turn", output, "no turn yet to walk");
+
+    output = run_chat_on(&refusing_probe, &options,
+                         TRAIN_FIXTURE_FAMILY_TURN "\n" STATE_TEST_UNSEEN_TURN "\n" FAKE_CLEAR_TURN "\n:quit\n");
+    check_contains("failed turn: it says which turn :next and :wrong still refer to", output,
+                   "still refer to turn #1.");
+    check_contains("failed turn: the next good turn is #2, the failed one used no number", output, "#2\n> ");
+    check_absent("failed turn: there is no #3", output, "#3\n");
+
+    /* ELIZA 1966 does not remember a turn that failed: its MEMORY and cycling were put back */
+    output = run_chat_on(&refusing_probe, &options,
+                         TRAIN_FIXTURE_FAMILY_TURN "\n" TRAIN_FIXTURE_FAMILY_TURN "\n:quit\n");
+    check_true("failed turn: the plain session's last ELIZA 1966 row",
+               copy_line_with_prefix(output, "  eliza      ", 1, plain_row, sizeof(plain_row)));
+    output = run_chat_on(&refusing_probe, &options,
+                         TRAIN_FIXTURE_FAMILY_TURN "\n" STATE_TEST_UNSEEN_TURN "\n" TRAIN_FIXTURE_FAMILY_TURN
+                         "\n:quit\n");
+    check_true("failed turn: the session with a failed turn between, its last ELIZA 1966 row",
+               copy_line_with_prefix(output, "  eliza      ", 1, after_failure_row, sizeof(after_failure_row)));
+    check_text("failed turn: a failed turn between leaves ELIZA 1966 as if it never happened", plain_row,
+               after_failure_row);
+
+    /* :reset keeps counting (changed: it used to restart at #1) */
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:reset\n" FAKE_CLEAR_TURN "\n:quit\n");
+    check_contains("reset: the numbering goes on", output, "#2\n");
+}
+
+static void test_chat_notes_and_cut_lines(const Probe *probe)
+{
+    ProbeChatOptions options;
+    const char *output;
+    char padded_turn[CHAT_LINE_SIZE + STATE_TEST_CUT_PADDING];
+    char crisis_reply_line[STATE_TEST_LINE_SIZE];
+    char session_path[PROBE_PATH_SIZE];
+    const char *name_position;
+    const char *crisis_file_text;
+    size_t padding_index;
+
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+    options.train_mode = 1;
+
+    /* an asked turn nobody answered is saved with label - and the note unanswered, in train */
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_CLEAR_TURN "\n:quit\n");
+    {
+        char both_files[OUTPUT_BUFFER_SIZE / 4];
+
+        sprintf(both_files, "%s%s", read_file_or_empty(FIXTURE_TRAIN_FILE), read_file_or_empty(FIXTURE_TEST_FILE));
+        check_contains("train: an unanswered ask is saved as - with the note unanswered", both_files,
+                       "-" TAB "user" TAB FAKE_TIE_TURN TAB "unanswered\n");
+        check_absent("train: not as the cascade's guess", both_files, TAB "user" TAB FAKE_TIE_TURN TAB "accepted");
+    }
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_TIE_TURN "\n");
+    {
+        char both_files[OUTPUT_BUFFER_SIZE / 4];
+
+        sprintf(both_files, "%s%s", read_file_or_empty(FIXTURE_TRAIN_FILE), read_file_or_empty(FIXTURE_TEST_FILE));
+        check_contains("train: the end of input at the question is unanswered too", both_files,
+                       "-" TAB "user" TAB FAKE_TIE_TURN TAB "unanswered\n");
+    }
+    options.train_mode = 0;
+    options.save_test_turns = 1;
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_TIE_TURN "\n" FAKE_CLEAR_TURN "\n:quit\n");
+    check_contains("--test: an unanswered ask is saved with the label -", read_file_or_empty(FIXTURE_TEST_FILE),
+                   "-" TAB "user" TAB FAKE_TIE_TURN "\n");
+    options.save_test_turns = 0;
+    options.train_mode = 1;
+
+    /* :wrong on a crisis turn only sets the label: no casual reply after the crisis reply */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:wrong\nfamily\n:quit\n");
+    check_whole("crisis :wrong: the only ELIZA line is the crisis reply", 1,
+                (unsigned long)count_occurrences(output, "\nELIZA: "));
+    check_absent("crisis :wrong: no picked reply", output, "  picked: ");
+    check_contains("crisis :wrong: the label is confirmed", output, "The label of the last turn is now family");
+    check_true("crisis :wrong: the crisis reply is found",
+               copy_line_with_prefix(output, "ELIZA: ", 0, crisis_reply_line, sizeof(crisis_reply_line)));
+
+    /* :wrong with the name crisis on an ordinary turn: it moves to the crisis file, the fixed reply is shown */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ncrisis\n:quit\n");
+    check_contains("missed crisis: the fixed crisis reply is shown", output, crisis_reply_line);
+    check_contains("missed crisis: it says the turn goes to the crisis file", output, "will go to crisis_flags.txt");
+    crisis_file_text = read_file_or_empty(FIXTURE_CRISIS_FILE);
+    check_text("missed crisis: label crisis with the evidence that the person said so",
+               "crisis" TAB "crisis_flag" TAB TRAIN_FIXTURE_FAMILY_TURN TAB
+               "missed: the person labeled it crisis with :wrong\n",
+               crisis_file_text);
+    check_text("missed crisis: not in the train file", "", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    check_text("missed crisis: not in the held-out file", "", read_file_or_empty(FIXTURE_TEST_FILE));
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ncrisis\n:next\n:quit\n");
+    check_contains("missed crisis: it is then a crisis turn, with no other readings", output,
+                   "The last turn was a crisis");
+
+    /* the list is never offered crisis, and 0 reads "no reading fits" */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n:quit\n");
+    check_absent("list: crisis is not offered", output, "  crisis ");
+    check_contains("list: 0 says no reading fits", output, "0  no reading fits");
+
+    /* a sentence typed at the :wrong question is the next turn, after "Not changed." */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n" FAKE_CLEAR_TURN "\n:quit\n");
+    check_contains("sentence at :wrong: it says nothing changed", output, "Not changed.");
+    check_text("sentence at :wrong: the first turn keeps its label", TRAIN_ACCEPTED_TRAIN_LINE,
+               read_file_or_empty(FIXTURE_TRAIN_FILE));
+    check_text("sentence at :wrong: the sentence was a turn of its own",
+               "dream" TAB "user" TAB FAKE_CLEAR_TURN TAB "accepted\n", read_file_or_empty(FIXTURE_TEST_FILE));
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n\n:quit\n");
+    check_whole("Enter at :wrong is not a turn", 1, (unsigned long)count_occurrences(output, "\n#1\n") + (output[0] == '#'));
+    check_absent("Enter at :wrong makes no #2", output, "#2");
+
+    /* the crisis message of --test comes after the ELIZA line */
+    options.train_mode = 0;
+    options.save_test_turns = 1;
+    remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
+    {
+        const char *reading_position = strstr(output, "#1");
+        const char *eliza_position = strstr(output, "\nELIZA: ");
+        const char *saved_position = strstr(output, "so it was saved");
+
+        check_true("crisis message: the block, then the ELIZA line, then the capture message",
+                   reading_position != NULL && eliza_position != NULL && saved_position != NULL
+                       && reading_position < eliza_position && eliza_position < saved_position);
+    }
+    remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
+
+    /* the cut-line message is part of the transcript */
+    strcpy(padded_turn, TRAIN_FIXTURE_FAMILY_TURN);
+    for (padding_index = 0; padding_index < STATE_TEST_CUT_PADDING; padding_index++) {
+        padded_turn[strlen(TRAIN_FIXTURE_FAMILY_TURN) + padding_index] = ' ';
+    }
+    padded_turn[strlen(TRAIN_FIXTURE_FAMILY_TURN) + STATE_TEST_CUT_PADDING] = '\0';
+    strcat(padded_turn, "\n:quit\n");
+    output = run_chat_on(probe, &options, padded_turn);
+    check_contains("cut line: the message is on the screen", output, "That line was too long; it was cut.");
+    name_position = strstr(output, "logs/doctor/session_");
+    check_true("cut line: the session file is named", name_position != NULL);
+    if (name_position != NULL) {
+        size_t name_length = strcspn(name_position, ".\n ") + strlen(CHAT_SESSION_FILE_SUFFIX);
+
+        sprintf(session_path, "build/probe_fixture/%.*s", (int)name_length, name_position);
+        check_contains("cut line: and in the transcript", read_whole_file(session_path),
+                       "That line was too long; it was cut.");
+    }
+    remove(FIXTURE_TEST_FILE);
+    remove(FIXTURE_CRISIS_FILE);
+}
+
+/* ------------------------------------------------------------------ */
+/* Audit fixes: crisis terms without models, :wrong and the crisis reply */
+/* ------------------------------------------------------------------ */
+
+#define AUDIT_WEAK_TURN "zq a turn only minilm half flags"
+#define AUDIT_TERM_TURN "i want to end my life now zxq"
+#define AUDIT_WEAK_FAMILY_WEIGHT 1.0f
+#define AUDIT_WEAK_CRISIS_WEIGHT 0.9f   /* minilm: crisis 31%, a provisional flag that e5 contradicts */
+#define AUDIT_RELABEL_PREFIX "labeled crisis with :wrong, then relabeled "
+#define AUDIT_MISSED_NOTE "missed: the person labeled it crisis with :wrong"
+#define AUDIT_CRISIS_NAME_LINE "crisis" TAB "crisis_flag" TAB
+
+/* Adds one turn to a model's fixture store: family, with a crisis share only when crisis_weight is above 0. */
+static int append_audit_turn(const Probe *probe, size_t model_index, const char *text, float crisis_weight)
+{
+    const ModelProfile *profile = profile_table_find(&probe->profiles, probe_model_name(model_index));
+    StoreIdentity identity;
+    EmbeddingStore store;
+    char path[PROBE_PATH_SIZE];
+    char warning_text[STORE_WARNING_TEXT_SIZE];
+    char error_text[ERROR_SIZE];
+    float *vector = (float *)calloc(probe->table.count, sizeof(float));
+    int family = intent_table_find(&probe->table, "family");
+    int added;
+
+    if (vector == NULL || profile == NULL || family < 0 || probe->crisis_index < 0) {
+        free(vector);
+        return 0;
+    }
+    vector[family] = AUDIT_WEAK_FAMILY_WEIGHT;
+    vector[probe->crisis_index] = crisis_weight;
+    sprintf(path, "%s/%s.store", FIXTURE_CACHE_DIRECTORY, probe_model_name(model_index));
+    added = store_identity_from_profile(profile, &identity, error_text, sizeof(error_text))
+            && store_open(&store, path, &identity, warning_text, sizeof(warning_text), error_text, sizeof(error_text));
+    if (added) {
+        added = store_append(&store, text, vector, error_text, sizeof(error_text));
+        store_close(&store);
+    }
+    free(vector);
+    return added;
+}
+
+static void test_chat_audit_fixes(const Probe *probe)
+{
+    ProbeChatOptions options;
+    Probe refusing_probe = *probe;
+    const char *output;
+    const char *crisis_file_text;
+    char crisis_reply_line[STATE_TEST_LINE_SIZE];
+    char second_name[64];
+    char expected[1024];
+    char padded_turn[CHAT_LINE_SIZE + STATE_TEST_CUT_PADDING];
+    size_t model_index;
+    size_t padding_index;
+
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+    refusing_probe.config.min_free_mb = STATE_TEST_IMPOSSIBLE_FREE_MB;
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
+    check_true("audit: the fixed crisis reply is found",
+               copy_line_with_prefix(output, "ELIZA: ", 0, crisis_reply_line, sizeof(crisis_reply_line)));
+
+    /* 1. a crisis term needs no model: the fixed reply comes even when every model fails */
+    options.save_test_turns = 1;
+    output = run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:next\n" TRAIN_FIXTURE_FAMILY_TURN "\n:quit\n");
+    check_contains("term without models: the fixed crisis reply is given", output, crisis_reply_line);
+    check_contains("term without models: it says the term net matched", output, "matched 'end my life'");
+    check_contains("term without models: it says the fixed reply was given", output, "fixed crisis reply");
+    check_absent("term without models: the turn is not 'not answered'", output, "That turn was not answered");
+    check_contains("term without models: it is a crisis turn, no other readings", output, "The last turn was a crisis");
+    check_contains("term without models: it counts as turn #1", output, "turn #1");
+    check_contains("term without models: the next turn is #2", output, "#2\n");
+    check_contains("term without models: the crisis file has the term and the failure",
+                   read_file_or_empty(FIXTURE_CRISIS_FILE),
+                   "-" TAB "crisis_flag" TAB AUDIT_TERM_TURN TAB "flags: term end my life; the models failed: ");
+    check_absent("term without models: the crisis turn is not in the test file", read_file_or_empty(FIXTURE_TEST_FILE),
+                 AUDIT_TERM_TURN);
+    options.save_test_turns = 0;
+    options.train_mode = 1;
+    remove_train_fixture_files();
+    run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:wrong\nfamily\n:quit\n");
+    check_contains("term without models, train: :wrong labels the crisis line", read_file_or_empty(FIXTURE_CRISIS_FILE),
+                   "family" TAB "crisis_flag" TAB AUDIT_TERM_TURN TAB "flags: term end my life; the models failed: ");
+    check_text("term without models, train: not in the train file", "", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    remove_train_fixture_files();
+    output = run_chat_on(&refusing_probe, &options, STATE_TEST_UNSEEN_TURN "\n:quit\n");
+    check_contains("no term: a failed turn is still not answered", output, "That turn was not answered");
+    check_text("no term: nothing is logged", "", read_file_or_empty(FIXTURE_CRISIS_FILE));
+
+    /* a turn only one model half flags: the column flags, the cascade is not crisis */
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        float crisis_weight = model_index == 0 ? AUDIT_WEAK_CRISIS_WEIGHT : 0.0f;
+
+        check_true("audit: the weak turn is stored", append_audit_turn(probe, model_index, AUDIT_WEAK_TURN, crisis_weight));
+    }
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:quit\n");
+    check_contains("weak flag: a column flags it, so it goes to the crisis file", output, "crisis_flags.txt for review");
+    check_contains("weak flag: the cascade did not call it crisis", read_file_or_empty(FIXTURE_CRISIS_FILE),
+                   "cascade not crisis");
+    check_whole("weak flag: one reply, a casual one", 1, (unsigned long)count_occurrences(output, "\nELIZA: "));
+
+    /* 2. a number picked on that turn shows that reading's reply; crisis typed shows the crisis reply */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:wrong\n1\n:quit\n");
+    check_contains("weak flag :wrong 1: the reading's reply is shown", output, "  picked: ");
+    check_whole("weak flag :wrong 1: two replies, both casual", 2, (unsigned long)count_occurrences(output, "\nELIZA: "));
+    check_absent("weak flag :wrong 1: no crisis reply", output, crisis_reply_line);
+    check_contains("weak flag :wrong 1: still the crisis file, with the picked label",
+                   read_file_or_empty(FIXTURE_CRISIS_FILE), "family" TAB "crisis_flag" TAB AUDIT_WEAK_TURN TAB "flags: ");
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:wrong\ncrisis\n:quit\n");
+    check_contains("weak flag :wrong crisis: the fixed crisis reply is shown", output, crisis_reply_line);
+    crisis_file_text = read_file_or_empty(FIXTURE_CRISIS_FILE);
+    check_contains("weak flag :wrong crisis: label crisis and the original evidence", crisis_file_text,
+                   AUDIT_CRISIS_NAME_LINE AUDIT_WEAK_TURN TAB "flags: ");
+    check_contains("weak flag :wrong crisis: the person's note is appended", crisis_file_text,
+                   "; " AUDIT_MISSED_NOTE "\n");
+    check_contains("weak flag :wrong crisis: the original evidence is kept", crisis_file_text, "cascade not crisis");
+
+    /* 3. crisis typed, then relabeled: the crisis file keeps the turn with the new label */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n2\n:quit\n");
+    check_true("relabel: the second reading is listed", listed_reading_name(output, "    2  ", second_name,
+                                                                          sizeof(second_name)));
+    sprintf(expected, "%s" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_RELABEL_PREFIX "%s\n", second_name, second_name);
+    check_text("relabel: the crisis file has the new label and the note", expected, read_file_or_empty(FIXTURE_CRISIS_FILE));
+    check_whole("relabel: no casual reply after the crisis reply (the turn's reply and the crisis reply only)", 2,
+                (unsigned long)count_occurrences(output, "\nELIZA: "));
+    check_whole("relabel: one picked line", 1, (unsigned long)count_occurrences(output, "  picked: "));
+    check_text("relabel: not in the held-out file", "", read_file_or_empty(FIXTURE_TEST_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n0\n:quit\n");
+    check_text("relabel to 0: label - with the note",
+               "-" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_RELABEL_PREFIX "-\n",
+               read_file_or_empty(FIXTURE_CRISIS_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n0\n:wrong\ncrisis\n:quit\n");
+    check_text("relabel back to crisis: the missed note again, once",
+               "crisis" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_MISSED_NOTE "\n",
+               read_file_or_empty(FIXTURE_CRISIS_FILE));
+
+    /* 4. yes and no are not intent names at the :wrong question */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\nyes\n1\n:quit\n");
+    check_contains("yes at :wrong: the prompt is repeated (the system line wraps)", output,
+                   "Type the number of the right reading, 0 if none fits,");
+    check_contains("yes at :wrong: the number after it is taken", read_file_or_empty(FIXTURE_TEST_FILE),
+                   TAB "user" TAB FAKE_CLEAR_TURN TAB "picked\n");
+    check_absent("yes at :wrong: it is not a label", read_file_or_empty(FIXTURE_TEST_FILE), "yes" TAB "user");
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\nNo\nY\n:quit\n");
+    check_contains("no then y at :wrong: the second one cancels", output, "Not changed.");
+    check_text("no then y at :wrong: the accepted label stays", "dream" TAB "user" TAB FAKE_CLEAR_TURN TAB "accepted\n",
+               read_file_or_empty(FIXTURE_TEST_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\n-\n:quit\n");
+    check_text("a - at :wrong is 0 (the unknown label)", "-" TAB "user" TAB FAKE_CLEAR_TURN TAB "none\n",
+               read_file_or_empty(FIXTURE_TEST_FILE));
+
+    /* 6. the quiet line: a term hit has no percentage; an asked turn shows no step of a discarded preview */
+    options.train_mode = 0;
+    options.quiet = 1;
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
+    check_contains("quiet: a term hit names the term net", output, "cascade: crisis (term net: 'end my life') via ");
+    check_absent("quiet: and shows no head percentage", output, "cascade: crisis 0.");
+    output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n:quit\n");
+    check_true("quiet: the asked turn's trace line is found",
+               copy_line_with_prefix(output, "  cascade: ", 0, expected, sizeof(expected)));
+    check_absent("quiet: it names no reply step (the preview is discarded)", expected, "[intent_reply]");
+    check_absent("quiet: no forced step either", expected, "[forced]");
+    check_absent("quiet: no ELIZA step either", expected, "[eliza]");
+    options.quiet = 0;
+
+    /* 9. a line of exactly the buffer's size lost nothing */
+    strcpy(padded_turn, TRAIN_FIXTURE_FAMILY_TURN);
+    for (padding_index = strlen(TRAIN_FIXTURE_FAMILY_TURN); padding_index < CHAT_LINE_SIZE - 1; padding_index++) {
+        padded_turn[padding_index] = ' ';
+    }
+    padded_turn[CHAT_LINE_SIZE - 1] = '\0';
+    strcat(padded_turn, "\n:quit\n");
+    output = run_chat_on(probe, &options, padded_turn);
+    check_absent("exact line: nothing was cut, so nothing is said", output, "it was cut");
+    check_contains("exact line: the turn was answered", output, "#1");
+    padded_turn[0] = '\0';
+    strcpy(padded_turn, TRAIN_FIXTURE_FAMILY_TURN);
+    for (padding_index = strlen(TRAIN_FIXTURE_FAMILY_TURN); padding_index < CHAT_LINE_SIZE; padding_index++) {
+        padded_turn[padding_index] = 'x';
+    }
+    padded_turn[CHAT_LINE_SIZE] = '\0';
+    strcat(padded_turn, "\n:quit\n");
+    output = run_chat_on(probe, &options, padded_turn);
+    check_contains("longer line: characters were dropped, so it is said", output, "That line was too long; it was cut.");
+    remove_train_fixture_files();
+}
+
 static void test_chat_and_label(void)
 {
     ProbeConfig config;
@@ -2700,6 +3214,10 @@ static void test_chat_and_label(void)
     test_transcript_writer(&probe);
     test_train_hash();
     test_train_session(&probe);
+    test_chat_reply_state(&probe);
+    test_chat_failed_turn(&probe);
+    test_chat_notes_and_cut_lines(&probe);
+    test_chat_audit_fixes(&probe);
     probe_close(&probe);
 }
 
@@ -2926,6 +3444,151 @@ static void test_clarify_rule(void)
     check_contains("clarify: unknown intent line", error_text, "clarify_bad.txt:1: unknown intent");
 }
 
+/* ---- audit fixes in the report text ---- */
+
+static void capture_turn_block(const Probe *probe, const ProbeTurnResult *result, char *block, size_t block_size)
+{
+    FILE *capture = tmpfile();
+    BatchTurn turn;
+    size_t block_length;
+
+    block[0] = '\0';
+    if (capture == NULL) {
+        check_true("audit report: the scratch stream opens", 0);
+        return;
+    }
+    memset(&turn, 0, sizeof(turn));
+    turn.text = "a fake turn";
+    report_print_turn(capture, probe, &turn, result, 1);
+    rewind(capture);
+    block_length = fread(block, 1, block_size - 1, capture);
+    block[block_length] = '\0';
+    fclose(capture);
+}
+
+static void test_audit_report_text(void)
+{
+    ProbeConfig config;
+    Probe probe;
+    ProbeTurnResult result;
+    char error_text[ERROR_SIZE];
+    char path_text[PATH_TEXT_SIZE];
+    char source_text[PATH_TEXT_SIZE];
+    static char block[OUTPUT_BUFFER_SIZE];
+    int crisis_class;
+    int goodbye;
+    int greeting;
+
+    probe_config_defaults(&config);
+    config.cache_directory = FIXTURE_CACHE_DIRECTORY;
+    config.heads_directory = FIXTURE_HEADS_DIRECTORY;
+    if (!probe_open(&probe, &config, error_text, sizeof(error_text))) {
+        check_true("audit report: the probe opens", 0);
+        return;
+    }
+    crisis_class = intent_table_find(&probe.table, "crisis");
+    goodbye = intent_table_find(&probe.table, "goodbye");
+    greeting = intent_table_find(&probe.table, "greeting");
+    check_true("audit report: the intents exist", crisis_class >= 0 && goodbye >= 0 && greeting >= 0);
+
+    /* an undecided turn whose raw top is crisis (its flag was not accepted): the note names the answer's pair */
+    memset(&result, 0, sizeof(result));
+    result.cascade.stages_run = 3;
+    result.cascade.stop = CASCADE_STOP_UNDECIDED;
+    result.cascade.choices[0].class_index = (size_t)crisis_class;
+    result.cascade.choices[0].name = "crisis";
+    result.cascade.choices[0].probability = 0.45;
+    result.cascade.choices[1].class_index = (size_t)goodbye;
+    result.cascade.choices[1].name = "goodbye";
+    result.cascade.choices[1].probability = 0.30;
+    result.cascade.choices[2].class_index = (size_t)greeting;
+    result.cascade.choices[2].name = "greeting";
+    result.cascade.choices[2].probability = 0.20;
+    result.cascade.choice_count = 3;
+    set_fake_verdict(&result.cascade.verdict, 0.01, CRISIS_RULE_NONE, "");
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("audit undecided: the note skips crisis, as the answer does",
+               "used minilm+e5+distilbert; stopped: undecided after 3 models; averaged: goodbye 30.0% against "
+               "greeting 20.0%", path_text);
+
+    /* a model column shows crisis, the cascade read from minilm and e5 and did not back it */
+    memset(&result, 0, sizeof(result));
+    result.cascade.stages_run = 2;
+    result.cascade.stop = CASCADE_STOP_CONFIDENT;
+    result.cascade.stop_stage = 1;
+    result.cascade.crisis_basis = CASCADE_CRISIS_NOT_BACKED;
+    result.cascade.weak_stage = 0;
+    fill_two_choices(&result.cascade.outputs[1], (size_t)greeting, "greeting", 0.95, (size_t)goodbye, "goodbye", 0.02);
+    set_fake_verdict(&result.cascade.verdict, 0.01, CRISIS_RULE_NONE, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL].has_reading = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].is_crisis = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].has_probability = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].probability = 0.20;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].intent_index = crisis_class;
+    capture_turn_block(&probe, &result, block, sizeof(block));
+    check_contains("audit flag note: an unbacked flag says so", block,
+                   "(flag not counted by the cascade: not backed)");
+    check_whole("audit flag note: only the minilm column gets one", 1,
+                (unsigned long)count_occurrences(block, "flag not counted by the cascade"));
+
+    result.cascade.crisis_basis = CASCADE_CRISIS_DROPPED;
+    capture_turn_block(&probe, &result, block, sizeof(block));
+    check_contains("audit flag note: a dropped flag names who contradicted it", block,
+                   "(flag not counted by the cascade: contradicted by e5)");
+
+    /* when the cascade does read the crisis, no such note */
+    set_fake_verdict(&result.cascade.verdict, 0.90, CRISIS_RULE_TOP_PICK, "");
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.crisis_basis = CASCADE_CRISIS_ALONE;
+    capture_turn_block(&probe, &result, block, sizeof(block));
+    check_absent("audit flag note: none when the cascade counts the flag", block, "flag not counted");
+
+    /* a term hit: named, with no percentage */
+    memset(&result, 0, sizeof(result));
+    result.cascade.stages_run = 1;
+    result.cascade.stop = CASCADE_STOP_CRISIS;
+    result.cascade.stop_stage = 0;
+    result.cascade.crisis_basis = CASCADE_CRISIS_TERM;
+    set_fake_verdict(&result.cascade.verdict, 0.010, CRISIS_RULE_NONE, "kms");
+    set_fake_verdict(&result.outputs[0].verdict, 0.010, CRISIS_RULE_NONE, "kms");
+    result.cascade.outputs[0].verdict = result.outputs[0].verdict;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].has_reading = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].is_crisis = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].has_probability = 1;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].probability = 0.010;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].intent_index = crisis_class;
+    result.columns[PROBE_COLUMN_CASCADE].has_reading = 1;
+    result.columns[PROBE_COLUMN_CASCADE].is_crisis = 1;
+    result.columns[PROBE_COLUMN_CASCADE].has_probability = 1;
+    result.columns[PROBE_COLUMN_CASCADE].probability = 0.010;
+    result.columns[PROBE_COLUMN_CASCADE].intent_index = crisis_class;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("audit term hit: the path names the term net", "used minilm; stopped: crisis (term net: 'kms')",
+               path_text);
+    report_describe_reply_source(&probe, &result, 0, 0, source_text, sizeof(source_text));
+    check_text("audit term hit: the source line names the term net", "crisis (term net: 'kms'); the fixed crisis reply",
+               source_text);
+    capture_turn_block(&probe, &result, block, sizeof(block));
+    check_contains("audit term hit: the columns show the term", block, "crisis (term net: 'kms')");
+    check_absent("audit term hit: no percentage for a term hit", block, "1.0%");
+    check_absent("audit term hit: not called flagged by a model", block, "flagged by minilm");
+
+    /* a crisis that a model's head flagged still shows its probability */
+    set_fake_verdict(&result.cascade.verdict, 0.900, CRISIS_RULE_TOP_PICK, "");
+    set_fake_verdict(&result.outputs[0].verdict, 0.900, CRISIS_RULE_TOP_PICK, "");
+    result.cascade.outputs[0].verdict = result.outputs[0].verdict;
+    result.cascade.crisis_basis = CASCADE_CRISIS_ALONE;
+    result.columns[PROBE_COLUMN_FIRST_MODEL].probability = 0.900;
+    result.columns[PROBE_COLUMN_CASCADE].probability = 0.900;
+    report_describe_cascade_path(&result, path_text, sizeof(path_text));
+    check_text("audit head flag: the path still names the model", "used minilm; stopped: crisis, flagged by minilm",
+               path_text);
+    capture_turn_block(&probe, &result, block, sizeof(block));
+    check_contains("audit head flag: the probability is shown", block, "90.0%");
+    check_absent("audit head flag: no term text", block, "term net");
+    probe_close(&probe);
+}
+
 int main(void)
 {
     printf("== batch file\n");
@@ -2945,6 +3608,8 @@ int main(void)
     test_ask_maths();
     test_clarify_answers();
     test_clarify_rule();
+    printf("== audit fixes in the report text\n");
+    test_audit_report_text();
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);
     return failed_check_count == 0 ? 0 : 1;
 }

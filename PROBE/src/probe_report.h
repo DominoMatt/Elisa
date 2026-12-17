@@ -41,7 +41,9 @@ void report_print_system_message(FILE *out, const char *message);
 /* The cascade's path, as the line under its row: "used minilm; stopped: minilm
  * is confident (100.0%)", "used minilm+e5; stopped: e5 and minilm agree on
  * greeting", "used minilm+e5+distilbert; stopped: undecided after 3 models;
- * averaged: ..." or "used minilm; stopped: crisis, flagged by minilm". */
+ * averaged: ..." (the pair the answer reads: never the crisis intent unless the
+ * verdict is crisis), "used minilm; stopped: crisis, flagged by minilm", or
+ * "used minilm; stopped: crisis (term net: 'kms')" when the term net decided. */
 void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size);
 
 /* Where the final ELIZA line came from, for the full chat view: "reading from

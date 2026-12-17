@@ -940,6 +940,102 @@ void probe_conversations_close(ProbeConversations *conversations)
     conversations->is_open = 0;
 }
 
+int probe_conversations_save_state(const ProbeConversations *conversations, ProbeConversationState *state)
+{
+    size_t context_index;
+    size_t intent_index;
+
+    memset(state, 0, sizeof(*state));
+    if (conversations->eliza_engine != NULL) {
+        state->plain_engine = eliza_state_save(conversations->eliza_engine);
+        if (state->plain_engine == NULL) {
+            return 0;
+        }
+    }
+    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
+        const ReplyContext *context = &conversations->contexts[context_index];
+
+        if (context->engine != NULL) {
+            state->reply_engines[context_index] = eliza_state_save(context->engine);
+            if (state->reply_engines[context_index] == NULL) {
+                probe_conversation_state_free(state);
+                return 0;
+            }
+        }
+        if (context->guard_engine != NULL) {
+            state->guard_engines[context_index] = eliza_state_save(context->guard_engine);
+            if (state->guard_engines[context_index] == NULL) {
+                probe_conversation_state_free(state);
+                return 0;
+            }
+        }
+        for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
+            state->next_index[context_index][intent_index] = context->lists[intent_index].next_index;
+        }
+    }
+    state->is_saved = 1;
+    return 1;
+}
+
+/* Puts one reply conversation back as the state holds it. */
+static void restore_reply_context(ReplyContext *context, const ProbeConversationState *state, size_t context_index)
+{
+    size_t intent_index;
+
+    if (context->engine != NULL) {
+        eliza_state_restore(context->engine, state->reply_engines[context_index]);
+    }
+    if (context->guard_engine != NULL) {
+        eliza_state_restore(context->guard_engine, state->guard_engines[context_index]);
+    }
+    for (intent_index = 0; intent_index < ROUTER_MAX_INTENTS; intent_index++) {
+        context->lists[intent_index].next_index = state->next_index[context_index][intent_index];
+    }
+}
+
+void probe_conversations_restore_state(ProbeConversations *conversations, const ProbeConversationState *state)
+{
+    size_t context_index;
+
+    if (!state->is_saved) {
+        return;
+    }
+    if (conversations->eliza_engine != NULL) {
+        eliza_state_restore(conversations->eliza_engine, state->plain_engine);
+    }
+    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
+        restore_reply_context(&conversations->contexts[context_index], state, context_index);
+    }
+}
+
+void probe_conversation_restore_column(ProbeConversations *conversations,
+                                       const ProbeConversationState *state,
+                                       size_t column_index)
+{
+    size_t context_index;
+
+    if (!state->is_saved || column_index < PROBE_COLUMN_FIRST_MODEL || column_index > PROBE_COLUMN_CASCADE) {
+        return;
+    }
+    context_index = column_index - PROBE_COLUMN_FIRST_MODEL;
+    restore_reply_context(&conversations->contexts[context_index], state, context_index);
+}
+
+void probe_conversation_state_free(ProbeConversationState *state)
+{
+    size_t context_index;
+
+    eliza_state_free(state->plain_engine);
+    state->plain_engine = NULL;
+    for (context_index = 0; context_index < PROBE_REPLY_COLUMN_COUNT; context_index++) {
+        eliza_state_free(state->reply_engines[context_index]);
+        state->reply_engines[context_index] = NULL;
+        eliza_state_free(state->guard_engines[context_index]);
+        state->guard_engines[context_index] = NULL;
+    }
+    state->is_saved = 0;
+}
+
 /* Switches step 3 on for a conversation. Each call reopens the word-vector
  * cache, so it sees every vector another conversation added. No model is
  * loaded here. */

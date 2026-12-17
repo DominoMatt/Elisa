@@ -528,7 +528,9 @@ typedef struct {
     char line[CHAT_LINE_SIZE];
     int line_was_cut;
     int line_is_ready;          /* the answer of an ask was a new turn: process it before reading */
-    size_t turn_number;
+    size_t turn_number;         /* turns analysed in this session, :reset does not restart it */
+    size_t last_turn_number;    /* the number of the turn :next and :wrong refer to */
+    ProbeConversationState turn_start_state;   /* the conversations as they were before the last turn's replies */
     int has_last_turn;          /* the walk's state: the last turn */
     char last_text[CHAT_LINE_SIZE];
     int last_was_crisis;
@@ -540,7 +542,8 @@ typedef struct {
     size_t wrong_count;
     /* training mode: the last turn, written when the next one is typed, on :reset and at the end */
     int has_pending;
-    int pending_is_crisis_flag;
+    int pending_is_crisis_flag;       /* where the turn goes: crisis_flags.txt (any column flagged, or the person said so) */
+    int pending_person_marked_crisis; /* the person typed crisis at :wrong on a turn the cascade had not called crisis */
     char pending_text[CHAT_LINE_SIZE];
     char pending_label[INTENT_NAME_SIZE];
     const char *pending_note;
@@ -604,10 +607,13 @@ static int read_session_line(ChatSession *session)
     if (length > 0 && session->line[length - 1] != '\n' && !feof(session->input)) {
         int character;
 
-        /* the line is longer than the buffer: drop the rest of it */
-        session->line_was_cut = 1;
+        /* the line fills the buffer: drop the rest of it, and say so only when something was really dropped
+         * (a line of exactly the buffer's size has only its line end left) */
         do {
             character = fgetc(session->input);
+            if (character != '\n' && character != '\r' && character != EOF) {
+                session->line_was_cut = 1;
+            }
         } while (character != '\n' && character != EOF);
     }
     probe_chat_clean_line(session->line);
@@ -638,10 +644,33 @@ static const char *default_note_for_turn(const ChatSession *session, const Probe
     return CHAT_NOTE_ACCEPTED;
 }
 
+/* The evidence line of the pending crisis-file turn: the evidence it was flagged with, which stays as it was, then
+ * what the person said at :wrong (typed crisis, or typed crisis and then another label). */
+static void build_pending_evidence(const ChatSession *session, char *out, size_t out_size)
+{
+    const char *crisis_name = session->probe->table.intents[session->probe->crisis_index].name;
+
+    out[0] = '\0';
+    append_text(out, out_size, session->pending_evidence);
+    if (!session->pending_person_marked_crisis) {
+        return;
+    }
+    if (out[0] != '\0') {
+        append_text(out, out_size, "; ");
+    }
+    if (strcmp(session->pending_label, crisis_name) == 0) {
+        append_text(out, out_size, CHAT_EVIDENCE_MISSED_CRISIS);
+        return;
+    }
+    append_text(out, out_size, CHAT_EVIDENCE_RELABELED_CRISIS);
+    append_text(out, out_size, session->pending_label);
+}
+
 /* Writes the pending turn (training mode) to the file its kind belongs to. */
 static void flush_pending_turn(ChatSession *session)
 {
     char error_text[PROBE_ERROR_TEXT_SIZE];
+    char evidence[CHAT_EVIDENCE_SIZE * 2];
     const char *path;
     int saved;
 
@@ -650,8 +679,9 @@ static void flush_pending_turn(ChatSession *session)
     }
     session->has_pending = 0;
     if (session->pending_is_crisis_flag) {
+        build_pending_evidence(session, evidence, sizeof(evidence));
         saved = probe_chat_save_labeled_crisis_flag(session->crisis_file_path, session->pending_label,
-                                                    session->pending_text, session->pending_evidence, error_text,
+                                                    session->pending_text, evidence, error_text,
                                                     sizeof(error_text));
     } else {
         path = probe_chat_text_is_held_out(session->pending_text) ? session->test_file_path : session->train_file_path;
@@ -670,6 +700,8 @@ static void hold_turn_for_training(ChatSession *session, const char *text, const
 {
     session->has_pending = 1;
     strcpy(session->pending_text, text);
+    session->pending_person_marked_crisis = 0;
+    session->pending_evidence[0] = '\0';
     session->pending_is_crisis_flag = probe_chat_turn_flags_crisis(result);
     if (session->pending_is_crisis_flag) {
         strcpy(session->pending_label, CHAT_TEST_LABEL);
@@ -758,8 +790,10 @@ static void print_trace_crisis_basis(FILE *output, const CascadeResult *cascade)
     }
 }
 
-/* The quiet view's one line: the cascade's intent, probability and step, and any model that had to load. */
-static void print_trace_line(const ChatSession *session, const ProbeTurnResult *result, const ProbeStats *stats)
+/* The quiet view's one line: the cascade's intent, probability and step, and any model that had to load. The step is
+ * the one of the reply shown; a turn that is asked about shows none yet (the reply preview is discarded). */
+static void print_trace_line(const ChatSession *session, const ProbeTurnResult *result, const ProbeStats *stats,
+                             int reply_is_shown)
 {
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
     FILE *output = session->output;
@@ -771,9 +805,14 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
         return;
     }
     probe_cascade_models_text(result, models_text, sizeof(models_text));
-    fprintf(output, "  cascade: %s %.1f%% via %s", probe_column_intent_name(session->probe, column),
-            PERCENT_SCALE * column->probability, models_text);
-    if (column->has_reply) {
+    if (column->is_crisis && result->cascade.verdict.term[0] != '\0') {
+        /* a term hit has no probability worth showing: the term net decided, not the head */
+        fprintf(output, "  cascade: crisis (term net: '%s') via %s", result->cascade.verdict.term, models_text);
+    } else {
+        fprintf(output, "  cascade: %s %.1f%% via %s", probe_column_intent_name(session->probe, column),
+                PERCENT_SCALE * column->probability, models_text);
+    }
+    if (reply_is_shown && column->has_reply) {
         fprintf(output, " [%s]", reply_step_name(column->reply.step));
     }
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
@@ -848,6 +887,37 @@ static void remember_turn(ChatSession *session, const char *text, const ProbeTur
                                            CHAT_WRONG_SHOWN_READINGS);
 }
 
+/* The reply of one reading of the last turn. THE RULE: the conversation that
+ * answers the turn is first put back to how it stood before the turn's
+ * replies, then the reply is made, so whichever reading is shown, that
+ * conversation has advanced once for this turn, by the reply shown last.
+ * Walking past a reading, going back to it, asking or :wrong never leave a
+ * second MEMORY entry, an extra LIMIT step or a skipped reply behind, and a
+ * reading always gets the same reply (a reply depends only on the state before
+ * the turn, the text and the intent). */
+static int make_reading_reply(ChatSession *session, const char *text, const char *intent_name, ReplyResult *reply,
+                              char *error_text, size_t error_text_size)
+{
+    ProbeConversationState state_before_call;
+    int replied;
+
+    if (!probe_conversations_save_state(&session->conversations, &state_before_call)) {
+        sprintf(error_text, "Out of memory: the reply could not be made.");
+        return 0;
+    }
+    probe_conversation_restore_column(&session->conversations, &session->turn_start_state,
+                                      session->reading_conversation_column);
+    replied = probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
+                                      session->options->use_standin, text, intent_name, reply, error_text,
+                                      error_text_size);
+    if (!replied) {
+        /* a failed reply leaves the walk as it was: the reply shown last is still the state */
+        probe_conversations_restore_state(&session->conversations, &state_before_call);
+    }
+    probe_conversation_state_free(&state_before_call);
+    return replied;
+}
+
 /* One reading shown by the walk or chosen in an ask: intent, probability,
  * step and (in the full view) the step's detail, then the reply. */
 static void show_reading(const ChatSession *session, size_t position, const ReplyResult *reply)
@@ -875,9 +945,7 @@ static void reply_for_position(ChatSession *session, size_t position)
     ReplyResult reply;
     char error_text[PROBE_ERROR_TEXT_SIZE];
 
-    if (!probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
-                                 session->options->use_standin,
-                                 session->last_text, intent_name, &reply, error_text, sizeof(error_text))) {
+    if (!make_reading_reply(session, session->last_text, intent_name, &reply, error_text, sizeof(error_text))) {
         report_print_system_message(session->output, error_text);
         return;
     }
@@ -969,10 +1037,14 @@ static void ask_about_turn(ChatSession *session, const char *text, const ProbeTu
                            const ClarifyQuestion *question)
 {
     size_t picked_class = ask_and_read_answer(session, question);
-    const char *label = default_label_for_turn(session, result);
-    const char *note = default_note_for_turn(session, result);
+    const char *label;
+    const char *note;
 
-    if (picked_class != ASK_NO_CLASS) {
+    if (picked_class == ASK_NO_CLASS) {
+        /* the person did not answer: no label is known, and the cascade's guess was never accepted */
+        label = CHAT_TEST_LABEL;
+        note = CHAT_NOTE_UNANSWERED;
+    } else {
         size_t position = find_reading_position(session, picked_class);
 
         label = session->probe->table.intents[picked_class].name;
@@ -1006,6 +1078,150 @@ static int turn_should_ask(const ChatSession *session, const ProbeTurnResult *re
     return clarify_decide(&session->clarify, &probe->table, &ask_turn, session->options->ask_ratio, question);
 }
 
+static void report_failed_turn(ChatSession *session, const char *error_text);
+
+/* The fixed crisis reply, straight from the guard file's one crisis line: no model, no ELIZA step and no step-3
+ * setup is involved, so nothing here can fail for a loaded model or memory, and no conversation advances. */
+static int fixed_crisis_reply(const ChatSession *session, ReplyResult *reply)
+{
+    const Probe *probe = session->probe;
+    const ReplyContext *context = &session->conversations.contexts[PROBE_COLUMN_CASCADE - PROBE_COLUMN_FIRST_MODEL];
+    const ReplyList *crisis_list;
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+
+    if (probe->crisis_index < 0) {
+        return 0;
+    }
+    crisis_list = &context->lists[probe->crisis_index];
+    if (crisis_list->count == 0) {
+        return 0;
+    }
+    return router_reply((ReplyContext *)context, "", probe->table.intents[probe->crisis_index].name, reply,
+                        error_text, sizeof(error_text));
+}
+
+/* The crisis term net on the text, before any model runs: the matched term, or NULL. */
+static const char *crisis_term_in_text(const Probe *probe, const char *text)
+{
+    if (!probe->has_crisis_terms || probe->crisis_index < 0) {
+        return NULL;
+    }
+    return crisis_terms_match(&probe->crisis_terms, text);
+}
+
+/* Appends the text with every tab and line end turned into a space (the evidence is one field of a line). */
+static void append_flat_text(char *out, size_t out_size, const char *text)
+{
+    char flat[PROBE_ERROR_TEXT_SIZE];
+    size_t index;
+
+    strncpy(flat, text, sizeof(flat) - 1);
+    flat[sizeof(flat) - 1] = '\0';
+    for (index = 0; flat[index] != '\0'; index++) {
+        if (flat[index] == '\t' || flat[index] == '\n' || flat[index] == '\r') {
+            flat[index] = ' ';
+        }
+    }
+    append_text(out, out_size, flat);
+}
+
+/* The turn's readings are not known: a turn answered with the fixed crisis reply only. */
+static void remember_crisis_only_turn(ChatSession *session, const char *text)
+{
+    strcpy(session->last_text, text);
+    session->has_last_turn = 1;
+    session->last_was_crisis = 1;
+    session->reading_count = 0;
+    session->reading_position = 0;
+    session->wrong_count = 0;
+    session->reading_conversation_column = PROBE_COLUMN_CASCADE;
+}
+
+/* Saves a turn the models could not analyse but the term net flagged: it goes to crisis_flags.txt with capture on. */
+static void capture_crisis_term_turn(ChatSession *session, const char *text, const char *evidence)
+{
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+    FILE *output = session->output;
+
+    if (session->options->train_mode) {
+        session->has_pending = 1;
+        strcpy(session->pending_text, text);
+        session->pending_is_crisis_flag = 1;
+        session->pending_person_marked_crisis = 0;
+        strcpy(session->pending_label, CHAT_TEST_LABEL);
+        session->pending_note = CHAT_NOTE_NONE;
+        strcpy(session->pending_evidence, evidence);
+        report_print_system_message(output,
+                                    "This turn was flagged as a crisis, so it goes to crisis_flags.txt for review, "
+                                    "not to the training files. Type :wrong to give it a label.");
+        fprintf(output, "\n");
+        return;
+    }
+    if (!session->options->save_test_turns) {
+        return;
+    }
+    if (!probe_chat_save_crisis_flag(session->crisis_file_path, text, evidence, error_text, sizeof(error_text))) {
+        report_print_system_message(output, error_text);
+    } else {
+        report_print_system_message(output,
+                                    "This turn was flagged as a crisis, so it was saved to crisis_flags.txt for review, "
+                                    "not to the test file (probe label works on that file).");
+    }
+    fprintf(output, "\n");
+}
+
+/* The models could not analyse a turn that holds a crisis term: the turn is still answered, with the fixed crisis
+ * reply, logged and counted. The conversations are put back first (the crisis reply advances none). */
+static void answer_crisis_term_turn(ChatSession *session, const char *text, const char *term,
+                                    ProbeConversationState *state_before_turn, const char *failure_text)
+{
+    char message[PROBE_PATH_SIZE];
+    char evidence[CHAT_EVIDENCE_SIZE];
+    ReplyResult reply;
+    FILE *output = session->output;
+
+    probe_conversations_restore_state(&session->conversations, state_before_turn);
+    report_print_system_message(output, failure_text);
+    if (!fixed_crisis_reply(session, &reply)) {
+        probe_conversation_state_free(state_before_turn);
+        report_failed_turn(session, "The turn holds a crisis term, but the crisis reply could not be read.");
+        return;
+    }
+    probe_conversation_state_free(&session->turn_start_state);
+    session->turn_start_state = *state_before_turn;
+    session->turn_number++;
+    session->last_turn_number = session->turn_number;
+    flush_pending_turn(session);
+    remember_crisis_only_turn(session, text);
+    sprintf(message, "The crisis term net matched '%.100s', so this turn #%lu is answered with the fixed crisis reply "
+                     "although the models failed.", term, (unsigned long)session->turn_number);
+    report_print_system_message(output, message);
+    fprintf(output, "\n");
+    print_eliza_line(output, reply.text);
+    evidence[0] = '\0';
+    append_text(evidence, sizeof(evidence), "flags: term ");
+    append_text(evidence, sizeof(evidence), term);
+    append_text(evidence, sizeof(evidence), "; the models failed: ");
+    append_flat_text(evidence, sizeof(evidence), failure_text);
+    capture_crisis_term_turn(session, text, evidence);
+}
+
+/* Says that a turn failed and which turn :next and :wrong still refer to. */
+static void report_failed_turn(ChatSession *session, const char *error_text)
+{
+    char message[PROBE_PATH_SIZE];
+
+    report_print_system_message(session->output, error_text);
+    if (session->has_last_turn) {
+        sprintf(message, "That turn was not answered and does not count; :next and :wrong still refer to turn #%lu.",
+                (unsigned long)session->last_turn_number);
+    } else {
+        sprintf(message, "That turn was not answered and does not count; there is no earlier turn for :next and :wrong.");
+    }
+    report_print_system_message(session->output, message);
+    fprintf(session->output, "\n");
+}
+
 static void answer_turn(ChatSession *session, const char *typed_text)
 {
     /* an ask reads the next line into session->line, so the turn keeps its own copy */
@@ -1015,20 +1231,48 @@ static void answer_turn(ChatSession *session, const char *typed_text)
     ProbeStats stats;
     BatchTurn turn;
     ClarifyQuestion question;
+    ProbeConversationState state_before_turn;
+    const char *crisis_term;
+    int turn_is_asked;
     char error_text[PROBE_ERROR_TEXT_SIZE];
     FILE *output = session->output;
 
     strcpy(text, typed_text);
     texts[0] = text;
-    if (!probe_analyse_turns(session->probe, &session->conversations, session->options->use_standin, texts, 1,
-                             &result, &stats, error_text, sizeof(error_text))) {
-        report_print_system_message(output, error_text);
+    crisis_term = crisis_term_in_text(session->probe, text);
+    if (!probe_conversations_save_state(&session->conversations, &state_before_turn)) {
+        if (crisis_term != NULL) {
+            /* nothing ran yet, so there is nothing to put back: an empty saved state restores nothing */
+            memset(&state_before_turn, 0, sizeof(state_before_turn));
+            answer_crisis_term_turn(session, text, crisis_term, &state_before_turn,
+                                    "Out of memory: the turn could not be started.");
+            return;
+        }
+        report_failed_turn(session, "Out of memory: the turn could not be started.");
         return;
     }
+    if (!probe_analyse_turns(session->probe, &session->conversations, session->options->use_standin, texts, 1,
+                             &result, &stats, error_text, sizeof(error_text))) {
+        if (crisis_term != NULL) {
+            /* a crisis term needs no model: the fixed crisis reply is given whatever failed */
+            answer_crisis_term_turn(session, text, crisis_term, &state_before_turn, error_text);
+            return;
+        }
+        /* the failed turn leaves no trace: not in ELIZA 1966's MEMORY, not in a reply rotation, not in the numbering */
+        probe_conversations_restore_state(&session->conversations, &state_before_turn);
+        probe_conversation_state_free(&state_before_turn);
+        report_failed_turn(session, error_text);
+        return;
+    }
+    probe_conversation_state_free(&session->turn_start_state);
+    session->turn_start_state = state_before_turn;
+    session->turn_number++;
+    session->last_turn_number = session->turn_number;
     flush_pending_turn(session);
     remember_turn(session, text, &result);
+    turn_is_asked = turn_should_ask(session, &result, &question);
     if (session->options->quiet) {
-        print_trace_line(session, &result, &stats);
+        print_trace_line(session, &result, &stats, !turn_is_asked);
     } else {
         memset(&turn, 0, sizeof(turn));
         turn.text = (char *)text;
@@ -1038,21 +1282,24 @@ static void answer_turn(ChatSession *session, const char *typed_text)
                                !session->has_transcript);
         report_print_turn_timing(output, &stats, session->options->use_standin);
     }
-    if (turn_should_ask(session, &result, &question)) {
+    if (turn_is_asked) {
+        /* the reply the cascade made for its top reading is only a preview: it is not spoken */
+        probe_conversation_restore_column(&session->conversations, &session->turn_start_state,
+                                          session->reading_conversation_column);
         ask_about_turn(session, text, &result, &question);
         return;
     }
+    print_cascade_answer(session, &result);
     capture_turn(session, text, default_label_for_turn(session, &result), default_note_for_turn(session, &result),
                  &result);
-    print_cascade_answer(session, &result);
 }
 
 static int reset_session(ChatSession *session, char *error_text, size_t error_text_size)
 {
     probe_conversations_close(&session->conversations);
+    probe_conversation_state_free(&session->turn_start_state);
     session->has_last_turn = 0;
     session->reading_count = 0;
-    session->turn_number = 0;
     return open_session_conversations(session->probe, &session->conversations, error_text, error_text_size);
 }
 
@@ -1107,8 +1354,24 @@ static void print_wrong_list(const ChatSession *session)
         fprintf(output, "    %lu  %s %.1f%%\n", (unsigned long)(position + 1), reading->name,
                 PERCENT_SCALE * reading->probability);
     }
-    fprintf(output, "    %d  none of these\n", WRONG_NONE_ANSWER);
-    fprintf(output, "  (a number, or an intent name; Enter cancels)\n");
+    fprintf(output, "    %d  no reading fits\n", WRONG_NONE_ANSWER);
+    fprintf(output, "  (a number, or an intent name; %d means no reading fits; Enter cancels)\n", WRONG_NONE_ANSWER);
+}
+
+/* 1 when the answer is only digits (a number, in range or not). */
+static int answer_is_number(const char *answer)
+{
+    size_t index;
+
+    if (answer[0] == '\0') {
+        return 0;
+    }
+    for (index = 0; answer[index] != '\0'; index++) {
+        if (answer[index] < '0' || answer[index] > '9') {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* The answer as a number 0..wrong_count; WRONG_NO_PICK when it is not a number in range. */
@@ -1141,9 +1404,7 @@ static void show_picked_reply(ChatSession *session, const char *intent_name, dou
     int intent_index = intent_table_find(&session->probe->table, intent_name);
     size_t position;
 
-    if (!probe_reply_for_reading(session->probe, &session->conversations, session->reading_conversation_column,
-                                 session->options->use_standin,
-                                 session->pending_text, intent_name, &reply, error_text, sizeof(error_text))) {
+    if (!make_reading_reply(session, session->pending_text, intent_name, &reply, error_text, sizeof(error_text))) {
         report_print_system_message(output, error_text);
         return;
     }
@@ -1178,20 +1439,101 @@ static void set_pending_label(ChatSession *session, const char *label, const cha
     fprintf(session->output, "\n");
 }
 
+/* Shows the fixed crisis reply as a :wrong pick: no model and no step-3 setup are involved, so it cannot fail for
+ * either. Returns 0 (with a message) only when the guard file has no crisis line. */
+static int show_fixed_crisis_pick(ChatSession *session)
+{
+    ReplyResult reply;
+    FILE *output = session->output;
+    const char *crisis_name = session->probe->table.intents[session->probe->crisis_index].name;
+
+    if (!fixed_crisis_reply(session, &reply)) {
+        report_print_system_message(output, "The fixed crisis reply could not be read.");
+        return 0;
+    }
+    fprintf(output, "  picked: %s  [%s]", crisis_name, reply_step_name(reply.step));
+    if (!session->options->quiet) {
+        fprintf(output, " %s", reply.detail);
+    }
+    fprintf(output, "\n");
+    print_eliza_line(output, reply.text);
+    return 1;
+}
+
+/* The person says the turn was a crisis the cascade did not call: the fixed
+ * crisis reply is shown (the cascade's verdict, not any column's flag, decides
+ * whether it was already shown), the turn goes to crisis_flags.txt with label
+ * crisis, and the note that the person said so is added to the evidence it
+ * already has. */
+static void mark_pending_turn_as_missed_crisis(ChatSession *session)
+{
+    const char *crisis_name = session->probe->table.intents[session->probe->crisis_index].name;
+
+    show_fixed_crisis_pick(session);
+    session->pending_is_crisis_flag = 1;
+    session->pending_person_marked_crisis = 1;
+    session->last_was_crisis = 1;
+    set_pending_label(session, crisis_name, CHAT_NOTE_NONE);
+    report_print_system_message(session->output,
+                                "This turn will go to crisis_flags.txt for review, not to the training files.");
+    fprintf(session->output, "\n");
+}
+
+/* The person picked an intent for the pending turn (from the list or by name). */
+static void pick_label_for_pending_turn(ChatSession *session, const char *picked_name, double probability)
+{
+    int picked_index = intent_table_find(&session->probe->table, picked_name);
+    int picked_is_crisis = session->probe->crisis_index >= 0 && picked_index == session->probe->crisis_index;
+
+    if (picked_is_crisis && !session->last_was_crisis) {
+        mark_pending_turn_as_missed_crisis(session);
+        return;
+    }
+    /* a turn whose crisis reply was shown keeps it: :wrong only sets its label */
+    if (!session->last_was_crisis) {
+        show_picked_reply(session, picked_name, probability);
+    }
+    set_pending_label(session, picked_name, CHAT_NOTE_PICKED);
+}
+
+#define WRONG_UNKNOWN_LABEL_ANSWER "-"
+
+static int answer_is_none(const char *answer)
+{
+    return strcmp(answer, "0") == 0 || strcmp(answer, WRONG_UNKNOWN_LABEL_ANSWER) == 0;
+}
+
 static void fix_last_turn_label(ChatSession *session)
 {
     int number;
     int intent_index;
+    int yes_or_no_was_repeated = 0;
 
     if (!session->has_pending) {
         report_print_system_message(session->output, "There is no turn yet to fix the label of.");
         return;
     }
     print_wrong_list(session);
-    if (!read_session_line(session)) {
-        return;
+    for (;;) {
+        if (!read_session_line(session)) {
+            return;
+        }
+        if (clarify_parse_answer(session->line) != CLARIFY_ANSWER_YES_OR_NO) {
+            break;
+        }
+        /* yes and no are not answers (they are also intent names, pickable by number) */
+        if (yes_or_no_was_repeated) {
+            report_print_system_message(session->output, "Not changed.");
+            return;
+        }
+        yes_or_no_was_repeated = 1;
+        report_print_system_message(session->output,
+                                    "Type the number of the right reading, 0 if none fits, or Enter to cancel.");
     }
     number = parse_wrong_number(session, session->line);
+    if (answer_is_none(session->line)) {
+        number = WRONG_NONE_ANSWER;
+    }
     if (number == WRONG_NONE_ANSWER && session->line[0] != '\0') {
         set_pending_label(session, CHAT_TEST_LABEL, CHAT_NOTE_NONE);
         return;
@@ -1201,8 +1543,7 @@ static void fix_last_turn_label(ChatSession *session)
         char picked_name[INTENT_NAME_SIZE];
 
         strcpy(picked_name, pick->name);
-        show_picked_reply(session, picked_name, pick->probability);
-        set_pending_label(session, picked_name, CHAT_NOTE_PICKED);
+        pick_label_for_pending_turn(session, picked_name, pick->probability);
         return;
     }
     intent_index = intent_table_find(&session->probe->table, session->line);
@@ -1210,11 +1551,14 @@ static void fix_last_turn_label(ChatSession *session)
         char picked_name[INTENT_NAME_SIZE];
 
         strcpy(picked_name, session->probe->table.intents[intent_index].name);
-        show_picked_reply(session, picked_name, WRONG_UNKNOWN_PROBABILITY);
-        set_pending_label(session, picked_name, CHAT_NOTE_PICKED);
+        pick_label_for_pending_turn(session, picked_name, WRONG_UNKNOWN_PROBABILITY);
         return;
     }
     report_print_system_message(session->output, "Not changed.");
+    if (session->line[0] != '\0' && !answer_is_number(session->line)) {
+        /* a sentence is not an answer: it is the next turn, as after a question */
+        session->line_is_ready = 1;
+    }
 }
 
 /* Handles a line that starts the session's commands; returns 1 when it was one
@@ -1366,13 +1710,13 @@ int probe_chat_run(const Probe *probe,
             continue;
         }
         if (session.line_was_cut) {
-            report_print_system_message(output, "That line was too long; it was cut.");
+            report_print_system_message(session.output, "That line was too long; it was cut.");
         }
-        session.turn_number++;
         answer_turn(&session, session.line);
     }
     flush_pending_turn(&session);
     probe_conversations_close(&session.conversations);
+    probe_conversation_state_free(&session.turn_start_state);
     if (session.has_transcript) {
         chat_tee_close(&session.tee);
     }

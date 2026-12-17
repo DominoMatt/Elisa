@@ -2096,6 +2096,153 @@ static void test_cascade_rules(void)
     free(results);
 }
 
+/* A third model that disagrees with the pair must not outvote it: the stop is
+ * "agree", so the answer ranks from the two agreeing models only. */
+static const double AGREE_PAIR_PROBABILITIES[FAKE_STAGE_COUNT][FAKE_CLASS_COUNT] = {
+    {0.40, 0.30, 0.20, 0.10},
+    {0.10, 0.65, 0.20, 0.05},
+    {0.40, 0.30, 0.20, 0.10}
+};
+
+static int agree_pair_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                                CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    const double *probabilities = AGREE_PAIR_PROBABILITIES[stage_index];
+
+    (void)user_data;
+    (void)text_index;
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    cascade_rank_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output->choices);
+    output->choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX, 0.5, &output->verdict);
+    return 1;
+}
+
+static void test_cascade_agree_ranks_the_pair(void)
+{
+    CascadeConfig config;
+    CascadeProvider provider;
+    CascadeResult result;
+    const char *texts[1] = {"agree on the first intent"};
+    char error_text[ERROR_SIZE];
+    int ran;
+
+    cascade_default_config(&config);
+    config.confidence_threshold = 0.70;
+    config.margin_threshold = 0.10;
+    config.crisis_sure_bar = 0.0;
+    memset(&provider, 0, sizeof(provider));
+    provider.run_stage = agree_pair_run_stage;
+    ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
+    report_check("agree pair: the batch runs", ran, ran ? NULL : error_text);
+    if (!ran) {
+        return;
+    }
+    check_true("agree pair: three models ran and the first and third agreed", result.stages_run == 3
+               && result.stop == CASCADE_STOP_AGREE && result.stop_stage == 2 && result.agree_stage == 0);
+    check_true("agree pair: the agreed intent is first, not the dissenter's", strcmp(result.choices[0].name, "a") == 0);
+    check_close("agree pair: its probability averages the two agreeing models only", 0.40,
+                result.choices[0].probability, 1e-12);
+    check_close("agree pair: the next reading averages the pair too", 0.30, result.choices[1].probability, 1e-12);
+}
+
+/* Crisis floor for the stage readings test: a crisis top is flagged, a runner-up at 0.14 is not. */
+#define STAGE_READINGS_LOW_FLOOR 0.50
+
+/* The stage readings drop the crisis class of a flagged stage and keep the order of the rest. */
+static void test_cascade_stage_readings(void)
+{
+    CascadeModelOutput output;
+    RouterChoice readings[FAKE_CLASS_COUNT];
+    const double probabilities[FAKE_CLASS_COUNT] = {0.20, 0.03, 0.02, 0.75};
+    const double runner_up_probabilities[FAKE_CLASS_COUNT] = {0.45, 0.30, 0.11, 0.14};
+    size_t reading_count;
+
+    memset(&output, 0, sizeof(output));
+    cascade_rank_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output.choices);
+    output.choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX, STAGE_READINGS_LOW_FLOOR,
+                                     &output.verdict);
+    reading_count = cascade_stage_readings(&output, readings, FAKE_CLASS_COUNT);
+    check_true("stage readings: a flagged stage's crisis is left out", reading_count == FAKE_CLASS_COUNT - 1);
+    check_true("stage readings: the top reading is the best non-crisis class", strcmp(readings[0].name, "a") == 0);
+    check_close("stage readings: probabilities are not changed", 0.20, readings[0].probability, 1e-12);
+    check_true("stage readings: the order of the rest is kept", strcmp(readings[1].name, "b") == 0);
+    check_true("stage readings: a capacity cuts them", cascade_stage_readings(&output, readings, 1) == 1);
+
+    /* a crisis runner-up no model flagged stays in, so it still narrows the margin (audit, 2026-12-16) */
+    memset(&output, 0, sizeof(output));
+    cascade_rank_probabilities(runner_up_probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output.choices);
+    output.choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(runner_up_probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX,
+                                     STAGE_READINGS_LOW_FLOOR, &output.verdict);
+    check_true("stage readings: the runner-up crisis is not flagged", !crisis_verdict_is_crisis(&output.verdict));
+    reading_count = cascade_stage_readings(&output, readings, FAKE_CLASS_COUNT);
+    check_true("stage readings: an unflagged crisis is kept", reading_count == FAKE_CLASS_COUNT);
+    check_true("stage readings: the unflagged crisis keeps its rank", strcmp(readings[2].name, "crisis") == 0);
+}
+
+/* A crisis top whose flag is not counted (below the alone bar, one stage only) is not what the stage is confident
+ * about: the confident test reads the top reading, and that is a with 20%. */
+static int uncounted_crisis_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                                      CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    static const double probabilities[FAKE_CLASS_COUNT] = {0.20, 0.03, 0.02, 0.75};
+
+    (void)user_data;
+    (void)stage_index;
+    (void)text_index;
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    cascade_rank_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output->choices);
+    output->choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX, 0.5, &output->verdict);
+    return 1;
+}
+
+static void test_cascade_uncounted_crisis_is_not_confident(void)
+{
+    CascadeConfig config;
+    CascadeProvider provider;
+    CascadeResult result;
+    RouterChoice readings[1];
+    const char *texts[1] = {"a crisis top the bars do not count"};
+    char error_text[ERROR_SIZE];
+    int ran;
+
+    cascade_default_config(&config);
+    config.stage_count = 1;
+    config.confidence_threshold = 0.70;
+    config.margin_threshold = 0.10;
+    config.crisis_alone_bar = 0.80;
+    memset(&provider, 0, sizeof(provider));
+    provider.run_stage = uncounted_crisis_run_stage;
+    ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
+    report_check("uncounted crisis: the batch runs", ran, ran ? NULL : error_text);
+    if (!ran) {
+        return;
+    }
+    check_true("uncounted crisis: the turn is not a crisis", !crisis_verdict_is_crisis(&result.verdict));
+    check_true("uncounted crisis: not stopped as confident on the crisis top", result.stop != CASCADE_STOP_CONFIDENT);
+    check_true("uncounted crisis: undecided, as its reading a has only 20%", result.stop == CASCADE_STOP_UNDECIDED);
+    check_true("uncounted crisis: the answer is a reading",
+               router_readings(result.choices, result.choice_count, &result.verdict, readings, 1) == 1
+                   && strcmp(readings[0].name, "a") == 0);
+
+    /* a reading that is confident on its own still stops the cascade as before */
+    config.crisis_alone_bar = 0.80;
+    config.confidence_threshold = 0.15;
+    config.margin_threshold = 0.10;
+    ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
+    report_check("uncounted crisis: the second batch runs", ran, ran ? NULL : error_text);
+    if (ran) {
+        check_true("uncounted crisis: a confident reading stops it", result.stop == CASCADE_STOP_CONFIDENT);
+    }
+}
+
 static void test_cascade_serial_and_single(void)
 {
     CascadeConfig config;
@@ -2545,6 +2692,9 @@ int main(void)
     test_standin_reply_step();
     printf("== cascade\n");
     test_cascade_rules();
+    test_cascade_agree_ranks_the_pair();
+    test_cascade_stage_readings();
+    test_cascade_uncounted_crisis_is_not_confident();
     test_cascade_serial_and_single();
     test_cascade_config_file();
     test_cascade_choice_of_thresholds();

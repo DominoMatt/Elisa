@@ -29,16 +29,21 @@
  * a new turn (a bare yes or no repeats the question once, with the options
  * numbered). Never asked for a crisis, a pair holding crisis, or gibberish.
  * The phrases come from data/clarify.txt (loaded once; file:LINE errors).
- * The reply of the top reading was already computed for the block, so an
- * asked turn has used one reply of that conversation before the picked
- * reading's reply (router_reply advances the conversation: accepted).
+ * The reply of the top reading computed for the block is only a preview: the
+ * answering conversation is put back before the question, so only a reply
+ * that is printed advances it (the reply rule below).
  *
  * Walk the readings: :next and :prev show the reply for the next or the
  * previous reading of the LAST turn: the cascade's ranked readings, crisis
  * never one of them. A crisis turn has no other readings. Each step prints
  * the reading's intent, probability and step, then "ELIZA: <reply>", and
- * calls router_reply again, so the conversation advances once per step
- * (accepted). The conversation is the one that answered the turn: the model's
+ * makes the reply again, from the state before the turn (THE REPLY RULE: the
+ * conversation that answers a turn advances once per turn, for the reply shown
+ * last; walking, asking and :wrong restore it before each reply, so a reading
+ * always shows the same reply and no MEMORY/LIMIT/rotation is used twice).
+ * A turn that fails to analyse leaves no trace (ELIZA 1966 and the
+ * conversations are restored, it takes no turn number); the turn numbers go on
+ * across :reset. The conversation is the one that answered the turn: the model's
  * the cascade stopped on (confident or agree), else the cascade's own; :wrong
  * picks use it too, and the full view names it ("(minilm's conversation)"). The position starts at the reading that answered (the top
  * one, or the one picked in an ask); :next at the last reading and :prev at
@@ -89,19 +94,23 @@
  * the cascade's final intent (the intent picked in an ask, when it asked) and
  * it is written as a four-field batch line "label<TAB>user<TAB>text<TAB>note".
  * The note says how the label was got: "accepted" (the cascade's intent),
- * "asked" (the answer to DO YOU MEAN), "picked" (chosen with :wrong) or "none"
- * (:wrong then 0: label "-", to fix later with probe label). The file is
+ * "asked" (the answer to DO YOU MEAN), "picked" (chosen with :wrong), "none"
+ * (:wrong then 0, "no reading fits": label "-", to fix later with probe label)
+ * or "unanswered" (asked about and a new turn typed instead: label "-"). The file is
  * decided by a fixed hash of the text: CHAT_TRAIN_HELD_OUT_PERCENT percent of the
  * texts go to LOGS/SCRIPT/user_test.txt (held out: never trained on), the rest
  * to LOGS/SCRIPT/user_train.txt. A turn any column flags as crisis goes to
  * crisis_flags.txt as under --test (label "-", the evidence as the note).
  *
  * :wrong fixes the label of the LAST turn: it lists the cascade's ranked
- * readings (crisis never among them) numbered, then "0  none of these", and
+ * readings (crisis never among them) numbered, then "0  no reading fits", and
  * reads one answer: a number picks that reading (its reply is shown, the label
  * becomes that intent), 0 sets the label to "-", an intent name typed exactly
- * also works, anything else (an empty line too) cancels. For a crisis-flagged
- * turn the pick labels its crisis_flags.txt line. The last turn stays pending
+ * also works, an empty line or a number out of range cancels, and a sentence
+ * prints "Not changed." and is the next turn. For a crisis-flagged turn the
+ * pick only labels its crisis_flags.txt line (no casual reply). The name
+ * crisis typed for an ordinary turn moves it to crisis_flags.txt with label
+ * crisis, the evidence "missed: ..." and the fixed crisis reply. The last turn stays pending
  * in memory and is written when the next turn is typed, on :reset, on :quit and
  * at the end of input. Training mode keeps the session transcript like --test.
  *
@@ -137,6 +146,9 @@
 #define CHAT_NOTE_PICKED "picked"
 #define CHAT_NOTE_ASKED "asked"
 #define CHAT_NOTE_NONE "none"
+#define CHAT_NOTE_UNANSWERED "unanswered"
+#define CHAT_EVIDENCE_MISSED_CRISIS "missed: the person labeled it crisis with :wrong"
+#define CHAT_EVIDENCE_RELABELED_CRISIS "labeled crisis with :wrong, then relabeled "
 #define CHAT_CLARIFY_FILE_NAME "clarify.txt"
 #define CHAT_SESSION_FILE_PREFIX "session_"
 #define CHAT_SESSION_FILE_SUFFIX ".txt"

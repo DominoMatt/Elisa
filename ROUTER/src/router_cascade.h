@@ -22,7 +22,7 @@
  * The ranked choices of a result (what router_readings takes):
  *   CRISIS     the choices of the stage that flagged
  *   CONFIDENT  the confident stage's own choices
- *   AGREE      the average over the stages that ran
+ *   AGREE      the average of the two agreeing stages only
  *   UNDECIDED  the average over the stages that ran
  * result.verdict is the verdict of the stage that ended the cascade.
  *
@@ -172,5 +172,11 @@ size_t cascade_average_choices(const CascadeModelOutput *outputs,
                                size_t output_count,
                                RouterChoice *choices,
                                size_t capacity);
+
+/* The stage's choices without the crisis class, in rank order: what the
+ * confident and agree tests look at when the stage's crisis flag is not
+ * counted (a crisis top that does not stop the cascade is not a reading).
+ * Returns the number written, at most capacity. */
+size_t cascade_stage_readings(const CascadeModelOutput *output, RouterChoice *readings, size_t capacity);
 
 #endif

@@ -213,18 +213,41 @@ size_t cascade_average_choices(const CascadeModelOutput *outputs,
 /* The stopping rules                                                   */
 /* ------------------------------------------------------------------ */
 
+size_t cascade_stage_readings(const CascadeModelOutput *output, RouterChoice *readings, size_t capacity)
+{
+    size_t reading_count = 0;
+    size_t rank;
+
+    for (rank = 0; rank < output->choice_count && reading_count < capacity; rank++) {
+        const RouterChoice *choice = &output->choices[rank];
+        int choice_is_crisis = choice->name != NULL && strcmp(choice->name, CRISIS_INTENT_NAME) == 0;
+        int stage_has_flag = output->verdict.model_rule != CRISIS_RULE_NONE;
+
+        /* Only an uncounted flag's crisis is set aside: a crisis runner-up no
+         * model flagged must still narrow the margin and keep the cascade going. */
+        if (choice_is_crisis && stage_has_flag) {
+            continue;
+        }
+        readings[reading_count] = *choice;
+        reading_count = reading_count + 1;
+    }
+    return reading_count;
+}
+
 static int output_is_confident(const CascadeConfig *config, const CascadeModelOutput *output)
 {
+    RouterChoice readings[ROUTER_MAX_INTENTS];
+    size_t reading_count = cascade_stage_readings(output, readings, ROUTER_MAX_INTENTS);
     double top_probability;
     double second_probability = 0.0;
     double margin;
 
-    if (output->choice_count == 0) {
+    if (reading_count == 0) {
         return 0;
     }
-    top_probability = output->choices[0].probability;
-    if (output->choice_count > 1) {
-        second_probability = output->choices[1].probability;
+    top_probability = readings[0].probability;
+    if (reading_count > 1) {
+        second_probability = readings[1].probability;
     }
     margin = top_probability - second_probability;
     if (top_probability < config->confidence_threshold) {
@@ -234,12 +257,17 @@ static int output_is_confident(const CascadeConfig *config, const CascadeModelOu
 }
 
 /* The earlier stage whose top intent equals the top intent of stage_index,
- * or stage_index itself when there is none. */
+ * or stage_index itself when there is none. The top of stage_index is its top
+ * reading (the crisis class is not one: its flag was not counted). An earlier
+ * stage is compared by its raw top: one whose top is crisis, a flag that is
+ * still open, agrees with nothing, so the cascade asks the next model before
+ * it dismisses that flag. */
 static size_t find_agreeing_stage(const CascadeResult *result, size_t stage_index)
 {
+    RouterChoice stage_readings[ROUTER_MAX_INTENTS];
     size_t earlier_stage;
 
-    if (result->outputs[stage_index].choice_count == 0) {
+    if (cascade_stage_readings(&result->outputs[stage_index], stage_readings, ROUTER_MAX_INTENTS) == 0) {
         return stage_index;
     }
     for (earlier_stage = 0; earlier_stage < stage_index; earlier_stage++) {
@@ -248,7 +276,7 @@ static size_t find_agreeing_stage(const CascadeResult *result, size_t stage_inde
         if (earlier->choice_count == 0) {
             continue;
         }
-        if (earlier->choices[0].class_index == result->outputs[stage_index].choices[0].class_index) {
+        if (earlier->choices[0].class_index == stage_readings[0].class_index) {
             return earlier_stage;
         }
     }
@@ -263,6 +291,18 @@ static void copy_choices(const CascadeModelOutput *output, CascadeResult *result
         result->choices[choice_index] = output->choices[choice_index];
     }
     result->choice_count = output->choice_count;
+}
+
+/* Ranks the choices from the average of the two agreeing stages only, so the
+ * intent they agree on is first. A third stage that disagreed must not outvote
+ * the pair. Returns the number of choices written. */
+static size_t average_agreeing_pair(CascadeResult *result, size_t agreeing_stage, size_t stage_index)
+{
+    CascadeModelOutput pair[2];
+
+    pair[0] = result->outputs[agreeing_stage];
+    pair[1] = result->outputs[stage_index];
+    return cascade_average_choices(pair, 2, result->choices, ROUTER_MAX_INTENTS);
 }
 
 /* Called after stage_index has answered. Returns 1 and fills the result's
@@ -289,8 +329,7 @@ static int stop_after_stage(const CascadeConfig *config, CascadeResult *result, 
     if (agreeing_stage != stage_index) {
         result->stop = CASCADE_STOP_AGREE;
         result->agree_stage = agreeing_stage;
-        result->choice_count = cascade_average_choices(result->outputs, stage_index + 1, result->choices,
-                                                       ROUTER_MAX_INTENTS);
+        result->choice_count = average_agreeing_pair(result, agreeing_stage, stage_index);
         return 1;
     }
     if (is_last_stage) {

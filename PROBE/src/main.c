@@ -2306,16 +2306,27 @@ static void cli_cascade_end_stage(void *user_data, size_t stage_index)
     cascade->serial_session = NULL;
 }
 
+#define UNDECIDED_SHOWN_READINGS 2
+
 static void print_cascade_stop(const CascadeConfig *config, const CascadeResult *result)
 {
     const CascadeModelOutput *stop_output = &result->outputs[result->stop_stage];
     const char *stop_model = KNOWN_MODEL_NAMES[result->stop_stage];
     char crisis_text[CRISIS_DESCRIPTION_SIZE];
-    double top_probability = stop_output->choices[0].probability;
+    double top_probability = 0.0;
     double second_probability = 0.0;
+    RouterChoice shown_readings[UNDECIDED_SHOWN_READINGS];
+    RouterChoice stage_readings[ROUTER_MAX_INTENTS];
+    size_t stage_reading_count;
+    size_t shown_count;
 
-    if (stop_output->choice_count > 1) {
-        second_probability = stop_output->choices[1].probability;
+    /* the stage's readings: a crisis flag that was not counted is not its top */
+    stage_reading_count = cascade_stage_readings(stop_output, stage_readings, ROUTER_MAX_INTENTS);
+    if (stage_reading_count > 0) {
+        top_probability = stage_readings[0].probability;
+    }
+    if (stage_reading_count > 1) {
+        second_probability = stage_readings[1].probability;
     }
     switch (result->stop) {
     case CASCADE_STOP_CRISIS:
@@ -2329,15 +2340,22 @@ static void print_cascade_stop(const CascadeConfig *config, const CascadeResult 
         break;
     case CASCADE_STOP_AGREE:
         printf("  stopped: %s and %s agree on %s\n", stop_model, KNOWN_MODEL_NAMES[result->agree_stage],
-               stop_output->choices[0].name);
+               stage_readings[0].name);
         break;
     case CASCADE_STOP_UNDECIDED:
     default:
+        /* the readings, as the chat shows them: a crisis the verdict did not accept is not a reading */
+        shown_count = router_readings(result->choices, result->choice_count, &result->verdict, shown_readings,
+                                      UNDECIDED_SHOWN_READINGS);
+        if (shown_count == 0) {
+            printf("  stopped: undecided after %lu models; there is no reading\n", (unsigned long)result->stages_run);
+            break;
+        }
         printf("  stopped: undecided after %lu models; the averaged probabilities rank %s %.1f%% above %s %.1f%%\n",
-               (unsigned long)result->stages_run, result->choices[0].name,
-               PERCENT * result->choices[0].probability,
-               result->choice_count > 1 ? result->choices[1].name : "nothing",
-               result->choice_count > 1 ? PERCENT * result->choices[1].probability : 0.0);
+               (unsigned long)result->stages_run, shown_readings[0].name,
+               PERCENT * shown_readings[0].probability,
+               shown_count > 1 ? shown_readings[1].name : "nothing",
+               shown_count > 1 ? PERCENT * shown_readings[1].probability : 0.0);
         break;
     }
 }

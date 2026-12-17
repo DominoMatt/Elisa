@@ -166,7 +166,7 @@ Turn ELIZA's keywords into intents and route by meaning.
   rules applied, at 1.28 models per turn. The stand-in reply step was
   built after this (commit ac3fcd0); ROUTER is done. PROBE's copy has
   since moved ahead (crisis backing rules, 66 more training lines:
-  cascade 88.0%), see section 8.
+  cascade 88.0%, 88.5% after the agree fix), see section 8.
 - **Started 2026-12-15.** 32 intents: 7 guard + 25 DOCTOR. About
   1,300 training and 440 held-out test phrasings, written by two separate
   writers, the test set with no view of the training set (lines that
@@ -233,7 +233,7 @@ what's best where.
 - **Training data added 2026-12-16** (66 written lines, never the user's
   turns): nonsense complaints -> about_eliza, returning ("I'm back") ->
   greeting, certainty -> belief, unwell idioms -> feeling_bad. Cascade
-  88.0%, crisis 16/16.
+  88.0%, crisis 16/16. After the agree fix (audit, 2026-12-16: average only the two agreeing models) 88.5% (392/443).
 - **TODO at the next tune (user, 2026-12-16): reverse the "I'm back"
   decision.** The 16 "returning" lines filed under greeting pulled
   "see you tomoorow" from goodbye to greeting; undo that labelling and

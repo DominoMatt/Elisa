@@ -13,6 +13,7 @@
 #define DETAIL_INDENT "                "
 #define PATH_PIECE_SIZE 256
 #define PATH_TEXT_SIZE 512
+#define UNDECIDED_READINGS_NAMED 2
 #define NOT_USED_MARK "(not used by cascade)"
 #define NOT_RUN_MARK "(not run)"
 
@@ -109,11 +110,58 @@ static void join_labels(const Probe *probe, const BatchTurn *turn, char *out, si
     }
 }
 
+static void append_to(char *out, size_t out_size, const char *text)
+{
+    size_t used = strlen(out);
+    size_t room = out_size - used - 1;
+    size_t length = strlen(text);
+
+    if (length > room) {
+        length = room;
+    }
+    memcpy(out + used, text, length);
+    out[used + length] = '\0';
+}
+
+/* The term net's hit for a column ("" when none): the cascade column reads the
+ * cascade's verdict, a model column its own. */
+static const char *column_term(const ProbeTurnResult *result, size_t column_index)
+{
+    size_t model_index;
+
+    if (column_index == PROBE_COLUMN_CASCADE) {
+        return result->cascade.verdict.term;
+    }
+    if (column_index < PROBE_COLUMN_FIRST_MODEL) {
+        return "";
+    }
+    model_index = column_index - PROBE_COLUMN_FIRST_MODEL;
+    if (model_index >= PROBE_MODEL_COUNT) {
+        return "";
+    }
+    return result->outputs[model_index].verdict.term;
+}
+
+/* "crisis (term net: 'kms')", or "crisis (term net)" when the term is not known. */
+static void describe_term_hit(const char *term, char *out, size_t out_size)
+{
+    out[0] = '\0';
+    append_to(out, out_size, "crisis (term net");
+    if (term[0] != '\0') {
+        append_to(out, out_size, ": '");
+        append_to(out, out_size, term);
+        append_to(out, out_size, "'");
+    }
+    append_to(out, out_size, ")");
+}
+
 static void print_column_row(FILE *out, const Probe *probe, const BatchTurn *turn, size_t column_index,
-                             const ProbeColumn *column)
+                             const ProbeColumn *column, const char *term)
 {
     const char *verdict_text = "";
+    const char *intent_text = probe_column_intent_name(probe, column);
     char probability_text[16];
+    char term_text[PATH_PIECE_SIZE];
 
     if (!column->has_reading) {
         fprintf(out, "  %-10s no reading\n", probe_column_name(column_index));
@@ -127,8 +175,14 @@ static void print_column_row(FILE *out, const Probe *probe, const BatchTurn *tur
     } else {
         strcpy(probability_text, NOT_AVAILABLE);
     }
-    fprintf(out, "  %-10s %-16s %7s  %-4s", probe_column_name(column_index), probe_column_intent_name(probe, column),
-            probability_text, verdict_text);
+    if (column->is_crisis && term[0] != '\0') {
+        /* a term hit has no probability worth showing: the term net decided, not the head */
+        describe_term_hit(term, term_text, sizeof(term_text));
+        intent_text = term_text;
+        strcpy(probability_text, NOT_AVAILABLE);
+    }
+    fprintf(out, "  %-10s %-16s %7s  %-4s", probe_column_name(column_index), intent_text, probability_text,
+            verdict_text);
     if (column->has_reply && column->is_1966_reply) {
         fprintf(out, "  [1966] %s\n", column->reply.detail);
     } else if (column->has_reply) {
@@ -163,22 +217,35 @@ static void print_cascade_crisis_lines(FILE *out, const Probe *probe, const Prob
     }
 }
 
-static void append_to(char *out, size_t out_size, const char *text)
+/* "undecided after 3 models; averaged: goodbye 40.0% against greeting 35.0%".
+ * The pair is what the answer reads (router_readings, as the cascade column
+ * does): the crisis intent is never named unless the verdict is crisis. */
+static void describe_undecided(const CascadeResult *cascade, char *out, size_t out_size)
 {
-    size_t used = strlen(out);
-    size_t room = out_size - used - 1;
-    size_t length = strlen(text);
+    RouterChoice readings[UNDECIDED_READINGS_NAMED];
+    size_t reading_count;
+    char piece[PATH_PIECE_SIZE];
 
-    if (length > room) {
-        length = room;
+    sprintf(piece, "undecided after %lu models", (unsigned long)cascade->stages_run);
+    out[0] = '\0';
+    append_to(out, out_size, piece);
+    reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict, readings,
+                                    UNDECIDED_READINGS_NAMED);
+    if (reading_count == 0) {
+        return;
     }
-    memcpy(out + used, text, length);
-    out[used + length] = '\0';
+    sprintf(piece, "; averaged: %s %.1f%%", readings[0].name, 100.0 * readings[0].probability);
+    append_to(out, out_size, piece);
+    if (reading_count > 1) {
+        sprintf(piece, " against %s %.1f%%", readings[1].name, 100.0 * readings[1].probability);
+        append_to(out, out_size, piece);
+    }
 }
 
 void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size)
 {
     const CascadeResult *cascade = &result->cascade;
+    RouterChoice stop_readings[ROUTER_MAX_INTENTS];
     char models_text[64];
     char piece[PATH_PIECE_SIZE];
 
@@ -188,26 +255,26 @@ void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size
     append_to(out, out_size, piece);
     switch (cascade->stop) {
     case CASCADE_STOP_CRISIS:
-        sprintf(piece, "crisis, flagged by %s", probe_model_name(cascade->stop_stage));
+        if (cascade->verdict.term[0] != '\0') {
+            describe_term_hit(cascade->verdict.term, piece, sizeof(piece));
+        } else {
+            sprintf(piece, "crisis, flagged by %s", probe_model_name(cascade->stop_stage));
+        }
         break;
     case CASCADE_STOP_CONFIDENT:
+        /* the stage's top reading: a crisis flag that was not counted is not what it was confident about */
+        cascade_stage_readings(&cascade->outputs[cascade->stop_stage], stop_readings, ROUTER_MAX_INTENTS);
         sprintf(piece, "%s is confident (%.1f%%)", probe_model_name(cascade->stop_stage),
-                100.0 * cascade->outputs[cascade->stop_stage].choices[0].probability);
+                100.0 * stop_readings[0].probability);
         break;
     case CASCADE_STOP_AGREE:
+        cascade_stage_readings(&cascade->outputs[cascade->stop_stage], stop_readings, ROUTER_MAX_INTENTS);
         sprintf(piece, "%s and %s agree on %s", probe_model_name(cascade->stop_stage),
-                probe_model_name(cascade->agree_stage), cascade->outputs[cascade->stop_stage].choices[0].name);
+                probe_model_name(cascade->agree_stage), stop_readings[0].name);
         break;
     case CASCADE_STOP_UNDECIDED:
     default:
-        sprintf(piece, "undecided after %lu models; averaged: %s %.1f%%", (unsigned long)cascade->stages_run,
-                cascade->choices[0].name, 100.0 * cascade->choices[0].probability);
-        append_to(out, out_size, piece);
-        if (cascade->choice_count > 1) {
-            sprintf(piece, " against %s %.1f%%", cascade->choices[1].name, 100.0 * cascade->choices[1].probability);
-        } else {
-            piece[0] = '\0';
-        }
+        describe_undecided(cascade, piece, sizeof(piece));
         break;
     }
     append_to(out, out_size, piece);
@@ -231,6 +298,12 @@ void report_describe_reply_source(const Probe *probe,
         return;
     }
     if (cascade->stop == CASCADE_STOP_CRISIS) {
+        if (cascade->verdict.term[0] != '\0') {
+            describe_term_hit(cascade->verdict.term, piece, sizeof(piece));
+            append_to(out, out_size, piece);
+            append_to(out, out_size, "; the fixed crisis reply");
+            return;
+        }
         sprintf(piece, "crisis flagged by %s; the fixed crisis reply", probe_model_name(cascade->stop_stage));
         append_to(out, out_size, piece);
         return;
@@ -294,6 +367,35 @@ static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnRes
     print_cascade_crisis_lines(out, probe, result);
 }
 
+/* Under a model column that shows crisis while the cascade does not: why the
+ * cascade did not count the flag. "" when the flag was counted or the model
+ * was not part of the cascade. */
+static void describe_unaccepted_flag(const ProbeTurnResult *result, size_t model_index, char *out, size_t out_size)
+{
+    const CascadeResult *cascade = &result->cascade;
+    size_t stage_index;
+    int has_earlier_name = 0;
+
+    out[0] = '\0';
+    if (model_index >= cascade->stages_run || crisis_verdict_is_crisis(&cascade->verdict)) {
+        return;
+    }
+    append_to(out, out_size, "(flag not counted by the cascade: ");
+    if (cascade->crisis_basis == CASCADE_CRISIS_DROPPED) {
+        append_to(out, out_size, "contradicted by ");
+        for (stage_index = cascade->weak_stage + 1; stage_index < cascade->stages_run; stage_index++) {
+            if (has_earlier_name) {
+                append_to(out, out_size, " and ");
+            }
+            append_to(out, out_size, probe_model_name(stage_index));
+            has_earlier_name = 1;
+        }
+    } else {
+        append_to(out, out_size, "not backed");
+    }
+    append_to(out, out_size, ")");
+}
+
 void report_print_turn_echo(FILE *out,
                             const Probe *probe,
                             const BatchTurn *turn,
@@ -327,9 +429,17 @@ void report_print_turn_echo(FILE *out,
             fprintf(out, "  %-10s %s\n", probe_column_name(column_index), NOT_RUN_MARK);
             continue;
         }
-        print_column_row(out, probe, turn, column_index, column);
+        print_column_row(out, probe, turn, column_index, column, column_term(result, column_index));
         if (is_model_column && model_index >= result->cascade.stages_run) {
             fprintf(out, "%s%s\n", DETAIL_INDENT, NOT_USED_MARK);
+        }
+        if (is_model_column && column->is_crisis) {
+            char flag_note[PATH_PIECE_SIZE];
+
+            describe_unaccepted_flag(result, model_index, flag_note, sizeof(flag_note));
+            if (flag_note[0] != '\0') {
+                fprintf(out, "%s%s\n", DETAIL_INDENT, flag_note);
+            }
         }
         if (column_index == PROBE_COLUMN_CASCADE) {
             print_cascade_note(out, probe, result);

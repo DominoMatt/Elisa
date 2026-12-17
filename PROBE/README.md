@@ -178,7 +178,21 @@ only that: the NOTICE, a one-line trace (`  cascade: family 97.8% [eliza]`, plus
 `(loaded minilm)` when a model had to load), the `ELIZA:` lines, the questions
 below, the walk and the `[system]` messages. The default stays the full
 five-column view. The quiet trace names the models the cascade used:
-`  cascade: greeting 100.0% via minilm [intent_reply]`.
+`  cascade: greeting 100.0% via minilm [intent_reply]`. A crisis the term net decided
+shows as `  cascade: crisis (term net: 'kms') via minilm` with no percentage. The
+`[step]` is the step of the reply actually shown, so a turn that is then asked about
+(DO YOU MEAN) shows none: the preview reply the cascade made is discarded.
+
+### A crisis term needs no model
+
+The crisis term net is checked on the typed text before any model is run. If it
+matches and the turn then cannot be analysed (the memory gate refuses a model, a model
+fails to load, step 3 cannot be set up), the turn is still answered: the fixed crisis
+reply is printed (straight from the guard file, no model or step-3 setup involved), the
+turn counts (it takes the next number), and with capture on (`--test` or train) it goes
+to `crisis_flags.txt` with the evidence `flags: term end my life; the models failed:
+<the error>`. A turn with no term that fails to analyse is "not answered" and not logged,
+as before. If the models do run, nothing changes.
 
 ### Where the answer came from
 
@@ -193,6 +207,11 @@ when its reading is not one model's. The rule (user decision 2026-12-16):
   does not advance a second time for the turn. (Rare case: that model's own column
   flagged a crisis the cascade did not accept; the reply is then made in the model's
   conversation for the cascade's intent, and the source line says so.)
+  On an agree stop the cascade's ranked readings are the average of the TWO agreeing
+  models only, so the agreed intent is first (a third model that disagreed, say e5 with
+  dream at 65% against minilm and distilbert agreeing on family at 40%, no longer outvotes
+  the pair; before 2026-12-16 the average ran over every stage, and the answer could
+  contradict the "agree on" line).
 - **The cascade ended undecided** (averaged readings): its own conversation answers, as
   before.
 - **A crisis** keeps the one fixed crisis reply, never rotated.
@@ -204,6 +223,15 @@ The full view says where the answer came from:
   goodbye`, `undecided after 3 models; averaged: ...`, or the crisis basis lines;
 - a model column the cascade did not consult is marked `(not used by cascade)`
   under its row (its reading is shown, but it played no part in the answer);
+- a model column that shows crisis while the cascade does not read a crisis gets a
+  line under its row: `(flag not counted by the cascade: not backed)`, or `(flag not
+  counted by the cascade: contradicted by e5)` for a provisional flag every later model
+  contradicted;
+- a crisis that the term net decided shows as `crisis (term net: 'kms')` with no
+  percentage (the head's p(crisis) did not decide it), in the column rows, the path line
+  and the source line;
+- an undecided path names the pair the answer reads (the crisis intent is never named
+  unless the verdict is crisis), the same pair the cascade column shows;
 - just above `ELIZA:` a line says `reading from minilm (uncertainty 97.7%); minilm's reply
   2 of 4` (the same reply the minilm column shows), `reading from e5, agreed with minilm
   (goodbye 55.0% averaged); e5's reply 1 of 3`, `reading averaged over minilm, e5,
@@ -245,9 +273,35 @@ The next typed line is the answer, read case-insensitively:
 - Anything else, a normal sentence or a command, is no answer: that line is a new
   turn (or runs as the command) and nothing is picked.
 
-The top reading's reply was already computed for the block, so an asked turn has
-used one reply of that conversation before the picked one (router_reply advances the
-conversation; accepted).
+The top reading's reply was already computed for the block, but it is only a preview:
+before the question is asked, the conversation that answered the turn is put back to how
+it stood before the turn's replies (see "The reply rule" below). So only a reply that is
+printed advances the conversation: the picked reading's reply is the first one the
+conversation gives for the turn, and if you type a new turn instead of answering, the
+asked turn used no reply at all.
+
+### The reply rule: the conversation advances once per turn
+
+A reading's reply is made by router_reply, which advances the conversation it is made
+in (ELIZA's reassembly cycling and LIMIT, MEMORY for a step 1 reply, the intent's reply
+rotation). To keep a walk or a question from using up replies nobody sees, one rule
+holds: **the conversation that answers a turn advances once per turn, for the reply
+that is shown last.** Every reply for a reading of the turn (the answer, a `:next` or
+`:prev` step, the pick of a question, a `:wrong` pick) is made from the conversation as
+it stood before the turn's replies, and what is left behind is that state plus the one
+reply shown last. So walking past a reading and back leaves no second MEMORY entry, no
+extra LIMIT step and no skipped reply, and a reading always shows the same reply (a
+reply depends only on the state before the turn, the turn's text and the intent), so going
+back to reading 1 shows what reading 1 first said. The other columns' conversations are
+not touched by a walk. (One consequence: the answering model's column row in the block
+shows the reply it made for its own top intent; a walk then replaces that reply's
+advance with the shown one, it does not add to it.)
+
+A turn that fails to analyse (a model that cannot load, a missing file) leaves no trace:
+ELIZA 1966's MEMORY and cycling and every reply conversation are put back, the turn
+does not take a number, and the message says which turn `:next` and `:wrong` still
+refer to (or that there is none). Turn numbers are counted over the whole session,
+`:reset` included (the numbers do not restart at #1).
 
 ### Walk the readings: `:next` and `:prev`
 
@@ -256,7 +310,8 @@ conversation; accepted).
 step, then `ELIZA: <reply>`. The position starts at the reading that answered
 (the top one, or the one picked in an ask); at either end the command says so and
 stays. A crisis turn has no other readings, and says so. Each step calls
-router_reply, so the conversation advances once per step (accepted). Which
+router_reply from the state before the turn, so the conversation has advanced once for the turn,
+by the reply shown last (see "The reply rule"). Which
 conversation: the one that answered the turn, as above (the model's it stopped on,
 else the cascade's own), so a walk moves that column's rotation, the same one its
 column row and later turns use; the full view names it after the step
@@ -338,12 +393,18 @@ it refuses (train already does what `--test` does and more). Logs go under `logs
 - **Labels only when wrong.** Every turn is accepted silently: its label is the cascade's
   final intent (the intent you picked, when it asked). When the reply was off, type
   `:wrong` right after the turn. It lists the cascade's ranked readings of that turn, the
-  top 5, numbered with their probability (crisis is never in the list), then `0  none of
-  these`, and reads one answer: a number picks that reading (its reply is shown, as
+  top 5, numbered with their probability (crisis is never in the list), then `0  no reading
+  fits`, and reads one answer: a number picks that reading (its reply is shown, as
   `:next` does, and the turn's label becomes that intent), `0` sets the label to `-`
-  (unknown, to fix later with `probe label`), an intent name typed exactly also works,
-  and an empty line or anything else cancels with no change. `:wrong` with no turn yet
-  says so.
+  (unknown, to fix later with `probe label`; it is `0`, not the intent `none`, that says
+  no reading fits), an intent name typed exactly also works (the intent `none` is a name
+  like another), an empty line or a number out of range cancels with no change. Anything
+  else is a sentence, not an answer: it prints `Not changed.` and is taken as the next
+  turn, as an unanswered question is. `:wrong` with no turn yet says so. A bare `yes`,
+  `no`, `y` or `n` is not an answer (it is not an intent name at this question; the
+  intents `yes` and `no` are picked by their number): the prompt is repeated once ("Type
+  the number of the right reading, 0 if none fits, or Enter to cancel"), and a second
+  one cancels. A `-` is read as `0`.
 - **The last turn is pending.** It stays in memory, so `:wrong` can fix it, and is
   written when the next turn is typed, on `:reset`, on `:quit` and at the end of input.
   The start message and `:help` say so.
@@ -355,13 +416,34 @@ it refuses (train already does what `--test` does and more). Logs go under `logs
 - **The line format** is the batch line with a note:
   `label<TAB>user<TAB>text<TAB>note`. The note says how the label was got: `accepted`
   (the cascade's intent, silently), `asked` (the answer to DO YOU MEAN), `picked` (chosen
-  with `:wrong`) or `none` (`:wrong` then `0`, label `-`). `probe batch` and `probe label`
+  with `:wrong`), `none` (`:wrong` then `0`, label `-`) or `unanswered` (the turn was asked
+  about with DO YOU MEAN and you typed a new turn instead of answering: label `-`; the
+  cascade's guess was never accepted). `probe batch` and `probe label`
   read these lines like any 4-field line (the note is ignored for scoring and kept on
   rewrite); `probe label` offers the `-` ones.
 - **Crisis-flagged turns** go to `logs/NAME/crisis_flags.txt` exactly as under `--test`
   (label `-`, the evidence as the note), never to `user_test.txt` or `user_train.txt`. If
   you type `:wrong` after one, the same numbered list is offered and the pick becomes
-  that line's label (a false alarm, labeled); `0` keeps `-`.
+  that line's label (a false alarm, labeled); `0` keeps `-`. Only the label is set: no
+  casual reply is printed after the crisis reply. The crisis message of `--test` and train
+  is printed after the ELIZA line. Two things are kept apart: the file a turn goes to
+  (any column's flag sends it to the crisis file) and whether the crisis reply was shown
+  (only the cascade's verdict). A turn only a column flagged, with the cascade not
+  crisis, got an ordinary reply, so a number picked at `:wrong` shows that reading's
+  reply as on any turn, and `crisis` typed there shows the fixed crisis reply (see
+  below). The pick still labels the line in the crisis file.
+- **A missed crisis.** If you type the intent name `crisis` at the `:wrong` question for
+  an ordinary turn (crisis is never listed, but a person can say it), the turn moves to
+  `crisis_flags.txt` (not `user_train.txt` or `user_test.txt`) with label `crisis` and the
+  evidence `missed: the person labeled it crisis with :wrong`, and the fixed crisis reply
+  is shown (straight from the guard file, so it cannot fail), as for a real crisis turn;
+  `:next` then says the last turn was a crisis. When a column had flagged the turn
+  already (the cascade did not call it crisis), its original evidence is kept and the
+  note is appended after `; `. If you then relabel the turn with `:wrong` to another
+  intent (or `0`), it stays in the crisis file (a crisis reply was shown) with that
+  label and the note `labeled crisis with :wrong, then relabeled X` (X is the label,
+  `-` for 0); no casual reply follows the crisis reply already shown. Relabel to
+  `crisis` again restores the `missed:` note.
 - **Not used by `probe heads` yet.** `user_train.txt` is only collected for now; feeding it
   into training is a later step. `user_test.txt` must never be trained on, ever.
 
@@ -400,6 +482,18 @@ column of `probe batch`, `probe cascadeeval`):
 - a weaker flag **needs backing**: a later model's crisis flag of any strength. It does
   not stop the cascade: the next model runs, however confident; at the last model with no
   backing the turn is not crisis;
+- **a flag that is not counted is not a reading**: when a stage's crisis flag does not
+  count (below the alone bar, or dropped), the confident and agree tests look at that
+  stage's readings without crisis (its top non-crisis choice). Before, a raw crisis top of
+  75% could make the stage "confident" while the answer was family at 20%. An earlier
+  stage whose top is crisis (a flag still open) agrees with nothing, so the next model is
+  asked before the flag is dismissed. Only a stage whose own flag was not counted sets its
+  crisis aside; a crisis runner-up that no model flagged still narrows the margin, so the
+  cascade goes on to the next model as before. On the test set the numbers are unchanged
+  (`probe cascadeeval` 88.5%, crisis 16/16, 16 false alarms). On live turns one rare case
+  does change: when the last model's top pick is an unbacked crisis flag and its best
+  non-crisis reading matches an earlier model's top, the turn is now AGREE (that pair)
+  instead of undecided; the crisis verdict and the models run never change.
 - **the disagreement refinement**: a flag at or above the **sure bar, 0.80**
   (`CASCADE_DEFAULT_CRISIS_SURE_BAR`) counts at once. A flag from the alone bar up to the
   sure bar is **provisional**: the next model is asked, and the flag **stands** (a crisis)

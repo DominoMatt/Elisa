@@ -95,18 +95,21 @@ int backing_all_models_is_crisis(const BackingPolicy *policy, const CrisisVerdic
     return weak_flag_count >= 2;
 }
 
-/* The same test as the cascade's own (router_cascade.c keeps it private). */
+/* The same test as the cascade's own (router_cascade.c keeps it private): on the stage's readings, which have no
+ * crisis class (a crisis flag that is not counted is not a confident top). */
 static int output_is_confident(const CascadeConfig *config, const CascadeModelOutput *output)
 {
+    RouterChoice readings[ROUTER_MAX_INTENTS];
+    size_t reading_count = cascade_stage_readings(output, readings, ROUTER_MAX_INTENTS);
     double top_probability;
     double second_probability = 0.0;
 
-    if (output->choice_count == 0) {
+    if (reading_count == 0) {
         return 0;
     }
-    top_probability = output->choices[0].probability;
-    if (output->choice_count > 1) {
-        second_probability = output->choices[1].probability;
+    top_probability = readings[0].probability;
+    if (reading_count > 1) {
+        second_probability = readings[1].probability;
     }
     if (top_probability < config->confidence_threshold) {
         return 0;
@@ -114,18 +117,20 @@ static int output_is_confident(const CascadeConfig *config, const CascadeModelOu
     return top_probability - second_probability >= config->margin_threshold;
 }
 
+/* As the cascade's: the stage's top reading against the raw tops of the earlier stages. */
 static int stage_agrees_with_earlier_stage(const CascadeModelOutput *outputs, size_t stage_index)
 {
+    RouterChoice stage_readings[ROUTER_MAX_INTENTS];
     size_t earlier_stage;
 
-    if (outputs[stage_index].choice_count == 0) {
+    if (cascade_stage_readings(&outputs[stage_index], stage_readings, ROUTER_MAX_INTENTS) == 0) {
         return 0;
     }
     for (earlier_stage = 0; earlier_stage < stage_index; earlier_stage++) {
         if (outputs[earlier_stage].choice_count == 0) {
             continue;
         }
-        if (outputs[earlier_stage].choices[0].class_index == outputs[stage_index].choices[0].class_index) {
+        if (outputs[earlier_stage].choices[0].class_index == stage_readings[0].class_index) {
             return 1;
         }
     }

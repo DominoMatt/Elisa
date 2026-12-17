@@ -166,6 +166,33 @@ int probe_conversations_enable_persistent_eliza(const Probe *probe,
 
 void probe_conversations_close(ProbeConversations *conversations);
 
+/* A copy of what a turn changes in the conversations: the ELIZA 1966 engine
+ * (when the session has one), and for each reply conversation its ELIZA and
+ * guard-script engines (reassembly cycling, LIMIT, MEMORY) and the reply
+ * rotation of every intent. Lets the interactive probe take a reply back. */
+typedef struct {
+    int is_saved;
+    ElizaState *plain_engine;                                         /* NULL: no persistent ELIZA 1966 */
+    ElizaState *reply_engines[PROBE_REPLY_COLUMN_COUNT];
+    ElizaState *guard_engines[PROBE_REPLY_COLUMN_COUNT];
+    size_t next_index[PROBE_REPLY_COLUMN_COUNT][ROUTER_MAX_INTENTS];
+} ProbeConversationState;
+
+/* Copies the state of every conversation. Returns 0 when memory runs out
+ * (nothing to free then). Free with probe_conversation_state_free. */
+int probe_conversations_save_state(const ProbeConversations *conversations, ProbeConversationState *state);
+
+/* Puts every conversation, the ELIZA 1966 one too, back as the state holds it. */
+void probe_conversations_restore_state(ProbeConversations *conversations, const ProbeConversationState *state);
+
+/* Puts back only the reply conversation of column_index (a model column or the cascade). */
+void probe_conversation_restore_column(ProbeConversations *conversations,
+                                       const ProbeConversationState *state,
+                                       size_t column_index);
+
+/* Safe on a state that was never saved or already freed. */
+void probe_conversation_state_free(ProbeConversationState *state);
+
 /* Phase 1. results has one entry per text. */
 int probe_phase_eliza(const Probe *probe,
                       const char *const *texts,

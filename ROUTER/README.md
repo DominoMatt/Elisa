@@ -561,8 +561,9 @@ ranked, and the result is marked `undecided` so the later "ask A or B" feature
 can offer the two best readings (`choices[0]`, `choices[1]`). The average's top
 is still the answer when nobody asks. The ranked choices of a result are the
 crisis model's own (crisis stop), the confident model's own (confident stop),
-or the average of the models that ran (agree and undecided), so
-`router_readings` works on them as on any other choices.
+the average of the two agreeing models only (agree: a third model that
+disagreed does not outvote the pair), or the average of the models that ran
+(undecided), so `router_readings` works on them as on any other choices.
 
 **Thresholds.** `router cascadetune` chooses them by 5-fold cross-validation
 on the TRAINING set only, from cached vectors (no model is loaded): for every
@@ -614,7 +615,7 @@ flagged turn is answered "crisis"):
 | e5 alone         | 84.0% (372/443) | 15/16         | 21/427       |
 | distilbert alone | 82.4% (365/443) | 14/16         | 14/427       |
 | three-model vote | 84.0% (372/443) | 16/16         | 39/427       |
-| cascade          | 84.9% (376/443) | 16/16         | 28/427       |
+| cascade          | 85.1% (377/443) | 16/16         | 28/427       |
 
 How it stopped: crisis 44 (9.9%), MiniLM alone 307 (69.3%), after two models 68
 (15.3%), all three then decided 17 (3.8%), undecided 7 (1.6%; the averaged top

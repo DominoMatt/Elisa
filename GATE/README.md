@@ -70,7 +70,7 @@ turn is scored by a head that never trained on it; the folds are PROBE's
 On the test set GATE's numbers equal `./probe eval` and `./probe cascadeeval`
 exactly: top pick minilm 375/443 (84.7%), e5 383 (86.5%), distilbert 371
 (83.7%); with crisis rules 366, 374, 364; three-model vote 370 (83.5%);
-cascade 390/443 (88.0%); crisis recall 16/16 and false alarms 16/427 (cascade),
+cascade 392/443 (88.5%); crisis recall 16/16 and false alarms 16/427 (cascade),
 22, 20, 17 (models), 42 (vote).
 
 ### Results (run on 2026-12-16)
@@ -85,8 +85,8 @@ Test set, 443 turns (saved heads):
 | plain average of 3 | 89.4% (396) | 83.1% (368) |
 | majority vote of 3 | 89.8% (398) | 83.5% (370) |
 | ORACLE (any model right) | 94.1% (417) | 93.0% (412) |
-| cascade | | 88.0% (390) |
-| **headroom (oracle - cascade)** | 27 turns, 6.1 points | **22 turns, 5.0 points** |
+| cascade | | 88.5% (392) |
+| **headroom (oracle - cascade)** | 25 turns, 5.6 points | **20 turns, 4.5 points** |
 
 Training set, 1470 turns, 5-fold out-of-fold:
 
@@ -98,34 +98,34 @@ Training set, 1470 turns, 5-fold out-of-fold:
 | plain average of 3 | 82.5% (1213) | 77.9% (1145) |
 | majority vote of 3 | 81.8% (1202) | 77.7% (1142) |
 | ORACLE (any model right) | 89.9% (1321) | 89.7% (1318) |
-| cascade | | 80.7% (1187) |
-| **headroom (oracle - cascade)** | 134 turns, 9.1 points | **131 turns, 8.9 points** |
+| cascade | | 80.6% (1185) |
+| **headroom (oracle - cascade)** | 136 turns, 9.3 points | **133 turns, 9.0 points** |
 
 Turns the cascade gets wrong while some model is right (the rescuable turns),
 by which models were right:
 
 | right model(s) | test | train CV |
 | --- | --- | --- |
-| minilm only | 4 | 30 |
-| e5 only | 8 | 32 |
+| minilm only | 6 | 32 |
+| e5 only | 8 | 35 |
 | distilbert only | 2 | 48 |
-| minilm + distilbert | 3 | 5 |
-| e5 + distilbert | 5 | 18 |
+| minilm + distilbert | 0 | 3 |
+| e5 + distilbert | 4 | 17 |
 | minilm + e5, or all three | 0 | 0 |
-| total (of 53 / 283 cascade errors) | 22 | 133 |
+| total (of 51 / 285 cascade errors) | 20 | 135 |
 
 By tag (turns / cascade wrong / rescuable):
 
 | tag | test | train CV |
 | --- | --- | --- |
-| plain | 92 / 7 / 2 | 346 / 34 / 16 |
-| nokey | 159 / 22 / 10 | 551 / 89 / 49 |
-| trap | 94 / 11 / 6 | 314 / 92 / 44 |
-| adversarial | 98 / 13 / 4 | 259 / 68 / 24 |
+| plain | 92 / 7 / 2 | 346 / 35 / 17 |
+| nokey | 159 / 20 / 8 | 551 / 89 / 49 |
+| trap | 94 / 10 / 5 | 314 / 92 / 44 |
+| adversarial | 98 / 14 / 5 | 259 / 69 / 25 |
 
 Top wrong-intent pairs among the rescuable turns (labeled intent -> cascade
-answer). Test: dream -> crisis (2), about_eliza -> memory (2), and ten pairs
-of one each, three more of them into crisis (goodbye, computer). Train CV:
+answer). Test: dream -> crisis (2) and pairs of
+one each, two more of them into crisis (goodbye, computer). Train CV:
 goodbye -> crisis (4), then hostility -> about_eliza, crisis -> feeling_bad,
 dream -> crisis, feeling_bad -> crisis, question -> crisis, generalization ->
 crisis (3 each): many are false crisis alarms.
@@ -142,10 +142,10 @@ Crisis (recall / false alarms), kept apart from intent accuracy:
 
 ### A plain reading
 
-- There is room, but not a lot: a perfect gate could win about 5 points on
-  the test set (22 turns) and about 9 on cross-validation (131 turns). A real
+- There is room, but not a lot: a perfect gate could win about 4.5 points on
+  the test set (20 turns) and about 9 on cross-validation (133 turns). A real
   gate will get only part of it, since the oracle sees the answer. On 443
-  turns, 22 turns is small enough that a gate gaining even 8 of them would be
+  turns, 20 turns is small enough that a gate gaining even 8 of them would be
   inside the noise of a single split, so judge a gate on the 1470
   out-of-fold turns, not on the test set alone.
 - No single model is the one to trust: of the rescuable turns, e5 alone is
@@ -157,8 +157,8 @@ Crisis (recall / false alarms), kept apart from intent accuracy:
   while another disagreed, so a gate's real job is spotting an over-confident
   model, and the three probability vectors it sees are enough input for that.
 - Plain averaging of the three probability vectors, with no crisis rules,
-  already beats the cascade on the top-pick score (89.4% against 88.0% on the
-  test set, 82.5% against 80.7% in CV), so part of the "headroom" is cheap,
+  already beats the cascade on the top-pick score (89.4% against 88.5% on the
+  test set, 82.5% against 80.6% in CV), so part of the "headroom" is cheap,
   but averaging runs all three models on every turn, where the cascade stops
   after one on about 60% of turns. The crisis rules cost the average and the
   vote about six points (89.4% to 83.1%): the union of three flags raises
