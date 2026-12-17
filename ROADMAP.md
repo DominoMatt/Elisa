@@ -323,7 +323,10 @@ what's best where.
   two or three models still get through ("i broke my leg", "nevermind", "i fell
   of the couch"), but a flagged turn now shows a casual `(crisis)` reply with the
   fixed warning under it and goes to `crisis_flags.txt`, so a false alarm is cheap
-  and recall is kept. Any change to the bars must be checked against that
+  and recall is kept. **The bar for caring (user, 2026-12-17): a false alarm
+  matters only when the crisis reply is the only answer beyond ELIZA 1966's, i.e.
+  when EVERY model that ran flagged the turn** ("i broke my leg"); a flag from one
+  or two models still shows the next-best reading beside the warning. Any change to the bars must be checked against that
   recall (16 turns is thin evidence). GATE is about the intent choice and leaves
   crisis outside it.
 - **`:wrong` has an `i` / `ignore` entry (user, 2026-12-17).** It marks the turn
