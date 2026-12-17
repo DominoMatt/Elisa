@@ -301,6 +301,15 @@ what's best where.
   with confidence and missed. Only these extras are NOT built, and are
   optional: more than two options in the uncertain dialog, a wider
   "uncertain" bar in train, an `aside` entry.
+- **Open question: are `:next` / `:prev` worth keeping? (user, 2026-12-17; an
+  idea, not a decision.)** They came from an agent's misreading of what the user
+  wanted, which is what `:wrong` now does. With the encoders the second reading is
+  often ~2%, and a close second already triggers the "DO YOU MEAN X, OR Y?" dialog
+  (ratio under 1.2), so browsing adds little. In a world with no encoder layer (the
+  weak classifiers of the earlier layers spread their probability), the ranked
+  readings would matter and `:next` / `:prev` might be the right tool. Left in
+  place, costing nothing; if they go unused for a few sessions, cut them. Check
+  what shares their state (`next_index[]`, the dialog) before removing.
 - **Crisis: do not train for it; the layout already softens false alarms (user,
   2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
   0.80 / 0.05), which keeps 16 of 16 real crises on the test set. Flags backed by
