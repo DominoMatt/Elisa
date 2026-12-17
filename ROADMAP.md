@@ -268,6 +268,21 @@ what's best where.
   should lower the scores or become training data unread. Read the next
   turns before labelling. Possible ideas, undecided: an `aside` label (or
   skip) for review, and keeping labelled asides out of test scoring.
+- **Idea: the uncertain-turn dialog as the way to record the person's
+  preferred answer (user, 2026-12-17; noted, not decided).** Today a close
+  call asks "DO YOU MEAN X, OR Y?" (two options, cascade top/second < 1.2,
+  about 1-2% of turns), and in `probe train` `:wrong` is the person's own
+  after-the-fact correction (top 5 readings, `0` for none). The user's
+  thought: when a turn is uncertain, bring up the numbered `:wrong`-style
+  list by itself, so the person's preferred reading is recorded exactly when
+  the program is least sure; the user first expected `:next` / `:prev` to
+  work like that. The user's conclusion: expose BOTH (browsing with
+  `:next` / `:prev`, which saves nothing, and the recording dialog). Open
+  points: in plain chat the question should likely stay A-or-B so the
+  conversation flows, with the list only in train; the 1.2 cutoff asks so
+  rarely that train mode may want a wider "uncertain" bar; a "not meant for
+  ELIZA" entry in the list would tie in with the `aside` idea above; crisis
+  stays out of the list.
 
 ### 9. GATE/: the learned gate
 
