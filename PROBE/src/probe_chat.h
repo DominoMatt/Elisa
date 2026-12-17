@@ -33,8 +33,9 @@
  * answering conversation is put back before the question, so only a reply
  * that is printed advances it (the reply rule below).
  *
- * Walk the readings: :next and :prev show the reply for the next or the
- * previous reading of the LAST turn: the cascade's ranked readings, crisis
+ * Walk the readings (for --test and train; their value lies in a session with
+ * no encoder, where the right reading is often second or third): :next and
+ * :prev show the reply for the next or the previous reading of the LAST turn: the cascade's ranked readings, crisis
  * never one of them. A crisis turn has no other readings. Each step prints
  * the reading's intent, probability and step, then "ELIZA: <reply>", and
  * makes the reply again, from the state before the turn (THE REPLY RULE: the

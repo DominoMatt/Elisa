@@ -323,14 +323,13 @@ refer to (or that there is none). Turn numbers are counted over the whole sessio
 
 ### Walk the readings: `:next` and `:prev`
 
-*What they are for.* They browse a model's ranked readings, and that matters most when
-the model is weak or has no encoder: a small classifier spreads its probability over
-several intents, and the right one is often second or third. With the three encoders
-the second reading is usually a few percent, and a close second already raises the
-"DO YOU MEAN X, OR Y?" dialog, so here they are mostly a way to look and to demo. To
-pick the best answer and save it, use `:wrong`. They are a tool for the person testing or
-training, so like `:wrong` they work only under `--test` and in `probe train`; plain `chat`
-does not list them and answers them with a short message.
+*What they are for.* Their value is in a chat session with NO encoder. A small classifier
+with no encoder spreads its probability over several intents, and the right one is often
+second or third, so stepping through the ranked readings is how you find it. With the three
+encoders the second reading is usually a few percent, and a close second already raises
+the "DO YOU MEAN X, OR Y?" dialog, so here `:next` and `:prev` add little. To pick the
+best answer and save it, use `:wrong`. Like `:wrong` they work only under `--test` and in
+`probe train`; plain `chat` does not list them and answers them with a short message.
 
 `:next` / `:prev` show the reply for the next / previous reading of the LAST turn
 (the cascade's ranked readings; crisis is never one of them): intent, probability,
