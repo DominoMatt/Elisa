@@ -301,6 +301,15 @@ what's best where.
   with confidence and missed. Only these extras are NOT built, and are
   optional: more than two options in the uncertain dialog, a wider
   "uncertain" bar in train, an `aside` entry.
+- **Crisis: do not train for it; the layout already softens false alarms (user,
+  2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
+  0.80 / 0.05), which keeps 16 of 16 real crises on the test set. Flags backed by
+  two or three models still get through ("i broke my leg", "nevermind", "i fell
+  of the couch"), but a flagged turn now shows a casual `(crisis)` reply with the
+  fixed warning under it and goes to `crisis_flags.txt`, so a false alarm is cheap
+  and recall is kept. Any change to the bars must be checked against that
+  recall (16 turns is thin evidence). GATE is about the intent choice and leaves
+  crisis outside it.
 - **`:wrong` has an `i` / `ignore` entry (user, 2026-12-17).** It marks the turn
   `-` + note `ignored` (crisis file: `; ignored` on the evidence); `probe label`
   skips it, and GATE/training must skip it too (nothing reads the logs yet). The
