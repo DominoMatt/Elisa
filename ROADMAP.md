@@ -248,6 +248,26 @@ what's best where.
   Why: the `ELIZA:` line could say "reply 1 of 4" while the MiniLM column
   beside it showed reply 2 of 4. `:next`, `:prev`, asks and `:wrong` use the
   same one conversation. GATE and FRANKENSTEIN build on this design.
+- **Some training-session turns are addressed to a third party (user note,
+  2026-12-17; an observation, not a decision).** When a person tests or
+  trains with `probe chat --test` or `probe train` while someone or
+  something else is part of the conversation (a developer, or an AI agent
+  that will read the transcript), a typed turn may be aimed at THAT party,
+  not at ELIZA. Sometimes it may truly be meant for them; not always, and
+  the program cannot tell. Example, session 2026-12-17
+  (`logs/doctor/session_2026-12-17_071300.txt`): "that last fix Claude did
+  made this much more readable", "Claude... I know that you did not.", "no
+  i'm talk to an AI agent that will read this talk.", "i think that worker
+  did good fixing this for us". Such lines also carry meta-talk about the
+  program itself ("the possible crisis system entry"), and a later turn can
+  correct an earlier one: "get this is working good here" was a typo for
+  "great", fixed by the next turns. Why it matters: these lines land in
+  `user_test.txt` and `crisis_flags.txt` like any other, so the review by
+  `probe label` should treat them with care: a line meant for someone else
+  has no true ELIZA intent, a typo is not a real model miss, and neither
+  should lower the scores or become training data unread. Read the next
+  turns before labelling. Possible ideas, undecided: an `aside` label (or
+  skip) for review, and keeping labelled asides out of test scoring.
 
 ### 9. GATE/: the learned gate
 
