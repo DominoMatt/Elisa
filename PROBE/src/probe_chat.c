@@ -955,8 +955,15 @@ static int column_has_offerable_answer(const Probe *probe, const ProbeColumn *co
         && (size_t)column->intent_index < probe->table.count;
 }
 
-/* The distinct answers of the turn's block, for :wrong: one per intent, the columns that gave it named. Crisis is
- * never one of them. */
+/* The text a column answered with, "" when it has none. */
+static const char *column_reply_text(const ProbeColumn *column)
+{
+    return column->has_reply ? column->reply.text : "";
+}
+
+/* The distinct answers of the turn's block, for :wrong: one per intent AND reply text, the columns that gave it
+ * named (ELIZA 1966 answers in its own words, so it joins a model's answer only when the text is the same). Crisis
+ * is never one of them. */
 static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *result)
 {
     size_t position;
@@ -972,7 +979,10 @@ static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *
             continue;
         }
         for (answer_index = 0; answer_index < session->shown_answer_count; answer_index++) {
-            if (session->shown_answers[answer_index].intent_index == column->intent_index) {
+            const ShownAnswer *listed = &session->shown_answers[answer_index];
+
+            if (listed->intent_index == column->intent_index
+                && strcmp(listed->reply, column_reply_text(column)) == 0) {
                 already_listed = 1;
             }
         }
@@ -999,7 +1009,8 @@ static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *
         for (answer_index = 0; answer_index < session->shown_answer_count; answer_index++) {
             ShownAnswer *answer = &session->shown_answers[answer_index];
 
-            if (answer->intent_index != column->intent_index) {
+            if (answer->intent_index != column->intent_index
+                || strcmp(answer->reply, column_reply_text(column)) != 0) {
                 continue;
             }
             if (answer->who[0] != '\0') {
