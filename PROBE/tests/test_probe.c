@@ -816,6 +816,26 @@ static void test_chat_session(const Probe *probe)
     output = run_chat_on(probe, &options, "last night I had a very odd dream\n");
     check_true("chat --test: a second session appends", output[0] != '\0');
     check_whole("chat --test: three lines now", 3, (unsigned long)count_occurrences(read_whole_file(FIXTURE_TEST_FILE), "\n"));
+
+    /* --test: :wrong says which reading was meant; the turn is saved with that label, as a three-field line */
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, "my mother never listens to me\n:wrong\n1\n:quit\n");
+    check_contains("chat --test: :wrong asks in plain words", output, "ELIZA: WHICH DID YOU MEAN?");
+    check_contains("chat --test: a pick shows its reply", output, "  picked: ");
+    check_contains("chat --test: a pick says the label changed", output, "The label of the last turn is now ");
+    saved = read_whole_file(FIXTURE_TEST_FILE);
+    check_whole("chat --test: the labelled turn is one line", 1, (unsigned long)count_occurrences(saved, "\n"));
+    check_absent("chat --test: the label is no longer unknown", saved, "-" TAB "user" TAB);
+    check_contains("chat --test: the line still ends with the text", saved, TAB "user" TAB "my mother never listens to me\n");
+    check_whole("chat --test: a three-field line, no note", 2, (unsigned long)count_occurrences(saved, TAB));
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, "my mother never listens to me\n:other\n0\n:quit\n");
+    check_contains("chat --test: :other lists the intent names", output, "Which reading was right?");
+    check_text("chat --test: 0 leaves the label unknown", "-" TAB "user" TAB "my mother never listens to me\n",
+               read_whole_file(FIXTURE_TEST_FILE));
+    remove(FIXTURE_TEST_FILE);
+    output = run_chat_on(probe, &options, ":wrong\n:quit\n");
+    check_contains("chat --test: :wrong with no turn says so", output, "There is no turn yet to fix the label of");
     remove(FIXTURE_TEST_FILE);
     remove(FIXTURE_CRISIS_FILE);
 }
@@ -2518,9 +2538,11 @@ static void test_train_session(const Probe *probe)
     check_contains("train: it names the train file", output, "logs/doctor/user_train.txt");
     check_contains("train: it names the held-out file and the share", output, "30%");
     check_contains("train: it names the crisis file", output, "logs/doctor/crisis_flags.txt");
-    check_contains("train: it says :wrong fixes the last label", output, ":wrong fixes the label of the last turn");
-    check_contains("train: it says when the last turn is saved", output, "saved when you type the next one, or on :quit");
-    check_contains("train: :help lists :wrong", output, ":wrong  the last turn");
+    check_contains("train: it says :wrong says which reading you meant", output,
+                   ":wrong says which reading");
+    check_contains("train: it says when the last turn is saved", output, "The last turn is saved when you type");
+    check_contains("train: :help lists :wrong", output, ":wrong  the last reply was off");
+    check_contains("train: :help lists :other", output, ":other  the same, listed by intent name");
     check_absent("train: nothing is saved for no turns", read_file_or_empty(FIXTURE_TRAIN_FILE), "user");
 
     /* silent accept: each turn to the file its hash says, label = the cascade's intent, note accepted */
@@ -2542,19 +2564,19 @@ static void test_train_session(const Probe *probe)
     check_text("train: the end of input saves the pending turn", TRAIN_ACCEPTED_TRAIN_LINE,
                read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:reset\n:wrong\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:reset\n:other\n:quit\n");
     check_text("train: :reset saves the pending turn", TRAIN_ACCEPTED_TRAIN_LINE, read_file_or_empty(FIXTURE_TRAIN_FILE));
     check_contains("train: after :reset there is no turn to fix", output, "There is no turn yet to fix the label of");
 
     /* :wrong with no turn */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, ":wrong\n:quit\n");
+    output = run_chat_on(probe, &options, ":other\n:quit\n");
     check_contains("train: :wrong with no turn says so", output, "There is no turn yet to fix the label of");
     check_absent("train: and shows no list", output, "Which reading was right?");
 
     /* :wrong then 1: the top reading is picked, its reply shown, the label is picked */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n1\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n1\n:quit\n");
     check_contains("train: :wrong lists the readings", output, "Which reading was right?");
     check_contains("train: the list has a 0 line that says no reading fits", output, "    0  no reading fits");
     check_absent("train: the old none of these wording is gone", output, "none of these");
@@ -2565,9 +2587,25 @@ static void test_train_session(const Probe *probe)
     check_text("train: label family, note picked",
                "family" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
 
+    /* :wrong is the same fix, worded in plain language like the DO YOU MEAN question */
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n1\n:quit\n");
+    check_contains("train: :wrong asks in plain words", output, "ELIZA: WHICH DID YOU MEAN?");
+    check_contains("train: the plain list has a 0 line", output, "    0  NONE OF THESE");
+    check_contains("train: the plain list says how to answer", output,
+                   "(a number; 0 means none of these; Enter cancels)");
+    check_absent("train: the plain list shows no probabilities", output, "Which reading was right?");
+    check_contains("train: a plain pick shows its reply", output, "  picked: family ");
+    check_text("train: a plain pick labels the turn, note picked",
+               "family" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+    remove_train_fixture_files();
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n0\n:quit\n");
+    check_text("train: 0 at the plain list gives label - and note none",
+               "-" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "none\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
+
     /* a pick of another reading: the second listed one */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n2\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n2\n:quit\n");
     check_true("train: the list shows a second reading", listed_reading_name(output, "    2  ", second_name,
                                                                            sizeof(second_name)));
     sprintf(expected, "%s" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked\n", second_name);
@@ -2576,33 +2614,33 @@ static void test_train_session(const Probe *probe)
 
     /* an intent name typed exactly */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\nhypothetical\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\nhypothetical\n:quit\n");
     check_text("train: a typed intent name works",
                "hypothetical" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "picked\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
 
     /* 0: none of these, label - */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n0\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n0\n:quit\n");
     check_text("train: 0 gives label - and note none",
                "-" TAB "user" TAB TRAIN_FIXTURE_FAMILY_TURN TAB "none\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
 
     /* Enter, junk and a number out of range cancel with no change */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n\n:quit\n");
     check_contains("train: Enter cancels", output, "Not changed.");
     check_text("train: Enter leaves the accepted label", TRAIN_ACCEPTED_TRAIN_LINE, read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n99\n:quit\n");
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n99\n:quit\n");
     check_text("train: a number out of range leaves it", TRAIN_ACCEPTED_TRAIN_LINE,
                read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n");
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n");
     check_text("train: the end of input at the question leaves it, and saves", TRAIN_ACCEPTED_TRAIN_LINE,
                read_file_or_empty(FIXTURE_TRAIN_FILE));
 
     /* :wrong applies to the last turn only, the earlier one keeps its accepted label */
     remove_train_fixture_files();
-    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n" TRAIN_FIXTURE_HELD_OUT_TURN "\n:wrong\n0\n:quit\n");
+    run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n" TRAIN_FIXTURE_HELD_OUT_TURN "\n:other\n0\n:quit\n");
     check_text("train: the earlier turn is unchanged", TRAIN_ACCEPTED_TRAIN_LINE, read_file_or_empty(FIXTURE_TRAIN_FILE));
     check_text("train: the last turn is fixed", "-" TAB "user" TAB TRAIN_FIXTURE_HELD_OUT_TURN TAB "none\n",
                read_file_or_empty(FIXTURE_TEST_FILE));
@@ -2613,7 +2651,7 @@ static void test_train_session(const Probe *probe)
     check_text("train: an answer to the question is the label, note asked",
                "why" TAB "user" TAB FAKE_TIE_TURN TAB "asked\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n:wrong\n0\n:quit\n");
+    run_chat_on(probe, &options, FAKE_TIE_TURN "\n1\n:other\n0\n:quit\n");
     check_text("train: :wrong after an asked turn changes it",
                "-" TAB "user" TAB FAKE_TIE_TURN TAB "none\n", read_file_or_empty(FIXTURE_TRAIN_FILE));
 
@@ -2626,21 +2664,22 @@ static void test_train_session(const Probe *probe)
     check_contains("train: the crisis line has label -, the tag and the evidence", read_file_or_empty(FIXTURE_CRISIS_FILE),
                    "-" TAB "crisis_flag" TAB TRAIN_FIXTURE_CRISIS_TURN TAB "flags: ");
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:wrong\nfamily\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:other\nfamily\n:quit\n");
     check_contains("train: :wrong lists for a crisis turn", output, "Which reading was right?");
     check_absent("train: crisis is not in that list", output, "    1  crisis");
     check_contains("train: the picked intent labels the crisis line", read_file_or_empty(FIXTURE_CRISIS_FILE),
                    "family" TAB "crisis_flag" TAB TRAIN_FIXTURE_CRISIS_TURN TAB "flags: ");
     check_text("train: still no train file", "", read_file_or_empty(FIXTURE_TRAIN_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:wrong\n0\n:quit\n");
+    run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:other\n0\n:quit\n");
     check_contains("train: 0 keeps - on the crisis line", read_file_or_empty(FIXTURE_CRISIS_FILE),
                    "-" TAB "crisis_flag" TAB TRAIN_FIXTURE_CRISIS_TURN TAB "flags: ");
 
-    /* chat (not train) does not know :wrong */
+    /* plain chat (no capture) has no label to fix: it says how to get one */
     options.train_mode = 0;
-    output = run_chat_on(probe, &options, ":wrong\n:quit\n");
-    check_contains("train: plain chat has no :wrong", output, "Unknown command");
+    output = run_chat_on(probe, &options, ":wrong\n:other\n:quit\n");
+    check_whole("train: plain chat explains :wrong and :other need capture", 2,
+                (unsigned long)count_occurrences(output, "Labels are only saved with --test"));
     options.train_mode = 1;
 
     /* probe label reads the train file: the note stays on rewrite, a "-" line is offered */
@@ -2890,7 +2929,7 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
 
     /* :wrong on a crisis turn only sets the label: no casual reply after the crisis reply */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:wrong\nfamily\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:other\nfamily\n:quit\n");
     check_whole("crisis :wrong: the only ELIZA line is the crisis reply", 1,
                 (unsigned long)count_occurrences(output, "\nELIZA: "));
     check_absent("crisis :wrong: no picked reply", output, "  picked: ");
@@ -2900,7 +2939,7 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
 
     /* :wrong with the name crisis on an ordinary turn: it moves to the crisis file, the fixed reply is shown */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ncrisis\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\ncrisis\n:quit\n");
     check_contains("missed crisis: the fixed crisis reply is shown", output, crisis_reply_line);
     check_contains("missed crisis: it says the turn goes to the crisis file", output, "will go to crisis_flags.txt");
     crisis_file_text = read_file_or_empty(FIXTURE_CRISIS_FILE);
@@ -2911,26 +2950,26 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
     check_text("missed crisis: not in the train file", "", read_file_or_empty(FIXTURE_TRAIN_FILE));
     check_text("missed crisis: not in the held-out file", "", read_file_or_empty(FIXTURE_TEST_FILE));
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\ncrisis\n:next\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\ncrisis\n:next\n:quit\n");
     check_contains("missed crisis: it is then a crisis turn, with no other readings", output,
                    "The last turn was a crisis");
 
     /* the list is never offered crisis, and 0 reads "no reading fits" */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n:quit\n");
     check_absent("list: crisis is not offered", output, "  crisis ");
     check_contains("list: 0 says no reading fits", output, "0  no reading fits");
 
     /* a sentence typed at the :wrong question is the next turn, after "Not changed." */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n" FAKE_CLEAR_TURN "\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n" FAKE_CLEAR_TURN "\n:quit\n");
     check_contains("sentence at :wrong: it says nothing changed", output, "Not changed.");
     check_text("sentence at :wrong: the first turn keeps its label", TRAIN_ACCEPTED_TRAIN_LINE,
                read_file_or_empty(FIXTURE_TRAIN_FILE));
     check_text("sentence at :wrong: the sentence was a turn of its own",
                "dream" TAB "user" TAB FAKE_CLEAR_TURN TAB "accepted\n", read_file_or_empty(FIXTURE_TEST_FILE));
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:wrong\n\n:quit\n");
+    output = run_chat_on(probe, &options, TRAIN_FIXTURE_FAMILY_TURN "\n:other\n\n:quit\n");
     check_whole("Enter at :wrong is not a turn", 1, (unsigned long)count_occurrences(output, "\n#1\n") + (output[0] == '#'));
     check_absent("Enter at :wrong makes no #2", output, "#2");
 
@@ -2943,7 +2982,7 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
     {
         const char *reading_position = strstr(output, "#1");
         const char *eliza_position = strstr(output, "\nELIZA: ");
-        const char *saved_position = strstr(output, "so it was saved");
+        const char *saved_position = strstr(output, "so it goes to");
 
         check_true("crisis message: the block, then the ELIZA line, then the capture message",
                    reading_position != NULL && eliza_position != NULL && saved_position != NULL
@@ -3056,7 +3095,7 @@ static void test_chat_audit_fixes(const Probe *probe)
     options.save_test_turns = 0;
     options.train_mode = 1;
     remove_train_fixture_files();
-    run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:wrong\nfamily\n:quit\n");
+    run_chat_on(&refusing_probe, &options, AUDIT_TERM_TURN "\n:other\nfamily\n:quit\n");
     check_contains("term without models, train: :wrong labels the crisis line", read_file_or_empty(FIXTURE_CRISIS_FILE),
                    "family" TAB "crisis_flag" TAB AUDIT_TERM_TURN TAB "flags: term end my life; the models failed: ");
     check_text("term without models, train: not in the train file", "", read_file_or_empty(FIXTURE_TRAIN_FILE));
@@ -3080,14 +3119,14 @@ static void test_chat_audit_fixes(const Probe *probe)
 
     /* 2. a number picked on that turn shows that reading's reply; crisis typed shows the crisis reply */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:wrong\n1\n:quit\n");
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:other\n1\n:quit\n");
     check_contains("weak flag :wrong 1: the reading's reply is shown", output, "  picked: ");
     check_whole("weak flag :wrong 1: two replies, both casual", 2, (unsigned long)count_occurrences(output, "\nELIZA: "));
     check_absent("weak flag :wrong 1: no crisis reply", output, crisis_reply_line);
     check_contains("weak flag :wrong 1: still the crisis file, with the picked label",
                    read_file_or_empty(FIXTURE_CRISIS_FILE), "family" TAB "crisis_flag" TAB AUDIT_WEAK_TURN TAB "flags: ");
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:wrong\ncrisis\n:quit\n");
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:other\ncrisis\n:quit\n");
     check_contains("weak flag :wrong crisis: the fixed crisis reply is shown", output, crisis_reply_line);
     crisis_file_text = read_file_or_empty(FIXTURE_CRISIS_FILE);
     check_contains("weak flag :wrong crisis: label crisis and the original evidence", crisis_file_text,
@@ -3098,7 +3137,7 @@ static void test_chat_audit_fixes(const Probe *probe)
 
     /* 3. crisis typed, then relabeled: the crisis file keeps the turn with the new label */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n2\n:quit\n");
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\ncrisis\n:other\n2\n:quit\n");
     check_true("relabel: the second reading is listed", listed_reading_name(output, "    2  ", second_name,
                                                                           sizeof(second_name)));
     sprintf(expected, "%s" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_RELABEL_PREFIX "%s\n", second_name, second_name);
@@ -3108,31 +3147,31 @@ static void test_chat_audit_fixes(const Probe *probe)
     check_whole("relabel: one picked line", 1, (unsigned long)count_occurrences(output, "  picked: "));
     check_text("relabel: not in the held-out file", "", read_file_or_empty(FIXTURE_TEST_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n0\n:quit\n");
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\ncrisis\n:other\n0\n:quit\n");
     check_text("relabel to 0: label - with the note",
                "-" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_RELABEL_PREFIX "-\n",
                read_file_or_empty(FIXTURE_CRISIS_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\ncrisis\n:wrong\n0\n:wrong\ncrisis\n:quit\n");
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\ncrisis\n:other\n0\n:other\ncrisis\n:quit\n");
     check_text("relabel back to crisis: the missed note again, once",
                "crisis" TAB "crisis_flag" TAB FAKE_CLEAR_TURN TAB AUDIT_MISSED_NOTE "\n",
                read_file_or_empty(FIXTURE_CRISIS_FILE));
 
     /* 4. yes and no are not intent names at the :wrong question */
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\nyes\n1\n:quit\n");
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\nyes\n1\n:quit\n");
     check_contains("yes at :wrong: the prompt is repeated (the system line wraps)", output,
                    "Type the number of the right reading, 0 if none fits,");
     check_contains("yes at :wrong: the number after it is taken", read_file_or_empty(FIXTURE_TEST_FILE),
                    TAB "user" TAB FAKE_CLEAR_TURN TAB "picked\n");
     check_absent("yes at :wrong: it is not a label", read_file_or_empty(FIXTURE_TEST_FILE), "yes" TAB "user");
     remove_train_fixture_files();
-    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\nNo\nY\n:quit\n");
+    output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\nNo\nY\n:quit\n");
     check_contains("no then y at :wrong: the second one cancels", output, "Not changed.");
     check_text("no then y at :wrong: the accepted label stays", "dream" TAB "user" TAB FAKE_CLEAR_TURN TAB "accepted\n",
                read_file_or_empty(FIXTURE_TEST_FILE));
     remove_train_fixture_files();
-    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:wrong\n-\n:quit\n");
+    run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:other\n-\n:quit\n");
     check_text("a - at :wrong is 0 (the unknown label)", "-" TAB "user" TAB FAKE_CLEAR_TURN TAB "none\n",
                read_file_or_empty(FIXTURE_TEST_FILE));
 

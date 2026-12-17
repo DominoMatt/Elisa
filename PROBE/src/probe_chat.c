@@ -564,12 +564,19 @@ static int open_session_conversations(const Probe *probe,
     return 1;
 }
 
-static void print_help(FILE *output, int train_mode)
+/* 1 when the session saves turns (--test or training). */
+static int session_captures_turns(const ChatSession *session)
+{
+    return session->options->save_test_turns || session->options->train_mode;
+}
+
+static void print_help(FILE *output, int capture_is_on)
 {
     fprintf(output, "[system] Type a turn and press Enter. One conversation: the model columns are previews.\n");
     fprintf(output, "         :next / :prev  the reply for the next / previous reading of the last turn\n");
-    if (train_mode) {
-        fprintf(output, "         :wrong  the last turn was answered wrongly: pick the right reading (its label is fixed)\n");
+    if (capture_is_on) {
+        fprintf(output, "         :wrong  the last reply was off: say which reading you meant (this sets the turn's label)\n");
+        fprintf(output, "         :other  the same, listed by intent name and probability (or type an intent name)\n");
         fprintf(output, "         The last turn is saved when you type the next one, or on :reset / :quit.\n");
     }
     fprintf(output, "         :reset  start a fresh conversation     :help  this text     :quit  leave (or end of input)\n");
@@ -665,7 +672,9 @@ static void build_pending_evidence(const ChatSession *session, char *out, size_t
     append_text(out, out_size, session->pending_label);
 }
 
-/* Writes the pending turn (training mode) to the file its kind belongs to. */
+/* Writes the pending turn to the file its kind belongs to: crisis_flags.txt for a crisis turn; in training mode the
+ * held-out or the train file, with the note of how its label was got; with --test always the test file, as a plain
+ * three-field line. */
 static void flush_pending_turn(ChatSession *session)
 {
     char error_text[PROBE_ERROR_TEXT_SIZE];
@@ -683,9 +692,15 @@ static void flush_pending_turn(ChatSession *session)
                                                     session->pending_text, evidence, error_text,
                                                     sizeof(error_text));
     } else {
-        path = probe_chat_text_is_held_out(session->pending_text) ? session->test_file_path : session->train_file_path;
-        saved = probe_chat_save_noted_turn(path, session->pending_label, session->pending_text,
-                                           session->pending_note, error_text, sizeof(error_text));
+        if (session->options->train_mode) {
+            path = probe_chat_text_is_held_out(session->pending_text) ? session->test_file_path
+                                                                      : session->train_file_path;
+            saved = probe_chat_save_noted_turn(path, session->pending_label, session->pending_text,
+                                               session->pending_note, error_text, sizeof(error_text));
+        } else {
+            saved = probe_chat_save_labeled_test_turn(session->test_file_path, session->pending_label,
+                                                      session->pending_text, error_text, sizeof(error_text));
+        }
     }
     if (!saved) {
         report_print_system_message(session->output, error_text);
@@ -693,8 +708,8 @@ static void flush_pending_turn(ChatSession *session)
     }
 }
 
-/* Training mode: keeps the turn in memory until the next turn (or :reset, :quit, the end of input). */
-static void hold_turn_for_training(ChatSession *session, const char *text, const char *label, const char *note,
+/* Keeps the turn in memory until the next turn (or :reset, :quit, the end of input), so :wrong can still label it. */
+static void hold_turn_for_capture(ChatSession *session, const char *text, const char *label, const char *note,
                                    const ProbeTurnResult *result)
 {
     session->has_pending = 1;
@@ -707,9 +722,11 @@ static void hold_turn_for_training(ChatSession *session, const char *text, const
         session->pending_note = CHAT_NOTE_NONE;
         probe_chat_crisis_evidence(session->probe, result, session->pending_evidence,
                                    sizeof(session->pending_evidence));
-        report_print_system_message(session->output,
-                                    "This turn was flagged as a crisis, so it goes to crisis_flags.txt for review, "
-                                    "not to the training files. Type :wrong to give it a label.");
+        report_print_system_message(session->output, session->options->train_mode
+                                        ? "This turn was flagged as a crisis, so it goes to crisis_flags.txt for "
+                                          "review, not to the training files. Type :wrong to give it a label."
+                                        : "This turn was flagged as a crisis, so it goes to crisis_flags.txt for "
+                                          "review, not to the test file. Type :wrong to give it a label.");
         fprintf(session->output, "\n");
         return;
     }
@@ -720,37 +737,14 @@ static void hold_turn_for_training(ChatSession *session, const char *text, const
 /* Saves the turn when capture is on. A turn any column flagged as crisis goes
  * to crisis_flags.txt with its evidence (never to user_test.txt); any other turn goes
  * to user_test.txt. The label is "-" or the intent the person picked when asked.
- * In training mode the turn is only held, see hold_turn_for_training. */
+ * The turn is only held until the next turn, see hold_turn_for_capture. */
 static void capture_turn(ChatSession *session, const char *text, const char *label, const char *note,
                          const ProbeTurnResult *result)
 {
-    char error_text[PROBE_ERROR_TEXT_SIZE];
-    char evidence[CHAT_EVIDENCE_SIZE];
-    FILE *output = session->output;
-
-    if (session->options->train_mode) {
-        hold_turn_for_training(session, text, label, note, result);
+    if (!session_captures_turns(session)) {
         return;
     }
-    if (!session->options->save_test_turns) {
-        return;
-    }
-    if (probe_chat_turn_flags_crisis(result)) {
-        probe_chat_crisis_evidence(session->probe, result, evidence, sizeof(evidence));
-        if (!probe_chat_save_crisis_flag(session->crisis_file_path, text, evidence, error_text, sizeof(error_text))) {
-            report_print_system_message(output, error_text);
-        } else {
-            report_print_system_message(output,
-                                        "This turn was flagged as a crisis, so it was saved to crisis_flags.txt for review, "
-                                        "not to the test file (probe label works on that file).");
-        }
-        fprintf(output, "\n");
-        return;
-    }
-    if (!probe_chat_save_labeled_test_turn(session->test_file_path, label, text, error_text, sizeof(error_text))) {
-        report_print_system_message(output, error_text);
-        fprintf(output, "\n");
-    }
+    hold_turn_for_capture(session, text, label, note, result);
 }
 
 /* The short crisis note of the quiet line: only when a model's flag was involved. */
@@ -1119,36 +1113,26 @@ static void remember_crisis_only_turn(ChatSession *session, const char *text)
     session->wrong_count = 0;
 }
 
-/* Saves a turn the models could not analyse but the term net flagged: it goes to crisis_flags.txt with capture on. */
+/* Holds a turn the models could not analyse but the term net flagged: it goes to crisis_flags.txt with capture on. */
 static void capture_crisis_term_turn(ChatSession *session, const char *text, const char *evidence)
 {
-    char error_text[PROBE_ERROR_TEXT_SIZE];
     FILE *output = session->output;
 
-    if (session->options->train_mode) {
-        session->has_pending = 1;
-        strcpy(session->pending_text, text);
-        session->pending_is_crisis_flag = 1;
-        session->pending_person_marked_crisis = 0;
-        strcpy(session->pending_label, CHAT_TEST_LABEL);
-        session->pending_note = CHAT_NOTE_NONE;
-        strcpy(session->pending_evidence, evidence);
-        report_print_system_message(output,
-                                    "This turn was flagged as a crisis, so it goes to crisis_flags.txt for review, "
-                                    "not to the training files. Type :wrong to give it a label.");
-        fprintf(output, "\n");
+    if (!session_captures_turns(session)) {
         return;
     }
-    if (!session->options->save_test_turns) {
-        return;
-    }
-    if (!probe_chat_save_crisis_flag(session->crisis_file_path, text, evidence, error_text, sizeof(error_text))) {
-        report_print_system_message(output, error_text);
-    } else {
-        report_print_system_message(output,
-                                    "This turn was flagged as a crisis, so it was saved to crisis_flags.txt for review, "
-                                    "not to the test file (probe label works on that file).");
-    }
+    session->has_pending = 1;
+    strcpy(session->pending_text, text);
+    session->pending_is_crisis_flag = 1;
+    session->pending_person_marked_crisis = 0;
+    strcpy(session->pending_label, CHAT_TEST_LABEL);
+    session->pending_note = CHAT_NOTE_NONE;
+    strcpy(session->pending_evidence, evidence);
+    report_print_system_message(output, session->options->train_mode
+                                    ? "This turn was flagged as a crisis, so it goes to crisis_flags.txt for review, "
+                                      "not to the training files. Type :wrong to give it a label."
+                                    : "This turn was flagged as a crisis, so it goes to crisis_flags.txt for review, "
+                                      "not to the test file. Type :wrong to give it a label.");
     fprintf(output, "\n");
 }
 
@@ -1323,11 +1307,48 @@ static void open_session_transcript(ChatSession *session, FILE *screen, char *tr
 #define WRONG_NO_PICK (-1)
 #define WRONG_UNKNOWN_PROBABILITY (-1.0)
 
-static void print_wrong_list(const ChatSession *session)
+/* How the list of readings is worded: :wrong asks in ELIZA's plain words (the phrases of data/clarify.txt, as the
+ * DO YOU MEAN question does), :other lists the intent names with their probabilities. */
+typedef enum {
+    WRONG_LIST_PLAIN,
+    WRONG_LIST_NAMES
+} WrongListStyle;
+
+#define WRONG_PLAIN_QUESTION "WHICH DID YOU MEAN?"
+
+/* The words of one reading in the plain list: its clarify phrase, or its intent name when it has none. */
+static const char *plain_words_of_reading(const ChatSession *session, const RouterChoice *reading)
+{
+    if (reading->class_index < session->clarify.count && session->clarify.has_phrase[reading->class_index]) {
+        return session->clarify.phrases[reading->class_index];
+    }
+    return reading->name;
+}
+
+static void print_plain_wrong_list(const ChatSession *session)
 {
     FILE *output = session->output;
     size_t position;
 
+    print_eliza_line(output, WRONG_PLAIN_QUESTION);
+    for (position = 0; position < session->wrong_count; position++) {
+        const RouterChoice *reading = &session->wrong_choices[position];
+
+        fprintf(output, "    %lu  %s\n", (unsigned long)(position + 1), plain_words_of_reading(session, reading));
+    }
+    fprintf(output, "    %d  NONE OF THESE\n", WRONG_NONE_ANSWER);
+    fprintf(output, "  (a number; %d means none of these; Enter cancels)\n", WRONG_NONE_ANSWER);
+}
+
+static void print_wrong_list(const ChatSession *session, WrongListStyle style)
+{
+    FILE *output = session->output;
+    size_t position;
+
+    if (style == WRONG_LIST_PLAIN) {
+        print_plain_wrong_list(session);
+        return;
+    }
     fprintf(output, "  Which reading was right?\n");
     for (position = 0; position < session->wrong_count; position++) {
         const RouterChoice *reading = &session->wrong_choices[position];
@@ -1483,7 +1504,7 @@ static int answer_is_none(const char *answer)
     return strcmp(answer, "0") == 0 || strcmp(answer, WRONG_UNKNOWN_LABEL_ANSWER) == 0;
 }
 
-static void fix_last_turn_label(ChatSession *session)
+static void fix_last_turn_label(ChatSession *session, WrongListStyle style)
 {
     int number;
     int intent_index;
@@ -1493,7 +1514,7 @@ static void fix_last_turn_label(ChatSession *session)
         report_print_system_message(session->output, "There is no turn yet to fix the label of.");
         return;
     }
-    print_wrong_list(session);
+    print_wrong_list(session, style);
     for (;;) {
         if (!read_session_line(session)) {
             return;
@@ -1552,7 +1573,7 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
         return 1;
     }
     if (strcmp(line, CHAT_COMMAND_HELP) == 0) {
-        print_help(session->output, session->options->train_mode);
+        print_help(session->output, session_captures_turns(session));
         return 1;
     }
     if (strcmp(line, CHAT_COMMAND_NEXT) == 0) {
@@ -1563,8 +1584,14 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
         walk_readings(session, -1);
         return 1;
     }
-    if (session->options->train_mode && strcmp(line, CHAT_COMMAND_WRONG) == 0) {
-        fix_last_turn_label(session);
+    if (strcmp(line, CHAT_COMMAND_WRONG) == 0 || strcmp(line, CHAT_COMMAND_OTHER) == 0) {
+        if (!session_captures_turns(session)) {
+            report_print_system_message(session->output,
+                                        "Labels are only saved with --test, or in probe train: start one of those "
+                                        "to use this command.");
+            return 1;
+        }
+        fix_last_turn_label(session, strcmp(line, CHAT_COMMAND_WRONG) == 0 ? WRONG_LIST_PLAIN : WRONG_LIST_NAMES);
         return 1;
     }
     if (strcmp(line, CHAT_COMMAND_RESET) == 0) {
@@ -1634,9 +1661,9 @@ int probe_chat_run(const Probe *probe,
     }
     if (options->train_mode) {
         sprintf(message, "Training capture is on: every turn is saved with a label (the cascade's intent, unless you "
-                         "fix it with :wrong). %d%% of the turns, chosen by a fixed hash of the text, are held out "
+                         "fix it with :wrong, or :other for the intent names). %d%% of the turns, chosen by a fixed hash of the text, are held out "
                          "to %.400s (never trained on); the others go to %.400s. A turn flagged as a crisis goes to "
-                         "%.400s, with the evidence, for review. :wrong fixes the label of the last turn. "
+                         "%.400s, with the evidence, for review. :wrong says which reading you meant for the last turn. "
                          "The last turn is saved when you type the next one, or on :quit.",
                 CHAT_TRAIN_HELD_OUT_PERCENT, session.test_file_path, session.train_file_path,
                 session.crisis_file_path);
@@ -1654,7 +1681,8 @@ int probe_chat_run(const Probe *probe,
         fprintf(session.output, "\n");
     } else if (options->save_test_turns) {
         sprintf(message, "Test capture is on: the turns you type are saved to %.500s as your held-out test turns "
-                         "(label unknown yet, or the intent you pick when asked; run probe label on it). "
+                         "(label unknown yet, or the intent you pick when asked or with :wrong; run probe label on it). "
+                         "The last turn is saved when you type the next one, or on :quit. "
                          "A turn flagged as a crisis is not saved there: it goes to %.500s, with the evidence, for review.",
                 session.test_file_path, session.crisis_file_path);
         report_print_system_message(session.output, message);
@@ -1674,7 +1702,7 @@ int probe_chat_run(const Probe *probe,
         fprintf(session.output, "\n");
     }
     if (options->show_prompt) {
-        print_help(session.output, options->train_mode);
+        print_help(session.output, capture_is_on);
     }
     while (!leave) {
         if (!session.line_is_ready) {

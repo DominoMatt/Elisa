@@ -200,7 +200,8 @@ static void print_usage(const char *program_name)
     printf("          :next and :prev walk the other readings of the last turn. :quit, :reset, :help. Run it, like every\n");
     printf("          command that may load a model, as: flock ../.model.lock %s chat\n", program_name);
     printf("  train   the DOCTOR training mode: chat (same screen, cascade and commands) that saves every turn with a label, the\n"
-           "          cascade's intent, unless you type :wrong after it and pick the right reading (0: unknown).\n");
+           "          cascade's intent, unless you type :wrong after it and pick the reading you meant (0: unknown); :other is the\n"
+           "          same with the intent names. Both also work with chat --test.\n");
     printf("          %d%% of the turns, by a fixed hash of the text, are held out to logs/SCRIPT/user_test.txt; the rest go to\n"
            "          logs/SCRIPT/user_train.txt; crisis-flagged turns go to crisis_flags.txt.\n", CHAT_TRAIN_HELD_OUT_PERCENT);
     printf("          The last turn is saved when the next is typed or on :quit. Not used by %s heads yet.\n"

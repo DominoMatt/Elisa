@@ -102,7 +102,11 @@
  * to LOGS/SCRIPT/user_train.txt. A turn any column flags as crisis goes to
  * crisis_flags.txt as under --test (label "-", the evidence as the note).
  *
- * :wrong fixes the label of the LAST turn: it lists the cascade's ranked
+ * :wrong and :other fix the label of the LAST turn (both also work under --test,
+ * where the turn is then held until the next turn, :reset or :quit, and written as a
+ * plain three-field line with the label). :wrong words the list in plain language
+ * (the phrases of data/clarify.txt, as DO YOU MEAN does); :other lists the intent
+ * names with probabilities. The list holds the cascade's ranked
  * readings (crisis never among them) numbered, then "0  no reading fits", and
  * reads one answer: a number picks that reading (its reply is shown, the label
  * becomes that intent), 0 sets the label to "-", an intent name typed exactly
@@ -138,7 +142,8 @@
 #define CHAT_COMMAND_HELP ":help"
 #define CHAT_COMMAND_NEXT ":next"
 #define CHAT_COMMAND_PREV ":prev"
-#define CHAT_COMMAND_WRONG ":wrong"
+#define CHAT_COMMAND_WRONG ":wrong"   /* which reading did you mean: plain-language list */
+#define CHAT_COMMAND_OTHER ":other"   /* the same fix, listed by intent name and probability */
 #define CHAT_TRAIN_FILE_NAME "user_train.txt"
 #define CHAT_TRAIN_HELD_OUT_PERCENT 30
 #define CHAT_WRONG_SHOWN_READINGS 5

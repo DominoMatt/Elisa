@@ -164,8 +164,9 @@ fixed crisis reply.
   loads nothing (step 3 may load DistilBERT alone, for a word vector not yet in the
   word cache). The session needs the lock for its whole length, so run it as
   `flock ../.model.lock ./probe chat`; other model commands wait until you leave.
-- Commands at the prompt: `:quit` (or end of input), `:reset`, `:next`, `:prev`, `:help`. Other lines
-  starting with `:` are reported, never answered as turns.
+- Commands at the prompt: `:quit` (or end of input), `:reset`, `:next`, `:prev`, `:help`, and with
+  `--test` or in `probe train` also `:wrong` and `:other` (see "`:wrong` and `:other`" below). Other
+  lines starting with `:` are reported, never answered as turns.
 - Input is read line by line, so it also works piped (`printf 'turn\n:quit\n' |
   flock ../.model.lock ./probe chat`). The `> ` prompt and the help line appear only
   when standard input is a terminal (detected with `isatty` on POSIX systems; on any
@@ -333,12 +334,36 @@ of turns asked on train CV, about 1% on the test set (4 of 443 turns), 79% of
 asked pairs holding a right label on train CV (2 of 4 on test); run `./probe asktune` for
 the whole table.
 
+### `:wrong` and `:other`: say which reading you meant
+
+With `--test` and in `probe train`, `:wrong` says which reading of the LAST turn you
+meant, in the plain words of the DO YOU MEAN question (the phrases of `data/clarify.txt`;
+the intent name when a reading has none):
+
+    ELIZA: WHICH DID YOU MEAN?
+        1  THE WAY I TALK TO YOU
+        2  SOMETHING YOU BELIEVE
+        0  NONE OF THESE
+      (a number; 0 means none of these; Enter cancels)
+
+A number picks that reading: its reply is shown (as `:next` does) and the turn's label
+becomes that intent. `0` sets the label to `-` (unknown, to fix later with `probe
+label`), Enter cancels, and a sentence is the next turn. `:other` is the same fix with
+the intent names and probabilities (`1  about_eliza 31.7%`), and an intent name can be
+typed at it. Neither changes the others: `:next` and `:prev` only look and save nothing.
+Under `--test` the turn is written to `user_test.txt` as a plain three-field line with the
+label; in `probe train` it is written to the train or held-out file with the note
+`picked`. In plain `chat` (no capture) both say that labels are only saved with `--test`
+or in `probe train`. Before 2026-12-17 `:wrong` was the intent-name list and worked only
+in `probe train`; that list is now `:other`.
+
 ### --test: your own held-out test turns
 
 With `--test`, a `[system]` line at the start says where the turns are saved, and
 each turn you type is appended to `logs/NAME/user_test.txt` (one folder per script
 NAME, made when needed; `logs/` is git-ignored) in the batch-file format, label
-still unknown:
+still unknown. The last turn is held until you type the next one (or `:reset`, `:quit`,
+the end of input), so `:wrong` can still give it a label:
 
     -<TAB>user<TAB>my sister borrowed my car again
 
@@ -401,9 +426,9 @@ it refuses (train already does what `--test` does and more). Logs go under `logs
 
 - **Labels only when wrong.** Every turn is accepted silently: its label is the cascade's
   final intent (the intent you picked, when it asked). When the reply was off, type
-  `:wrong` right after the turn. It lists the cascade's ranked readings of that turn, the
-  top 5, numbered with their probability (crisis is never in the list), then `0  no reading
-  fits`, and reads one answer: a number picks that reading (its reply is shown, as
+  `:wrong` right after the turn (or `:other`, the same with the intent names, below). It
+  lists the cascade's ranked readings of that turn, the top 5, numbered (crisis is never in
+  the list), then a "none" line, and reads one answer: a number picks that reading (its reply is shown, as
   `:next` does, and the turn's label becomes that intent), `0` sets the label to `-`
   (unknown, to fix later with `probe label`; it is `0`, not the intent `none`, that says
   no reading fits), an intent name typed exactly also works (the intent `none` is a name

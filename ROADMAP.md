@@ -283,6 +283,15 @@ what's best where.
   rarely that train mode may want a wider "uncertain" bar; a "not meant for
   ELIZA" entry in the list would tie in with the `aside` idea above; crisis
   stays out of the list.
+- **Built 2026-12-17 (user decision): `:wrong` in `--test` and train, the old
+  list is `:other`.** `:next` / `:prev` stay as they are (browse, save
+  nothing). `:wrong` shows the readings in the plain words of the DO YOU MEAN
+  question and records the person's pick as the turn's label; it works under
+  `--test` (the last turn is held until the next turn, so it can be labelled)
+  and in `probe train`. The former `:wrong` (intent names and probabilities,
+  an intent name may be typed) is now `:other`. Not built: the automatic
+  numbered dialog on uncertain turns, a wider "uncertain" bar for train, an
+  `aside` entry.
 
 ### 9. GATE/: the learned gate
 
