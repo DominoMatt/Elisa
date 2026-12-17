@@ -594,7 +594,7 @@ static int session_captures_turns(const ChatSession *session)
 static void print_help(FILE *output, int capture_is_on)
 {
     fprintf(output, "[system] Type a turn and press Enter. One conversation: the model columns are previews.\n");
-    fprintf(output, "         :next / :prev  the reply for the next / previous reading of the last turn\n");
+    fprintf(output, "         :next / :prev  look at the reply for the next / previous reading (for weak models; saves nothing)\n");
     if (capture_is_on) {
         fprintf(output, "         :wrong  the last reply was off: pick the best of the answers above (this sets the turn's label)\n");
         fprintf(output, "         :other  the same, listed by intent name and probability (or type an intent name)\n");
