@@ -131,6 +131,10 @@
 
 #define CHAT_LINE_SIZE 1024
 #define CHAT_DEFAULT_LOGS_DIRECTORY "logs"
+/* --scratch: a throwaway session (a demo, a checklist run). Everything it saves goes under here, apart from the
+ * real logs, and nothing reads it. */
+#define CHAT_SCRATCH_FOLDER_NAME "scratch"
+#define CHAT_SCRATCH_LOGS_DIRECTORY CHAT_DEFAULT_LOGS_DIRECTORY "/" CHAT_SCRATCH_FOLDER_NAME
 #define CHAT_TEST_FILE_NAME "user_test.txt"
 #define CHAT_TEST_LABEL "-"
 #define CHAT_TEST_TAG "user"

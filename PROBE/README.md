@@ -164,6 +164,11 @@ fixed crisis reply.
   loads nothing (step 3 may load DistilBERT alone, for a word vector not yet in the
   word cache). The session needs the lock for its whole length, so run it as
   `flock ../.model.lock ./probe chat`; other model commands wait until you leave.
+- **`--scratch`** (with `chat --test` or `train`) makes it a throwaway session: a demo, a
+  checklist run, a test of the tool. Every file it writes (`user_train.txt`, `user_test.txt`,
+  `crisis_flags.txt`, the session transcript) goes under `logs/scratch/SCRIPT/` instead of
+  `logs/SCRIPT/`. Nothing reads that folder (not `probe label`, not training), and the first
+  screen says `SCRATCH SESSION`. Use it whenever the turns should not count.
 - Commands at the prompt: `:quit` (or end of input), `:reset`, `:next`, `:prev`, `:help`, and with
   `--test` or in `probe train` also `:wrong` and `:other` (see "`:wrong` and `:other`" below). Other
   lines starting with `:` are reported, never answered as turns.

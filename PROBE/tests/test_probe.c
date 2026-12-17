@@ -1896,6 +1896,27 @@ static void test_chat_ask_and_walk(const Probe *probe)
                    "ELIZA: PLEASE ANSWER 1 FOR A WHY QUESTION, OR 2 FOR SOMETHING ELSE ENTIRELY.");
     check_contains("ask: then 1 picks", output, "reading 2 of ");
 
+    /* --scratch: a logs folder named scratch gets a banner line, and the files go under it */
+    {
+        char scratch_logs[PROBE_PATH_SIZE];
+        char scratch_train_path[PROBE_PATH_SIZE];
+        const char *scratch_output;
+
+        sprintf(scratch_logs, "%s/scratch", FIXTURE_LOGS_DIRECTORY);
+        options.save_test_turns = 1;
+        options.logs_directory = scratch_logs;
+        scratch_output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:quit\n");
+        check_contains("scratch: the banner says it is a scratch session", scratch_output, "SCRATCH SESSION");
+        check_true("scratch: the train file path is under the scratch folder",
+                   probe_chat_train_file_path(&options, probe->config.script_name, scratch_train_path,
+                                              sizeof(scratch_train_path))
+                       && strstr(scratch_train_path, "/scratch/") != NULL);
+        options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+        scratch_output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:quit\n");
+        check_absent("scratch: the real logs folder has no scratch banner", scratch_output, "SCRATCH SESSION");
+        options.save_test_turns = 0;
+    }
+
     /* plain chat (no capture): :next and :prev are not offered, and say so */
     output = run_chat_on(probe, &options, FAKE_CLEAR_TURN "\n:next\n:prev\n:help\n");
     check_contains("plain chat: :next says it is for --test or train", output, "only for --test, or probe train");

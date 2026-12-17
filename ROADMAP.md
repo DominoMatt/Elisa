@@ -312,6 +312,11 @@ what's best where.
   second or third; `:wrong` is the data tool). Not exposed in plain
   `chat` (user): like `:wrong`, they work only under `--test` and in `probe train`. Costs nothing; if they go unused for a few sessions, cut them. Check
   what shares their state (`next_index[]`, the dialog) before removing.
+- **`--scratch` for throwaway sessions (user, 2026-12-17).** `probe train --scratch`
+  (and `chat --test --scratch`) saves everything under `logs/scratch/SCRIPT/`, so a
+  demo or checklist run never lands in `user_train.txt`. Prompted by a checklist run
+  whose 10 lines (asides, test chatter, all `accepted`) sat in the training file; they
+  were deleted. GATE and `probe label` must never read `logs/scratch/`.
 - **Crisis: do not train for it; the layout already softens false alarms (user,
   2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
   0.80 / 0.05), which keeps 16 of 16 real crises on the test set. Flags backed by

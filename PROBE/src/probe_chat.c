@@ -91,6 +91,15 @@ int probe_chat_test_file_path(const ProbeChatOptions *options,
            && router_join_path(path, path_size, folder, CHAT_TEST_FILE_NAME);
 }
 
+/* 1 when the logs folder is a scratch one: its last part is "scratch" (logs/scratch). */
+static int logs_directory_is_scratch(const char *logs_directory)
+{
+    const char *last_slash = strrchr(logs_directory, '/');
+    const char *last_part = last_slash == NULL ? logs_directory : last_slash + 1;
+
+    return strcmp(last_part, CHAT_SCRATCH_FOLDER_NAME) == 0;
+}
+
 /* Makes the folder when it is not there yet (one level). */
 static int make_folder(const char *folder, char *error_text, size_t error_text_size)
 {
@@ -1947,6 +1956,12 @@ int probe_chat_run(const Probe *probe,
     }
     if (probe->notice[0] != '\0') {
         report_print_system_message(session.output, probe->notice);
+        fprintf(session.output, "\n");
+    }
+    if (capture_is_on && logs_directory_is_scratch(options->logs_directory)) {
+        report_print_system_message(session.output,
+                                    "SCRATCH SESSION (--scratch): everything is saved under logs/scratch/, apart "
+                                    "from the real logs. Nothing trains on it, and probe label does not read it.");
         fprintf(session.output, "\n");
     }
     if (options->train_mode) {

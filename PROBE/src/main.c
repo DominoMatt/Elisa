@@ -126,6 +126,7 @@ typedef struct {
     int rebuild;                      /* embed: delete the store first */
     int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
     int test_capture;                 /* chat: save the typed turns as held-out test turns */
+    int scratch;                      /* chat, train: save under logs/scratch/ (a throwaway session) */
     int cascade_only;                 /* batch, chat: run only the models the cascade asks */
     int quiet;                        /* chat: only the notice, ELIZA lines, questions and a trace line */
     double threshold;
@@ -152,8 +153,8 @@ static void print_usage(const char *program_name)
     printf("       %s askeval --rule undecided|top|gap|ratio [--value X]\n", program_name);
     printf("       %s crisistune [--epochs N]\n", program_name);
     printf("       %s batch FILE [--script NAME] [--no-standin] [--cascade-only] [--out FILE]\n", program_name);
-    printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--quiet] [--cascade-only]\n", program_name);
-    printf("       %s train [--script NAME] [--no-standin] [--quiet] [--cascade-only]\n", program_name);
+    printf("       %s [chat] [--script NAME] [--no-standin] [--test] [--scratch] [--quiet] [--cascade-only]\n", program_name);
+    printf("       %s train [--script NAME] [--no-standin] [--scratch] [--quiet] [--cascade-only]\n", program_name);
     printf("       %s label FILE [--script NAME]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
@@ -227,6 +228,7 @@ static void print_usage(const char *program_name)
     printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --out FILE         batch: also write the report to FILE\n");
+    printf("  --scratch          chat --test, train: a throwaway session (a demo, a checklist run): everything is saved under\n                     logs/scratch/SCRIPT/ instead of the real logs, and nothing reads it\n");
     printf("  --quiet            chat: show only the notice, the \"ELIZA:\" lines, the questions and a one-line trace\n");
     printf("  --cascade-only     batch, chat: run only the models the cascade asks (MiniLM first, e5 and DistilBERT only when it\n"
            "                     goes on); the others print \"(not run)\". --test then logs crisis only from the models that ran\n");
@@ -384,6 +386,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->no_standin = 1;
         } else if (strcmp(argument, "--test") == 0) {
             options->test_capture = 1;
+        } else if (strcmp(argument, "--scratch") == 0) {
+            options->scratch = 1;
         } else if (strcmp(argument, "--quiet") == 0) {
             options->quiet = 1;
         } else if (strcmp(argument, "--cascade-only") == 0) {
@@ -3839,6 +3843,9 @@ static int command_chat(const Options *options, int train_mode)
     chat_options.use_standin = !options->no_standin;
     chat_options.show_prompt = probe_chat_stdin_is_terminal();
     chat_options.save_test_turns = options->test_capture;
+    if (options->scratch) {
+        chat_options.logs_directory = CHAT_SCRATCH_LOGS_DIRECTORY;
+    }
     chat_options.train_mode = train_mode;
     chat_options.quiet = options->quiet;
     succeeded = probe_chat_run(&probe, &chat_options, stdin, stdout, error_text, sizeof(error_text));
