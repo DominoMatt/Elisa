@@ -317,6 +317,14 @@ what's best where.
   demo or checklist run never lands in `user_train.txt`. Prompted by a checklist run
   whose 10 lines (asides, test chatter, all `accepted`) sat in the training file; they
   were deleted. GATE and `probe label` must never read `logs/scratch/`.
+- **The bar for a REAL problem (user, 2026-12-17): all three encoders agree on
+  something clearly wrong.** Nothing in the cascade sees it (no disagreement, so no
+  ask), and GATE's headroom cannot count it (the oracle needs one model right). When
+  the person then picks ELIZA 1966's answer (`picked:eliza`, or `0` / `none`), that is
+  a fairly good indicator of a real miss, and the one expert that does not share the
+  encoders' blind spots. Idea, not built: count those turns (all columns agree, the
+  person rejected the answer) as the measure of the ceiling no gate over these
+  models can fix; ELIZA 1966 as a fourth expert for GATE.
 - **Crisis: do not train for it; the layout already softens false alarms (user,
   2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
   0.80 / 0.05), which keeps 16 of 16 real crises on the test set. Flags backed by
