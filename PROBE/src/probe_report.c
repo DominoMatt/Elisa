@@ -301,10 +301,10 @@ void report_describe_reply_source(const Probe *probe,
         if (cascade->verdict.term[0] != '\0') {
             describe_term_hit(cascade->verdict.term, piece, sizeof(piece));
             append_to(out, out_size, piece);
-            append_to(out, out_size, "; the fixed crisis reply");
+            append_to(out, out_size, "; the fixed crisis warning follows the reply");
             return;
         }
-        sprintf(piece, "crisis flagged by %s; the fixed crisis reply", probe_model_name(cascade->stop_stage));
+        sprintf(piece, "crisis flagged by %s; the fixed crisis warning follows the reply", probe_model_name(cascade->stop_stage));
         append_to(out, out_size, piece);
         return;
     }

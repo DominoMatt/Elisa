@@ -301,6 +301,19 @@ what's best where.
   with confidence and missed. Only these extras are NOT built, and are
   optional: more than two options in the uncertain dialog, a wider
   "uncertain" bar in train, an `aside` entry.
+- **Crisis answer layout changed (user decision, 2026-12-17; commit after
+  31925f9).** Triggered by a false alarm on "nevermind" (full 988 text, the
+  conversation lost). A cascade-crisis turn in PROBE chat now prints
+  `ELIZA: (crisis) <casual reply>` first (the next most likely reading; ELIZA
+  1966's own reply when every model that ran flagged a crisis), then the
+  fixed crisis text as a `[system]` message. This reverses "Crisis: always
+  and only the one fixed reply" (the text and its guard-file home are
+  unchanged; the :wrong pick of crisis, the crisis file and 0.30 / 0.80 /
+  0.05 rules are unchanged). Order (reply first, warning after) is the user's
+  call "for now"; the concern that a casual line above a real crisis warning
+  may read as dismissive was raised and accepted. Not changed: a crisis term
+  with every model failing still shows the fixed text as the ELIZA line;
+  `probe batch` and the FRANKENSTEIN notes still say "only".
 
 ### 9. GATE/: the learned gate
 
@@ -424,7 +437,10 @@ The mash-up that demos every layer.
   4. Intent reply: slot-free replies per intent, cycled like ELIZA's, in
      `data/guard/replies.txt` (shared) and `data/NAME/replies.txt` (the
      script's, which may restate guard replies in character). Crisis is
-     only ever the guard file's one fixed reply. The 1966 script file is
+     only ever the guard file's one fixed reply (changed 2026-12-17: in PROBE
+     chat a cascade-crisis turn now answers `ELIZA: (crisis) <next most likely
+     reading, or ELIZA 1966 when every model flagged>` and the fixed text
+     follows as a [system] message; the fixed text itself is unchanged). The 1966 script file is
      not changed; the engine copy in ROUTER gets two hooks: "only these
      keywords" and "this word carries this tag for this turn".
   Replies are drafted and reviewed by Claude (user, 2026-12-16). First

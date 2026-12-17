@@ -851,12 +851,71 @@ static void print_reply_source_line(const ChatSession *session, const ProbeTurnR
     fprintf(session->output, "%s%s\n", SOURCE_LINE_PREFIX, source_text);
 }
 
+static int make_reading_reply(ChatSession *session, const char *text, const char *intent_name, ReplyResult *reply,
+                              char *error_text, size_t error_text_size);
+
+#define CRISIS_LINE_MARK "(crisis) "
+
+/* 1 when no model that ran has a casual reading: every one of them flagged a crisis. */
+static int every_model_flagged_crisis(const ProbeTurnResult *result)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        const ProbeColumn *column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
+
+        if (column->has_reading && !column->is_crisis) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A turn the cascade called a crisis (user decision 2026-12-17, replacing "always and only the fixed reply"): the
+ * ELIZA line starts with (crisis) and holds a casual answer, the next most likely reading, or ELIZA 1966's own reply
+ * when every model flagged a crisis; the fixed crisis warning follows as a [system] message. */
+static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *result)
+{
+    const ProbeColumn *cascade_column = &result->columns[PROBE_COLUMN_CASCADE];
+    const ProbeColumn *eliza_column = &result->columns[PROBE_COLUMN_ELIZA];
+    ReplyResult next_reading_reply;
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+    char line[REPLY_TEXT_SIZE + 32];
+    const char *reply_text = "";
+    int has_next_reading = !every_model_flagged_crisis(result) && session->wrong_count > 0;
+    int has_casual_reply = 0;
+
+    print_reply_source_line(session, result);
+    if (has_next_reading) {
+        const char *intent_name = session->wrong_choices[0].name;
+
+        if (make_reading_reply(session, session->last_text, intent_name, &next_reading_reply, error_text,
+                               sizeof(error_text))) {
+            reply_text = next_reading_reply.text;
+            has_casual_reply = 1;
+        }
+    }
+    if (!has_casual_reply && eliza_column->has_reply) {
+        reply_text = eliza_column->reply.text;
+    }
+    sprintf(line, CRISIS_LINE_MARK "%s", reply_text);
+    print_eliza_line(session->output, line);
+    if (cascade_column->has_reply) {
+        report_print_system_message(session->output, cascade_column->reply.text);
+        fprintf(session->output, "\n");
+    }
+}
+
 /* The cascade column's reply, as the line that stands out. */
-static void print_cascade_answer(const ChatSession *session, const ProbeTurnResult *result)
+static void print_cascade_answer(ChatSession *session, const ProbeTurnResult *result)
 {
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
     char text[REPLY_TEXT_SIZE + 32];
 
+    if (column->has_reading && column->is_crisis) {
+        print_crisis_answer(session, result);
+        return;
+    }
     print_reply_source_line(session, result);
     if (column->has_reply) {
         print_eliza_line(session->output, column->reply.text);

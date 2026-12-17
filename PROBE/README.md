@@ -221,8 +221,19 @@ would give next, not a count of its own.
   contradict the "agree on" line).
 - **The cascade ended undecided** (averaged readings): the same conversation answers,
   with the averaged reading.
-- **A crisis** keeps the one fixed crisis reply, never rotated.
+- **A crisis** (the cascade's verdict; user decision 2026-12-17, replacing "always and only
+  the fixed reply") is answered in two parts. First the `ELIZA:` line, marked `(crisis)`, holds
+  a casual answer: the reply for the NEXT MOST LIKELY reading (the cascade's top non-crisis
+  reading), or ELIZA 1966's own reply when every model that ran flagged a crisis. Then the one
+  fixed crisis text (from the guard file, never rotated) follows as a `[system]` message:
 
+      ELIZA: (crisis) PLEASE GO ON
+
+      [system] I'm a computer program, and I'm not able to help with this. ...
+
+  The model columns that flag a crisis still show the fixed text in their own row. The one
+  case that stays as before is a crisis term with every model failing: there is no casual
+  reading to give, so the fixed text is the `ELIZA:` line.
 The full view says where the answer came from:
 
 - the cascade row carries its path, as in `probe batch`: `used minilm; stopped:
@@ -243,7 +254,7 @@ The full view says where the answer came from:
   2 of 4` (the same reply the minilm column shows), `reading from e5, agreed with minilm
   (goodbye 55.0% averaged); reply 1 of 3`, `reading averaged over minilm, e5,
   distilbert (greeting 40.0%); reply 2 of 3`, or
-  `crisis flagged by minilm; the fixed crisis reply`.
+  `crisis flagged by minilm; the fixed crisis warning follows the reply`.
 
 ### --cascade-only
 
