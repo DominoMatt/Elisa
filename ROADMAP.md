@@ -289,9 +289,13 @@ what's best where.
   question and records the person's pick as the turn's label; it works under
   `--test` (the last turn is held until the next turn, so it can be labelled)
   and in `probe train`. The former `:wrong` (intent names and probabilities,
-  an intent name may be typed) is now `:other`. Not built: the automatic
-  numbered dialog on uncertain turns, a wider "uncertain" bar for train, an
-  `aside` entry.
+  an intent name may be typed) is now `:other`. The uncertain-turn dialog
+  itself already existed and is unchanged: when top/second < 1.2 the program
+  asks "DO YOU MEAN X, OR Y?" and the answer is the turn's label (note
+  `asked`); `:wrong` is its manual counterpart, for a turn that was answered
+  with confidence and missed. Only these extras are NOT built, and are
+  optional: more than two options in the uncertain dialog, a wider
+  "uncertain" bar in train, an `aside` entry.
 
 ### 9. GATE/: the learned gate
 
