@@ -768,7 +768,7 @@ static void test_chat_session(const Probe *probe)
     check_whole("chat --test: two crisis turns are reported as saved for review", 2,
                 (unsigned long)count_occurrences(output, "for review, not to"));
     check_contains("chat --test: the crisis file is named at the start", output, "logs/doctor/crisis_flags.txt");
-    check_contains("chat --test: reset says so", output, "Fresh conversations");
+    check_contains("chat --test: reset says so", output, "Fresh conversation");
     check_contains("chat --test: an unknown command says so", output, "Unknown command");
     /* changed: the turn numbers used to restart at #1 after :reset; one session now counts on (#3 is the first turn after it) */
     check_contains("chat --test: numbering goes on after reset", output, "#3\n  eliza");
@@ -1856,7 +1856,7 @@ static void test_chat_ask_and_walk(const Probe *probe)
 
     /* a command after the question is a command, not an answer */
     output = run_chat_on(probe, &options, FAKE_TIE_TURN "\n:help\n");
-    check_contains("ask: a command after the question still runs", output, ":reset  start fresh");
+    check_contains("ask: a command after the question still runs", output, ":reset  start a fresh");
 
     /* a bare yes matches neither option: the question is repeated once, numbered, and 1 then picks */
     output = run_chat_on(probe, &options, FAKE_TIE_TURN "\nyes\n1\n");

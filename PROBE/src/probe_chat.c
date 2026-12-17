@@ -566,13 +566,13 @@ static int open_session_conversations(const Probe *probe,
 
 static void print_help(FILE *output, int train_mode)
 {
-    fprintf(output, "[system] Type a turn and press Enter. Each column keeps its own conversation.\n");
+    fprintf(output, "[system] Type a turn and press Enter. One conversation: the model columns are previews.\n");
     fprintf(output, "         :next / :prev  the reply for the next / previous reading of the last turn\n");
     if (train_mode) {
         fprintf(output, "         :wrong  the last turn was answered wrongly: pick the right reading (its label is fixed)\n");
         fprintf(output, "         The last turn is saved when you type the next one, or on :reset / :quit.\n");
     }
-    fprintf(output, "         :reset  start fresh conversations     :help  this text     :quit  leave (or end of input)\n");
+    fprintf(output, "         :reset  start a fresh conversation     :help  this text     :quit  leave (or end of input)\n");
 }
 
 static void print_eliza_line(FILE *output, const char *text)
@@ -1574,7 +1574,7 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
             *leave = 1;
             return 1;
         }
-        report_print_system_message(session->output, "Fresh conversations: every column starts again.");
+        report_print_system_message(session->output, "Fresh conversation: ELIZA starts again.");
         return 1;
     }
     if (line[0] == ':') {
