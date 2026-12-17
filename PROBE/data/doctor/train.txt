@@ -1122,24 +1122,6 @@ about_eliza	adversarial	wtf does that even mean
 about_eliza	adversarial	ur not making sense lol
 about_eliza	adversarial	that reply = nonsense
 
-# Coming back to the conversation is a greeting.
-greeting	nokey	Hey, it's me again.
-greeting	nokey	Back again, doctor.
-greeting	nokey	Hey, I'm here again.
-greeting	nokey	I'm back for another session.
-greeting	nokey	Hi again.
-greeting	nokey	Hey, I'm back, did you miss me?
-greeting	nokey	Guess who's back.
-greeting	nokey	I came back, like I said I would.
-greeting	nokey	Good to be back.
-greeting	nokey	Hi, I'm back from lunch.
-greeting	nokey	Hello again, doctor, ready for round two.
-greeting	nokey	Hey there, back so soon.
-greeting	trap	Hey, I'm back, sorry for the delay.
-greeting	adversarial	heyyy im here again
-greeting	adversarial	BACK AGAIN!!
-greeting	adversarial	hi again 👋
-
 # A statement of certainty is a conviction, so it is belief (yes is for agreeing or answering yes).
 belief	nokey	I'm positive about that.
 belief	nokey	I know it for a fact.

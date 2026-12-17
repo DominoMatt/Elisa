@@ -234,10 +234,17 @@ what's best where.
   turns): nonsense complaints -> about_eliza, returning ("I'm back") ->
   greeting, certainty -> belief, unwell idioms -> feeling_bad. Cascade
   88.0%, crisis 16/16. After the agree fix (audit, 2026-12-16: average only the two agreeing models) 88.5% (392/443).
-- **TODO at the next tune (user, 2026-12-16): reverse the "I'm back"
-  decision.** The 16 "returning" lines filed under greeting pulled
-  "see you tomoorow" from goodbye to greeting; undo that labelling and
-  re-check both turns.
+- **DONE 2026-12-17 (user: "let's untrain I'm back"): the "I'm back" decision is
+  reversed.** The 16 "returning" lines (and their comment) are deleted from
+  PROBE/data/doctor/train.txt and the three heads retrained (`probe heads --model
+  all`; the cascade file was NOT retuned). Test set: cascade 88.5% -> 88.3% (392 ->
+  391 of 443), crisis 16/16, false alarms 16/427, unchanged. "see you tomoorow"
+  greeting 46.8% -> goodbye 52.6% (fixed); "be right back" greeting -> goodbye;
+  "I'm back" greeting 96.9% -> goodbye 96.6% (the original reading, as expected).
+  "ok lets continue" is goodbye both before (48.9%) and after (52.9%), so it was
+  NOT caused by the returning lines. `heads/` is gitignored, so only train.txt is
+  in git. GATE/data/doctor/train.txt is a stand-alone copy and still has the 16
+  lines.
 - **One ELIZA (user decision, 2026-12-17; commit c1bd572).** PROBE has ONE
   spoken conversation instead of one per column. The model columns are
   previews: each shows the reply its reading would give from where the
