@@ -164,7 +164,7 @@ Turn ELIZA's keywords into intents and route by meaning.
   ROUTER/README.md for numbers). Held-out accuracy: ELIZA 1966 29.1%,
   MiniLM 84.4%, e5 86.2%, DistilBERT 83.7%; the cascade 84.9% with crisis
   rules applied, at 1.28 models per turn. The stand-in reply step was
-  built after this (commit ac3fcd0); ROUTER is done. PROBE's copy has
+  built after this (commit f491d26); ROUTER is done. PROBE's copy has
   since moved ahead (crisis backing rules, 66 more training lines:
   cascade 88.0%, 88.5% after the agree fix), see section 8.
 - **Started 2026-12-15.** 32 intents: 7 guard + 25 DOCTOR. About
@@ -245,7 +245,7 @@ what's best where.
   NOT caused by the returning lines. `heads/` is gitignored, so only train.txt is
   in git. GATE/data/doctor/train.txt is a stand-alone copy and still has the 16
   lines.
-- **One ELIZA (user decision, 2026-12-17; commit c1bd572).** PROBE has ONE
+- **One ELIZA (user decision, 2026-12-17; commit 9c52829).** PROBE has ONE
   spoken conversation instead of one per column. The model columns are
   previews: each shows the reply its reading would give from where the
   conversation stands, then the conversation is put back, so a preview
@@ -455,7 +455,7 @@ what's best where.
   idea (section 9). The label alone only said the intent. Not built: using the
   note in `probe tune` / GATE training.
 - **Crisis answer layout changed (user decision, 2026-12-17; commit after
-  31925f9).** Triggered by a false alarm on "nevermind" (full 988 text, the
+  30fcd19).** Triggered by a false alarm on "nevermind" (full 988 text, the
   conversation lost). A cascade-crisis turn in PROBE chat now prints
   `ELIZA: (crisis) <casual reply>` first (the next most likely reading; ELIZA
   1966's own reply when every model that ran flagged a crisis), then the

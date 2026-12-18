@@ -24,7 +24,7 @@ Options for both commands: `--data DIR`, `--cache DIR`, `--heads DIR`,
 ## What is copied from where
 
 GATE stands alone: every file it uses is a copy, with no path into another
-layer (copied from PROBE at the commit after `4523a8b`; the files are
+layer (copied from PROBE at the commit after `3dadc20`; the files are
 unchanged, so a later `diff` against PROBE shows only real changes).
 
 | In GATE | Copied from |
