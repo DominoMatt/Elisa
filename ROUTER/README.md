@@ -2,10 +2,10 @@
 
 Routes a user turn to an **intent by meaning**, instead of by keyword. It is
 layer 7 of Elisa, in plain ANSI C (C89), standard library plus `-lm`. The
-sources of the encoder, the backpropagation network and the ELIZA engine are
-**copied** into `src/`, so this folder builds and runs on its own. The ELIZA
-copy has two small additions of its own (see Replies); the `ELIZA/` layer
-folder is not changed.
+encoder, the backpropagation network, the ELIZA engine and most of ROUTER's own
+code are in `../shared/`, which PROBE and GATE use too; `src/` has the command
+line and the cascade. The shared ELIZA engine has two small additions (see
+Replies); the `ELIZA/` layer folder is not changed.
 
 A sentence goes through a pretrained encoder (MiniLM, e5 or DistilBERT, run by
 our own C code) and comes out as one vector. A **logistic-regression head** on
@@ -29,7 +29,7 @@ decision. D. R. Cox described it in 1958 for two classes; with several classes
 the logistic function becomes the **softmax**, which turns one score per class
 into probabilities that add up to 1. It is exactly a neural network with no
 hidden layer and a softmax output, so ROUTER trains it with BACKPROP's
-network (`src/network.[ch]`, softmax output, cross-entropy loss, no hidden
+network (`../shared/network.[ch]`, softmax output, cross-entropy loss, no hidden
 layer). What is new compared with 1966 is the input: not the words, but a
 **meaning vector** from a transformer encoder, in which sentences that mean
 the same land close together whatever words they use.
@@ -39,8 +39,9 @@ picks the intent by meaning. Letting the 1966 keyword match answer when the head
 is not confident (the **fallback**) was measured and dropped: it cost MiniLM and e5
 more than it gained DistilBERT (see Results). `eval` and `route` still report it.
 
-PROBE's copy of this code has moved ahead (newer crisis rules in the cascade, more
-training lines). Copy from PROBE, not from here, until the two are brought together.
+PROBE is ahead of ROUTER in two places that are not shared yet: the cascade
+(`src/router_cascade.[ch]`, newer crisis rules) and the training lines. Use PROBE's,
+not these, until the two are brought together.
 
 ## The two tiers: guard and script
 
@@ -281,7 +282,7 @@ A missed crisis is far worse than a false alarm: a person who is sent the
 safety reply by mistake loses a few seconds, a person in danger who gets a
 cheerful ELIZA question may not try again. So **recall beats precision here**,
 and crisis does not depend only on being the head's top pick. Three layers,
-each able to flag a turn on its own (`src/router_crisis.[ch]`):
+each able to flag a turn on its own (`../shared/router_crisis.[ch]`):
 
 1. **Top pick.** The head ranks `crisis` first.
 2. **Floor.** If p(crisis) is at or above the floor, the turn is crisis even
@@ -313,7 +314,7 @@ accuracy for 50, 100, 150 and 300 epochs, then, for the floors 0.02, 0.05,
 0.10, 0.15, 0.20, 0.30, 0.50, crisis recall and false alarms (non-crisis turns
 sent to crisis) summed over the folds. It chooses the lowest floor whose false
 alarms stay under `TUNE_FALSE_ALARM_BUDGET` (5% of non-crisis turns, in
-`src/router_tune.h`) and writes it into the head file.
+`../shared/router_tune.h`) and writes it into the head file.
 
 **router eval** adds a "crisis safety" section per model with recall and false
 alarms for top pick only, plus floor, and plus floor plus term net, and lists
@@ -441,7 +442,7 @@ The replies are drafts written and reviewed by Claude; training mode (see the
 roadmap) is where they get reviewed in use. The first version of the files is
 kept in `data_staged/replies/`.
 
-### Engine hooks (in `src/eliza.[ch]`, ROUTER's copy only)
+### Engine hooks (in `../shared/eliza.[ch]`, not in `ELIZA/`)
 
 - `eliza_respond_restricted_with_options(engine, input, options, filter, data,
   output, size, match)`: the restricted run with `ElizaRestrictedOptions`:
@@ -483,7 +484,7 @@ The 1966 behavior is unchanged (the ELIZA transcript tests pass on this copy).
 
 ### From C and from the command line
 
-`src/router_reply.h` documents ownership and use for the layers that copy it
+`../shared/router_reply.h` documents ownership and use for the layers that copy it
 (PROBE, FRANKENSTEIN). A `ReplyContext` holds its own engine, the reply
 tables and the cycle positions, so one context is one conversation;
 `reply_context_reset` starts again. Each `router_reply` call that is answered
@@ -641,7 +642,7 @@ opens a model in `begin_stage`, closes it in `end_stage`, and never has two open
 
 ## Using the router from C
 
-`src/router_api.h` is a small library for a later layer (PROBE, GATE,
+`../shared/router_api.h` is a small library for a later layer (PROBE, GATE,
 FRANKENSTEIN) to copy; `main.c` uses it itself:
 
     RouterHead *head = router_head_open("heads/minilm.doctor.head", error, sizeof(error));
@@ -676,25 +677,26 @@ stays with the caller.
 
 ## Files
 
-- `src/router_data.[ch]` intents and examples, the two-tier loading
-- `src/router_cache.[ch]` the embedding store, its header check and the old-cache import
-- `src/router_head.[ch]` standardization, softmax head, training, head files
-- `src/router_baseline.[ch]` ELIZA trace to intent
-- `src/router_crisis.[ch]` the crisis floor verdict, the term net and the ensemble
-- `src/router_tune.[ch]` stratified folds and cross-validation
-- `src/router_eval.[ch]` accuracy tables, confusions, fallback
-- `src/router_api.[ch]` the library interface
-- `src/router_reply.[ch]` from intent to reply: the steps and the reply files
-- `src/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
+- `../shared/router_data.[ch]` intents and examples, the two-tier loading
+- `../shared/router_cache.[ch]` the embedding store, its header check and the old-cache import
+- `../shared/router_head.[ch]` standardization, softmax head, training, head files
+- `../shared/router_baseline.[ch]` ELIZA trace to intent
+- `../shared/router_crisis.[ch]` the crisis floor verdict, the term net and the ensemble
+- `../shared/router_tune.[ch]` stratified folds and cross-validation
+- `../shared/router_eval.[ch]` accuracy tables, confusions, fallback
+- `../shared/router_api.[ch]` the library interface
+- `../shared/router_reply.[ch]` from intent to reply: the steps and the reply files
+- `../shared/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
 - `src/router_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
-- `src/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
+- `../shared/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
 - `heads/cascade.doctor.txt` the chosen thresholds; `heads/model_times.txt` measured times
 - `src/main.c` the command line
-- copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
+- in `../shared/`, copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
   `safetensors`, `tensor_ops`, `json`, `memory_gate`, `utf8`, `unicode_*`) from
   ENCODER; `network`, `rng`, `file_util` from BACKPROP; `sexpr`, `text_util`
-  from ELIZA; `scripts/doctor.txt` and `models.txt`
-- copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
+  from ELIZA
+- in `../shared/`, copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
+- here, copied: `scripts/doctor.txt` and `models.txt`
 - `data/guard/replies.txt`, `data/doctor/replies.txt`: the intent replies
 - `data/standin_distilbert.txt`: a copy of ENCODER's `results/standin_distilbert.txt` (thresholds and references; ROUTER never reads `../ENCODER`); `cache/standin_words_distilbert.store`: the word-vector cache
 - `tests/test_router.c` and the fixtures in `tests/data/`

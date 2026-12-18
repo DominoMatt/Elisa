@@ -26,8 +26,11 @@ Applies when you read, label, score or write training data from
 
 ## Standing rules (from the project history)
 
-- Layers are C89, standard library only, and each layer folder is stand alone
-  (copies of helpers, never a path into another layer).
+- Layers are C89, standard library only. Layers 1 to 6 (`ELIZA/` to `ENCODER/`)
+  each stand alone (copies of helpers, never a path into another layer).
+- Layers 7 and up (`ROUTER/`, `PROBE/`, `GATE/`) share one copy of their common
+  code in `shared/`. Never copy a file from there into a layer; change it in
+  `shared/` and run the tests of all three. No path into another layer.
 - One heavy model in memory at a time; run model commands under
   `flock ../.model.lock`.
 - `ROUTER/data_staged/` must never be committed.

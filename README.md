@@ -1,7 +1,8 @@
 # Elisa
 
 A hands-on tour of AI, built in layers from its beginnings. Each technology
-lives in its own folder, is built from scratch, and works on its own; a later
+lives in its own folder and is built from scratch; the first six work entirely on
+their own, and the later ones share some code (`shared/`); a later
 chat app may tie them together to demo each one.
 
 ## Quick start: chat with Elisa from a terminal
@@ -240,6 +241,9 @@ time: heads and cache", "probe chat", "probe train").
 | `ROUTER/`     | Routes a turn to an intent by meaning (encoder + logistic head) instead of keyword; ELIZA 1966 is the baseline  | C89      |
 | `PROBE/`      | The thought probe: runs each turn through ELIZA 1966, MiniLM, e5, DistilBERT and the cascade, one model at a time, with the reply, time and RAM of each | C89      |
 | `GATE/`       | The learned gate (in progress): measures how much a perfect choice between the three models could gain over the cascade (headroom) before a gate is built | C89      |
+
+`shared/` is not a layer: it holds the code that `ROUTER/`, `PROBE/` and `GATE/`
+have in common (see `shared/README.md`).
 
 See each folder's README for how to build and run it.
 

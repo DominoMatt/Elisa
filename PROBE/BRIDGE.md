@@ -34,7 +34,7 @@ modern source. ("stand-in: MUM tagged /FAMILY, cosine 0.81, DistilBERT")
 
 ## As built (ROUTER, 2026-12-16)
 
-`router_reply(context, turn, intent)` in `ROUTER/src/router_reply.[ch]`. The
+`router_reply(context, turn, intent)` in `shared/router_reply.[ch]`. The
 first step that works gives the reply, and the result names the step and a
 detail for the trace:
 
@@ -64,7 +64,7 @@ detail for the trace:
 
 ### Where the hooks live
 
-ROUTER's own copy of the engine (`ROUTER/src/eliza.[ch]`) only. **`ELIZA/`
+The shared copy of the engine (`shared/eliza.[ch]`) only. **`ELIZA/`
 is unchanged, and stays 1966.** This replaces the 2026-12-15 plan to add
 an `ElizaTurnHints` API to `ELIZA/`: layers are self-contained, so each copy
 carries the hooks it needs, and the 1966 layer keeps its transcript tests

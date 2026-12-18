@@ -97,7 +97,9 @@ Consequences for the build:
   which only produce test data.
 - **Layers.** Every layer lives in its own top-level folder, with its own
   Makefile (`make`, `make test`, `make check`, `make clean`) and README.
-  Shared helpers are copied into each layer, not linked.
+  Layers 1 to 6 stand alone: helpers are copied into each, not linked. Layers 7
+  and up share one copy of their common code in `shared/` (changed 2026-12-18,
+  because the copies had drifted apart).
 - **Code style.** Clear, step-by-step code; descriptive names; named
   constants.
 - **Hardware.** An Intel i3-3240 with AVX1 only (no AVX2 or FMA) and about

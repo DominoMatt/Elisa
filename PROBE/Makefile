@@ -1,6 +1,6 @@
 # Probe build. Plain ANSI C (C89), standard library plus -lm.
-# The sources of the encoder, the backpropagation network, the ELIZA engine
-# and the router are copied into src/ so this folder stands on its own.
+# src/ has PROBE's own files and its cascade; the encoder, the network, the
+# ELIZA engine and the rest of the router are in ../shared.
 
 CC ?= gcc
 CFLAGS_COMMON = -std=c89 -pedantic -Wall -Wextra -Werror
@@ -8,27 +8,30 @@ CFLAGS = $(CFLAGS_COMMON) -O2
 CFLAGS_SANITIZED = $(CFLAGS_COMMON) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 LIBRARIES = -lm
 
-ENCODER_SOURCES = src/wordpiece.c src/unicode_tables.c src/unicode_data.c src/utf8.c \
-                  src/json.c src/safetensors.c src/tensor_ops.c src/memory_gate.c \
-                  src/model_config.c src/model_profile.c src/encoder.c src/model_session.c
-ENCODER_HEADERS = src/wordpiece.h src/unicode_tables.h src/unicode_data.h src/utf8.h \
-                  src/json.h src/safetensors.h src/tensor_ops.h src/memory_gate.h \
-                  src/model_config.h src/model_profile.h src/encoder.h src/model_session.h
+# Code that layers 7 and up share (see ../shared/README.md)
+SHARED_DIR = ../shared
 
-NETWORK_SOURCES = src/network.c src/rng.c src/file_util.c
-NETWORK_HEADERS = src/network.h src/rng.h src/file_util.h
+ENCODER_SOURCES = $(SHARED_DIR)/wordpiece.c $(SHARED_DIR)/unicode_tables.c $(SHARED_DIR)/unicode_data.c $(SHARED_DIR)/utf8.c \
+                  $(SHARED_DIR)/json.c $(SHARED_DIR)/safetensors.c $(SHARED_DIR)/tensor_ops.c $(SHARED_DIR)/memory_gate.c \
+                  $(SHARED_DIR)/model_config.c $(SHARED_DIR)/model_profile.c $(SHARED_DIR)/encoder.c $(SHARED_DIR)/model_session.c
+ENCODER_HEADERS = $(SHARED_DIR)/wordpiece.h $(SHARED_DIR)/unicode_tables.h $(SHARED_DIR)/unicode_data.h $(SHARED_DIR)/utf8.h \
+                  $(SHARED_DIR)/json.h $(SHARED_DIR)/safetensors.h $(SHARED_DIR)/tensor_ops.h $(SHARED_DIR)/memory_gate.h \
+                  $(SHARED_DIR)/model_config.h $(SHARED_DIR)/model_profile.h $(SHARED_DIR)/encoder.h $(SHARED_DIR)/model_session.h
 
-ELIZA_SOURCES = src/eliza.c src/eliza_script.c src/sexpr.c src/text_util.c
-ELIZA_HEADERS = src/eliza.h src/eliza_internal.h src/sexpr.h src/text_util.h
+NETWORK_SOURCES = $(SHARED_DIR)/network.c $(SHARED_DIR)/rng.c $(SHARED_DIR)/file_util.c
+NETWORK_HEADERS = $(SHARED_DIR)/network.h $(SHARED_DIR)/rng.h $(SHARED_DIR)/file_util.h
 
-ROUTER_SOURCES = src/router_data.c src/router_cache.c src/router_head.c \
-                 src/router_baseline.c src/router_eval.c src/router_api.c \
-                 src/router_crisis.c src/router_tune.c src/router_reply.c \
-                 src/router_cascade.c src/router_cascade_sim.c src/router_standin.c
-ROUTER_HEADERS = src/router_data.h src/router_cache.h src/router_head.h \
-                 src/router_baseline.h src/router_eval.h src/router_api.h \
-                 src/router_crisis.h src/router_tune.h src/router_reply.h \
-                 src/router_cascade.h src/router_cascade_sim.h src/router_standin.h
+ELIZA_SOURCES = $(SHARED_DIR)/eliza.c $(SHARED_DIR)/eliza_script.c $(SHARED_DIR)/sexpr.c $(SHARED_DIR)/text_util.c
+ELIZA_HEADERS = $(SHARED_DIR)/eliza.h $(SHARED_DIR)/eliza_internal.h $(SHARED_DIR)/sexpr.h $(SHARED_DIR)/text_util.h
+
+ROUTER_SOURCES = $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c \
+                 $(SHARED_DIR)/router_baseline.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/router_api.c \
+                 $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/router_reply.c \
+                 src/router_cascade.c $(SHARED_DIR)/router_cascade_sim.c $(SHARED_DIR)/router_standin.c
+ROUTER_HEADERS = $(SHARED_DIR)/router_data.h $(SHARED_DIR)/router_cache.h $(SHARED_DIR)/router_head.h \
+                 $(SHARED_DIR)/router_baseline.h $(SHARED_DIR)/router_eval.h $(SHARED_DIR)/router_api.h \
+                 $(SHARED_DIR)/router_crisis.h $(SHARED_DIR)/router_tune.h $(SHARED_DIR)/router_reply.h \
+                 src/router_cascade.h $(SHARED_DIR)/router_cascade_sim.h $(SHARED_DIR)/router_standin.h
 
 PROBE_SOURCES = src/probe_batch.c src/probe_summary.c src/probe_core.c src/probe_report.c \
                  src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c src/probe_backing.c src/probe_flow.c
@@ -45,22 +48,22 @@ SANITIZED_TEST_BINARIES = $(BUILD_DIR)/test_router_sanitized $(BUILD_DIR)/test_p
 all: probe
 
 probe: src/main.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
-	$(CC) $(CFLAGS) -Isrc -o $@ src/main.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ src/main.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/test_router: tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR)/test_probe: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR)/test_router_sanitized: tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 # Tests can load a real model, so they run under the shared model lock (one model in
 # memory at a time, across all programs). If a chat or another run holds it, the tests

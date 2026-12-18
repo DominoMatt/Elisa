@@ -24,19 +24,17 @@ make check            # the same under the sanitizers
 Options for both commands: `--data DIR`, `--cache DIR`, `--heads DIR`,
 `--results DIR`, `--profile FILE`, `--cascade FILE`, `--epochs N`.
 
-## What is copied from where
+## What is shared and what is copied
 
-GATE stands alone: every file it uses is a copy, with no path into another
-layer (copied from PROBE at the commit after `3dadc20`; the copies are
-not edited here, so a `diff` against PROBE shows what PROBE changed since: today
-that is `data/doctor/train.txt`, which still has the 16 "I'm back" lines PROBE
+The encoder chain, the network and most `router_*` files come from `../shared/`,
+the one copy that ROUTER, PROBE and GATE use. The files in the table are GATE's
+own copies, taken from PROBE at the commit after `3dadc20`. They are not edited
+here, so a `diff` against PROBE shows what PROBE changed since: today that is `data/doctor/train.txt`, which still has the 16 "I'm back" lines PROBE
 removed on 2026-12-17).
 
 | In GATE | Copied from |
 | --- | --- |
-| `src/` encoder chain (`wordpiece`, `unicode_tables`, `unicode_data`, `utf8`, `json`, `safetensors`, `tensor_ops`, `memory_gate`, `model_config`, `model_profile`, `encoder`, `model_session`), needed to read the stores' profile identity and to link `router_api` | `PROBE/src/` |
-| `src/network`, `rng`, `file_util` | `PROBE/src/` |
-| `src/router_data`, `router_cache`, `router_head`, `router_api`, `router_crisis`, `router_tune`, `router_cascade`, `router_cascade_sim`, `router_eval`, `probe_backing` (.c and .h) | `PROBE/src/` |
+| `src/router_cascade`, `probe_backing` (.c and .h) | `PROBE/src/` |
 | `models.txt` | `PROBE/models.txt` (its `../models/...` paths work from GATE too) |
 | `data/doctor/{intents,replies,train,test,eliza_map}.txt` | `PROBE/data/doctor/` |
 | `data/guard/*.txt` (intents, replies, train, test, crisis_terms) | `PROBE/data/guard/` |

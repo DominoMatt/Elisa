@@ -467,7 +467,7 @@ document.getElementById("uses").innerHTML=uses.map(u=>`<div><h3>${esc(u[0])}</h3
 const rules=[
  ["ANSI C89 only","Standard library, strict compiler flags, no frameworks; Python only produced the reference answers."],
  ["One model at a time","4 GB of RAM: each model is loaded, used and freed before the next, with free memory checked first."],
- ["Layers stand alone","Each folder copies what it needs and builds, tests and explains itself."],
+ ["Layers stand alone","The six historical layers each copy what they need and build, test and explain themselves. From ROUTER on, the layers share one copy of their common code."],
  ["Measured, not assumed","Every claim gets a held-out test, with ELIZA 1966 as the baseline."]
 ];
 document.getElementById("rules").innerHTML=rules.map(r=>`<div><b>${esc(r[0])}</b>${esc(r[1])}</div>`).join("");

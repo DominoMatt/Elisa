@@ -14,17 +14,17 @@ Every column shows the intent, its probability, the step that made the reply and
 the **full reply**. Models run **one after another, never at once**: each is
 loaded, used, and freed before the next (see "Memory").
 
-This layer is **stand-alone**. The encoder, the backpropagation network, the
-ELIZA engine and ROUTER's code (routing, crisis safety, replies, the stand-in
-step, the cascade) are **copied** into `src/`, with their data (`data/guard`,
+The encoder, the backpropagation network, the ELIZA engine and ROUTER's code
+(routing, crisis safety, replies, the stand-in step) are in `../shared/`, the one
+copy that ROUTER, PROBE and GATE use. The data is PROBE's own copy (`data/guard`,
 `data/doctor`, `data/standin_distilbert.txt`, `scripts/doctor.txt`,
 `scripts/guard.txt`, `models.txt`). No path leads into `../ROUTER` or `../ENCODER`.
-Only the fetched model weights (`../models/`) and the shared lock
-(`../.model.lock`) live outside, the same way ROUTER uses them. PROBE's own files
+The fetched model weights (`../models/`) and the model lock
+(`../.model.lock`) also live outside, the same way ROUTER uses them. PROBE's own files
 are `src/probe_*.[ch]` and `src/main.c` (ROUTER's command line without
-`import-cache`, with `heads` and `batch`). The copied ROUTER sources are unchanged
-except `router_cascade.[ch]`, which has the newer crisis rules (see "Crisis in the
-cascade") and uses `probe_backing.[ch]`. `data/doctor/train.txt` has also moved
+`import-cache`, with `heads` and `batch`), plus `src/router_cascade.[ch]`, which has
+newer crisis rules than ROUTER's (see "Crisis in the cascade") and uses
+`probe_backing.[ch]`. `data/doctor/train.txt` has also moved
 ahead of ROUTER's copy.
 
 ## Build and run
@@ -779,7 +779,8 @@ conversation made is found.
 - `src/probe_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
-- `src/router_*`, the encoder, `network`, ELIZA files: copied from ROUTER
+- `src/router_cascade.[ch]` the cascade with the newer crisis rules
+- `../shared/` the encoder, `network`, the ELIZA engine and the other `router_*` files
 - `data/guard/`, `data/doctor/`, `data/standin_distilbert.txt`, `scripts/`,
   `models.txt`: copied from ROUTER; `data/clarify.txt`, `scripts/guard.txt` and
   `BRIDGE.md` are PROBE's own
