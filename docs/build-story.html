@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Elisa build story</title>
-<meta name="claude:search" content="The build story of Elisa, a from-scratch tour of AI history in ANSI C: ELIZA (1966), the perceptron, ADALINE, backpropagation, BERT's tokenizer and three pretrained transformer encoders, all running on an old dual-core PC. It shows a teletype transcript, a timeline of the layers and the first results of routing chat turns by meaning instead of keywords, with accuracy bars for ELIZA against three encoders, then PROBE, a thought probe that runs every model side by side, asks when unsure and logs crisis flags for review, and the conversation-flow rules that stop repeated replies and false goodbyes, after two ideas that failed. A project log or dev diary.">
+<meta name="claude:search" content="The build story of Elisa, a from-scratch tour of AI history in ANSI C: ELIZA (1966), the perceptron, ADALINE, backpropagation, BERT's tokenizer and three pretrained transformer encoders, all running on an old dual-core PC. It shows a teletype transcript, a timeline of the layers and the first results of routing chat turns by meaning instead of keywords, with accuracy bars for ELIZA against three encoders, then PROBE, a thought probe that runs every model side by side, asks when unsure and logs crisis flags for review, and the conversation-flow rules that change only how ELIZA replies (no repeated replies, a welcome back, a second hello), after four ideas that second-guessed the reading failed. A project log or dev diary.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
@@ -326,7 +326,7 @@ footer{border-top:1px solid var(--line)}
 <section class="band" id="flow" style="background:var(--steel)">
 <div class="wrap">
 <h2>Making the conversation flow</h2>
-<p class="lede">17 December. Every turn was read on its own; the only memory across turns was the reply rotation and ELIZA's 1966 MEMORY. How do you make one turn follow from the last? Two ideas failed before one worked.</p>
+<p class="lede">17 December. Every turn was read on its own; the only memory across turns was the reply rotation and ELIZA's 1966 MEMORY. How do you make one turn follow from the last? Four ideas that second-guessed the reading failed, one of them only after it had shipped. What stayed changes only how ELIZA replies.</p>
 <p style="font-size:16px;color:var(--soft)">The test: <code>eval_flow_claude.txt</code>, 10 invented conversations, 152 turns, written by Claude, with labels that are mostly Claude's first guess, not yet reviewed. The cascade starts at 84.2% (128 of 152).</p>
 <div class="grid2 findings" style="border-color:var(--line)">
 <div><h3>Dead end 1: let short turns lean on the turn before</h3><p>Blend a turn's sentence vector with a share of the previous turn's. The vectors were already stored, so no model had to load. Every setting was worse:</p>
@@ -338,14 +338,28 @@ footer{border-top:1px solid var(--line)}
 </div>
 <p style="font-size:15px;margin-top:10px">The short answers ("Yes.", "nope, not really", "i do") were already read right on their own. And a "yes" answers what ELIZA asked, not what the person said before. Thrown away.</p></div>
 <div><h3>Dead end 2: remember what ELIZA just asked</h3><p>Tag each reply by its first word. Of the 152 replies, 26 were yes/no questions, 10 asked why, 34 were other questions and 82 were statements (the 1966 replies carry no question marks). After a yes/no question, boost the yes, no and unsure readings; after a why, boost because. The crisis probability is never touched. A boost of 1.5 to 2 times changed nothing in the cascade; 3 times gave 83.7%; 10 times 83.0%. People rarely answer ELIZA's question: of 36 turns after a yes/no or why question, only about 5 were a yes, a no or unsure, and those were already right. Thrown away.</p></div>
-<div><h3>The lesson: the replies broke, not the reading</h3><p>The transcript showed where the flow really broke. False crisis replies, the biggest break, left alone on purpose. Goodbyes in the middle of a conversation: "Maybe I should just call her tonight" got "GOODBYE. IF YOU WISH TO TALK AGAIN, I WILL BE HERE"; "ok lets continue" got "THEN WE WILL STOP HERE. GOODBYE". The same reply twice in a short conversation. And clumsy 1966 reassembly: "DO YOU WISH THAT YOU FAIL THIS PROJECT YOU COULD LOSE YOUR JOB".</p></div>
-<div><h3>Built: four small rules</h3><p>Always on, for the spoken reply only; crisis is never touched, and the model columns stay previews. <b>No repeats</b>: a reply used in the last 6 spoken replies is asked again, up to 3 tries. <b>Weak goodbye</b>: a goodbye reading counts when it is at least 90% sure or the turn has a farewell word from a short list; otherwise the cascade's next reading answers. The two false goodbyes were weak (70.5% and 52.9%, two models agreeing on a low reading); real goodbyes were 97 to 100%, except "see you tomoorow" (52.6%), which the list catches. A list alone broke "Alright, I'm off. Take care.", so the bar does most of the work. <b>Welcome back</b>: after a goodbye, a turn that keeps talking gets "WELCOME BACK." in front. <b>Hello again</b>: a second hello mid-conversation gets "HELLO AGAIN. WHAT IS ON YOUR MIND". The trace says when a rule fired ("goodbye 70.5% below 0.90 and no farewell cue: answered uncertainty"). The flow memory is saved and restored with the conversation, so <code>:next</code>, <code>:prev</code>, the ask and <code>:wrong</code> stay correct, and <code>:reset</code> clears it.</p></div>
+<div><h3>The replies broke, not the reading</h3><p>The transcript showed where the flow really broke. False crisis replies, the biggest break, left alone on purpose. Goodbyes in the middle of a conversation: "Maybe I should just call her tonight" got "GOODBYE. IF YOU WISH TO TALK AGAIN, I WILL BE HERE"; "ok lets continue" got "THEN WE WILL STOP HERE. GOODBYE". The same reply twice in a short conversation. And clumsy 1966 reassembly: "DO YOU WISH THAT YOU FAIL THIS PROJECT YOU COULD LOSE YOUR JOB".</p></div>
+<div><h3>Built: three small rules</h3><p>Always on, for the spoken reply only; crisis is never touched, and the model columns stay previews. <b>No repeats</b>: a reply used in the last 6 spoken replies is asked again, up to 3 tries. <b>Welcome back</b>: after a goodbye, a turn that keeps talking gets "WELCOME BACK." in front. <b>Hello again</b>: a second hello mid-conversation gets "HELLO AGAIN. WHAT IS ON YOUR MIND". The trace says when a rule fired ("welcome back after a goodbye"). The flow memory is saved and restored with the conversation, so <code>:next</code>, <code>:prev</code>, the ask and <code>:wrong</code> stay correct, and <code>:reset</code> clears it. None of the three changes a reading, so accuracy and crisis cannot move.</p>
+<p style="font-size:15px;color:var(--soft);margin-top:10px"><b>Removed the same evening: weak goodbye.</b> A fourth rule let a goodbye reading count only when it was at least 90% sure or the turn had a farewell word; otherwise the cascade's next reading answered. It fixed the two false goodbyes in the flow file (70.5% and 52.9%), but failed the check on the training data below, so it is gone, with its farewell list.</p></div>
+</div>
+
+<div class="grid2 findings" style="border-color:var(--line)">
+<div><h3>Dead end 3: costly readings must be sure</h3><p>The weak-goodbye bar, stretched to the intents whose replies talk about the conversation itself (about ELIZA, gibberish, task request, identity, hostility, jailbreak): below the bar, the cascade's next reading answers. Bar 0.90, against the build of the time:</p>
+<div class="bars">
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>443 test turns</span><div class="t"><b class="r" style="width:86.0%"></b></div><span class="v">88.3 → 86.0%</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>232 idioms</span><div class="t"><b style="width:72.8%;background:#9fb3ee"></b></div><span class="v">72.0 → 72.8%</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>152 flow turns</span><div class="t"><b class="r" style="width:84.2%"></b></div><span class="v">84.9 → 84.2%</span></div>
+</div>
+<p style="font-size:15px;margin-top:10px">On held-out predictions for the training turns, every one of the six intents lost at 0.90. When the cascade is wrong on these intents, its next reading is usually wrong too; when it is right but only 50 to 80% sure, the switch breaks it. Most changed replies read worse: "stfu" went from I AM ONLY A PROGRAM. PLEASE CONTINUE to I AM NOT SURE I UNDERSTAND YOU FULLY. Crisis was identical in every run. Thrown away.</p></div>
+<div><h3>The lesson: do not second-guess the reading</h3><p>Every tweak that second-guessed the cascade's reading lost: leaning on the last turn, boosting after ELIZA's question, costly readings must be sure, and the weak goodbye. The goodbye rule looked like a win on the turns Claude wrote, so it was checked the same way: 5-fold held-out predictions for the 1454 training turns. No bar from 0.50 up helped (0.50 −1 on 2 switches, 0.70 −4, 0.75 −4, 0.80 −5, 0.90 −5). At 0.90 it switched 8 turns, fixed none and broke 5, real goodbyes the farewell list missed. On the test sets bars 0.75 to 0.90 gave the same scores, and 0.70 let "Maybe I should just call her tonight" back. Its only wins were 3 test turns, two of them written by Claude.</p>
+<p style="font-size:15px;margin-top:10px">What survived changes only how ELIZA replies, so accuracy and crisis cannot regress from it. So far it is measured only on conversations Claude wrote.</p>
+<p style="font-size:15px;margin-top:10px">The duds were caught with a new measure, <code>probe batch --conversations</code>: a file of tagged conversations, each started fresh, and a flow block after the summary. It counts repeated replies, goodbyes that are not on a conversation's last turn (and how many are against the label), generic replies, and how often each rule fired.</p></div>
 </div>
 
 <div class="grid2 findings" style="border-color:var(--line)">
 <div>
 <h3>Before and after</h3>
-<p style="font-size:16px;color:var(--soft)">On the flow file, each conversation started fresh: repeats within a conversation 5 to 1, mid-conversation goodbyes 2 to 0, cascade 84.2% to 84.9%, crisis unchanged.</p>
+<p style="font-size:16px;color:var(--soft)">On the flow file, each conversation started fresh: repeats within a conversation 5 to 1, crisis unchanged. With the weak goodbye, mid-conversation goodbyes went 2 to 0 and the cascade 84.2% to 84.9%; without it, the two false goodbyes are back and the cascade is 84.2%.</p>
 <div class="paper" aria-label="Replies before and after the flow rules, on teletype paper" style="margin-top:14px">
 <p class="turn you">nope, not really</p>
 <p class="turn eliza">ARE YOU SAYING 'NO' JUST TO BE NEGATIVE<span class="note">before: said again</span></p>
@@ -358,20 +372,23 @@ footer{border-top:1px solid var(--line)}
 <p class="turn you">I'm back, sorry for the delay.</p>
 <p class="turn eliza">PLEASE DON'T APOLOGIZE<span class="note">before</span></p>
 <p class="turn eliza">WELCOME BACK. PLEASE DON'T APOLOGIZE<span class="note">after</span></p>
-<p class="cap">Three turns from the invented flow conversations, before and after the rules.</p>
+<hr class="rule">
+<p class="turn you">Yes, I think that would help.</p>
+<p class="turn eliza">WELCOME BACK. YOU SEEM QUITE POSITIVE<span class="note">after a false goodbye</span></p>
+<p class="cap">Turns from the invented flow conversations, before and after the rules. The last one is the cost of removing the weak goodbye: welcome back follows a false goodbye, which is consistent but draws attention to the mistake.</p>
 </div>
 </div>
 <div>
 <h3>Nothing else moved</h3>
-<p style="font-size:16px;color:var(--soft)">Old build against new, on every labeled set. Only the weak-goodbye rule can change a reading; the other rules change reply text only.</p>
+<p style="font-size:16px;color:var(--soft)">Old build against new, on every labeled set. The three rules change reply text only, never a reading.</p>
 <div class="bars">
 <div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>443 test turns</span><div class="t"><b style="width:88.3%;background:#9fb3ee"></b></div><span class="v">88.3 → 88.3%</span></div>
-<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>232 idioms</span><div class="t"><b style="width:72.0%;background:#9fb3ee"></b></div><span class="v">71.6 → 72.0%</span></div>
-<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>152 flow turns</span><div class="t"><b style="width:84.9%;background:#9fb3ee"></b></div><span class="v">84.2 → 84.9%</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>232 idioms</span><div class="t"><b style="width:71.6%;background:#9fb3ee"></b></div><span class="v">71.6 → 71.6%</span></div>
+<div class="bar" style="grid-template-columns:170px minmax(0,1fr) 110px"><span>152 flow turns</span><div class="t"><b style="width:84.2%;background:#9fb3ee"></b></div><span class="v">84.2 → 84.2%</span></div>
 </div>
-<p style="font-size:15px;color:var(--soft);margin-top:10px">On the 443 test turns no reading changed: crisis 16 of 16 and 16 false alarms in both builds. The one idiom change: "Good day to you." moved from goodbye to greeting, and is now right. The user's own 2 held-out turns are unchanged. One note: <code>probe batch</code> runs a whole file as one conversation, so on sets of single turns the reply rules also fire between unrelated lines, such as a welcome back after a goodbye test line. That changes batch replies, not scores.</p>
+<p style="font-size:15px;color:var(--soft);margin-top:10px">On the 443 test turns: crisis 16 of 16 and 16 false alarms. With the weak goodbye, idioms were 72.0% ("Good day to you." moved from goodbye to greeting) and the flow file 84.9%; both went back when it was removed. One note: without <code>--conversations</code>, <code>probe batch</code> runs a whole file as one conversation, so on sets of single turns the reply rules also fire between unrelated lines, such as a welcome back after a goodbye test line. That changes batch replies, not scores.</p>
 <h3 style="margin-top:22px">Still open</h3>
-<p style="font-size:15px;color:var(--soft)">The 0.90 bar and the farewell list were chosen on turns Claude wrote; they need checking on real session logs. "ok lets continue" is no longer a goodbye, but still gets a poor reply, "WE WERE DISCUSSING YOU - NOT ME"; a plain "PLEASE GO ON" would fit, an idea tied to the note on asides. And asking again for a fresh reply also moves that intent's rotation on by one.</p>
+<p style="font-size:15px;color:var(--soft)">The next steps work on the reply, not the reading. Gentler wording for the replies that accuse or deflect when they may be wrong (THAT DID NOT COME OUT AS WORDS TO ME, WE WERE DISCUSSING YOU - NOT ME). A neutral PLEASE GO ON for unsure turns, which would also suit "ok lets continue". Carrying the topic, so a generic reply or a welcome back can say what the person was talking about. Real data: the user's own sessions replayed as conversations, and the flow file's labels reviewed, before any of these numbers is trusted. And false crisis alarms, still the biggest break in flow, wait for the tune the user has scheduled. Asking again for a fresh reply also moves that intent's rotation on by one.</p>
 </div>
 </div>
 </div>
@@ -420,7 +437,7 @@ const layers=[
  {y:"2018",n:"TOKENIZER",w:"BERT's WordPiece tokenizer.",p:"Matches Hugging Face on all 90 reference cases.",s:"done"},
  {y:"2018–22",n:"ENCODER",w:"A transformer encoder for MiniLM, e5 and DistilBERT.",p:"Matches PyTorch layer by layer to about 1e-6.",s:"done"},
  {y:"2026",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"84–86% by meaning against ELIZA's 29%; crisis 16 of 16. Replies in four steps, with the guard script and the stand-in tag; a cascade that stops as soon as it is sure.",s:"done"},
- {y:"now",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"Batch and interactive chat, held-out test capture, asking when unsure, a best-answer picker, a crisis review log. Cascade 88.5% on the 443 test turns (after an audit fix to the agree rule), crisis 16 of 16. Training mode (probe train) is built.",s:"now"},
+ {y:"now",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"Batch and interactive chat, held-out test capture, asking when unsure, a best-answer picker, a crisis review log. Cascade 88.3% on the 443 test turns, crisis 16 of 16. Training mode (probe train) is built, and conversation-flow rules on the spoken reply, measured with probe batch --conversations.",s:"now"},
  {y:"then",n:"GATE",w:"A learned gate picks which model to trust: a mixture of experts (1991).",p:"Headroom measured: 20 of 443 test turns at most (4.5 points). Not on the timeline for now.",s:"parked"},
  {y:"last",n:"FRANKENSTEIN",w:"The chat app: ELIZA's design with matching by meaning, and its workings on show.",p:"Then a second, non-therapy script to prove the engine is general.",s:"planned"}
 ];
