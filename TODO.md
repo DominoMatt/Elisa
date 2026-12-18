@@ -1,5 +1,6 @@
-# TODO for next agent
+# TODO for today... 12-18-2026
 
+- Let's make a branch for this work.
 - Familiarize yourself with the codebase: top-level layers, entry points, builds, tests, and data flow.
 - Audit the codebase, focusing on architecture and overall design.
 - Look closely at the recent work that got lumped into `ROUTER/`:
