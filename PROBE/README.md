@@ -16,53 +16,40 @@ loaded, used, and freed before the next (see "Memory").
 
 The encoder, the backpropagation network, the ELIZA engine and ROUTER's code
 (routing, crisis safety, replies, the stand-in step) are in `../shared/`, the one
-copy that ROUTER, PROBE and GATE use. The data is PROBE's own copy (`data/guard`,
-`data/doctor`, `data/standin_distilbert.txt`, `scripts/doctor.txt`,
-`scripts/guard.txt`, `models.txt`). No path leads into `../ROUTER` or `../ENCODER`.
+copy that ROUTER, PROBE and GATE use. The data, the scripts, the
+embedding stores and the trained heads are there too. No path leads into `../ROUTER`
+or `../ENCODER`.
 The fetched model weights (`../models/`) and the model lock
 (`../.model.lock`) also live outside, the same way ROUTER uses them. PROBE's own files
-are `src/probe_*.[ch]` and `src/main.c` (ROUTER's command line without
-`import-cache`, with `heads` and `batch`). The cascade is in `../shared/` too
-(`gate_cascade.[ch]`, `gate_backing.[ch]`). `data/doctor/train.txt` has also moved
-ahead of ROUTER's copy.
+are `src/probe_*.[ch]` and `src/main.c`. The cascade is in `../shared/` too
+(`gate_cascade.[ch]`, `gate_backing.[ch]`).
 
 ## Build and run
 
     make            # builds ./probe
-    make test       # ROUTER's copied tests and PROBE's own, a few seconds; needs the files of models/fetch_models.sh
+    make test       # PROBE's tests, a few seconds (ROUTER's run in ROUTER); needs the files of models/fetch_models.sh
     make check      # the same under AddressSanitizer and UBSan
     make clean
 
-## First time: heads and cache
+## First time
 
-PROBE keeps its own embedding stores (`cache/`) and heads (`heads/`), both
-git-ignored. Embedding every phrasing of the data takes about 16 minutes with all
-three models, so there is a **one-time seeding step** (make both folders first: the
-program does not): the stores are plain text
-keyed by the exact text, so a copy of another folder's stores is just a data copy.
-If ROUTER's stores exist:
+The data, the embedding stores and the trained heads are in `../shared/`, and ROUTER
+makes them: follow steps B1 to B4 of the main README once. PROBE has no command to
+embed, train, tune or score: those are `router embed`, `train`, `tune`,
+`cascadetune`, `eval`, `cascadeeval`, `route`, `reply`, `replyeval` and `cascade`
+(see ROUTER's README; PROBE had copies of them until 2026-12-18).
 
-    mkdir -p cache heads
-    cp ../ROUTER/cache/*.store cache/      # the three model stores and the stand-in word-vector store
+`probe train` is **not** the head training: that name is the DOCTOR training mode
+(see "probe train" below). Head training is `router train`.
 
-(or run `flock ../.model.lock ./probe embed --model all` to make them from
-scratch). Then, with no model loaded:
-
-    ./probe heads --model all              # train the three heads (about 50 s)
-    ./probe tune --model all               # 5-fold CV on the training set: the crisis floor and the epochs
-    ./probe cascadetune                    # the cascade's thresholds
-    ./probe eval                           # accuracy on the test set, against ELIZA 1966
-
-`probe train` is **not** the head training: that name is reserved for the DOCTOR
-training mode (see ROADMAP.md). Head training is `probe heads`.
-
-All of ROUTER's other commands are kept with the same meaning: `embed`, `tune`,
-`eval`, `route`, `reply`, `replyeval`, `cascade`, `cascadetune`, `cascadeeval`
-(see ROUTER's README for them: data formats, crisis safety, replies, the cascade).
-The options are the same too: `--script NAME`, `--data DIR`, `--cache DIR`,
-`--heads DIR`, `--models PATH`, `--min-free-mb N`, `--no-standin`, `--help`.
-Under the one-model rule run every command that may load a model, `batch`,
+PROBE's commands are `batch`, `chat`, `train`, `label` and the measurements `asktune`,
+`askeval` and `crisistune`. Options they share: `--script NAME`, `--data DIR`,
+`--cache DIR`, `--heads DIR`, `--models PATH`, `--min-free-mb N`, `--no-standin`,
+`--help`. Under the one-model rule run every command that may load a model, `batch`,
 `chat` and `label` included, as `flock ../.model.lock ./probe ...`.
+
+In this README `data/`, `scripts/`, `cache/` and `heads/` mean the folders in
+`../shared/`; `logs/` and `results/` are PROBE's own.
 
 ## probe batch
 
@@ -126,7 +113,7 @@ reply, nothing else**; the columns that do not flag it show their own reading.
 Then a **summary**: time and peak RAM per model (and for the reply phase), and,
 when turns carry labels, the accuracy of each column overall and per tag (any label
 counts), the models' top-pick-only accuracy (no crisis rules; this is the number
-`probe eval` prints), and the most frequent wrong pairs per column (first label ->
+`router eval` prints), and the most frequent wrong pairs per column (first label ->
 answered).
 
 **--conversations and the flow block.** Without the option the whole file is one
@@ -154,7 +141,7 @@ Without `--conversations` nothing of this is printed.
 **How to read the numbers.**
 
 - Accuracy counts a column that flags a crisis as answering `crisis` (the safety
-  rules of ROUTER's README), so a model's column can differ from `probe eval`, which
+  rules of ROUTER's README), so a model's column can differ from `router eval`, which
   scores the top pick alone. Both are shown.
 - Time is the process's `clock()` time: the program is single-threaded, so it
   equals wall time without any wait for the lock. A model that did not load shows
@@ -591,7 +578,7 @@ it refuses (train already does what `--test` does and more). Logs go under `logs
   label and the note `labeled crisis with :wrong, then relabeled X` (X is the label,
   `-` for 0); no casual reply follows the crisis reply already shown. Relabel to
   `crisis` again restores the `missed:` note.
-- **Not used by `probe heads` yet.** `user_train.txt` is only collected for now; feeding it
+- **Not used by `router train` yet.** `user_train.txt` is only collected for now; feeding it
   into training is a later step. `user_test.txt` must never be trained on, ever.
 
 ## probe label: giving the saved turns a label
@@ -619,8 +606,8 @@ The result is a normal batch file: `probe batch FILE` scores it.
 
 ## Crisis in the cascade: a weak lone flag needs backing, a middling one must not be contradicted
 
-(User decisions 2026-12-16.) In the cascade (`probe chat`, `probe cascade`, the cascade
-column of `probe batch`, `probe cascadeeval`):
+(User decisions 2026-12-16.) In the cascade (`probe chat`, `router cascade`, the cascade
+column of `probe batch`, `router cascadeeval`):
 
 - the **term net** is crisis at once, always;
 - a model's own flag (top pick or floor) counts on its own only when that model's
@@ -637,7 +624,7 @@ column of `probe batch`, `probe cascadeeval`):
   asked before the flag is dismissed. Only a stage whose own flag was not counted sets its
   crisis aside; a crisis runner-up that no model flagged still narrows the margin, so the
   cascade goes on to the next model as before. On the test set the numbers are unchanged
-  (`probe cascadeeval` 88.5%, crisis 16/16, 16 false alarms). On live turns one rare case
+  (`router cascadeeval` 88.5%, crisis 16/16, 16 false alarms). On live turns one rare case
   does change: when the last model's top pick is an unbacked crisis flag and its best
   non-crisis reading matches an earlier model's top, the turn is now AGREE (that pair)
   instead of undecided; the crisis verdict and the models run never change.
@@ -655,7 +642,7 @@ column of `probe batch`, `probe cascadeeval`):
 Why the alone bar: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
 the cascade's false alarms from 28 (the old rule: any flag counts at once) to 18 of 427 (the
 train cross-validation: 93 to 65 of 1302, recall 95 to 94 of 102), at 1.318 models per
-turn instead of 1.278, which `probe cascadeeval` now prints. The code is `../shared/gate_backing.[ch]`, the same one `crisistune` measures
+turn instead of 1.278, which `router cascadeeval` now prints. The code is `../shared/gate_backing.[ch]`, the same one `crisistune` measures
 (`backing_policy_from_cascade_config`), called by `../shared/gate_cascade.c`.
 
 Why the sure and contradict bars (row "sure 0.80 contradict 0.05", old data): the test set
@@ -672,10 +659,10 @@ The bar can be set in `heads/cascade.SCRIPT.txt` with an optional line `crisis_a
 0.30`, `crisis_sure_bar 0.80` and `crisis_contradict_bar 0.05`; when a line is absent the
 tracked default applies (`cascadetune` does not write them). An alone bar of 0 is the old
 rule; a sure bar of 0 turns the disagreement refinement off. **Single-model use keeps the floor 0.15 unchanged**: each
-model's own column in `probe batch` and `probe chat`, `probe reply --model X`,
-`probe route`.
+model's own column in `probe batch` and `probe chat`, `router reply --model X`,
+`router route`.
 
-Traces say how a crisis was decided. `probe cascade` and the batch report print, for a
+Traces say how a crisis was decided. `router cascade` and the batch report print, for a
 provisional flag, `minilm crisis flag 0.668 is between the alone bar 0.30 and the sure
 bar 0.80: asking e5 to confirm`, then on the next model `e5 contradicts minilm's crisis
 flag 0.668 (p 0.000): dropped` (or `... does not contradict ...: it stands`), and a final
@@ -777,13 +764,11 @@ conversation made is found.
 - `src/probe_flow.[ch]` the conversation-flow rules (cues, the repeat window, the reply texts)
 - `../shared/gate_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
-- `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
+- `src/main.c` the command line
 - `../shared/` the encoder, `network`, the ELIZA engine, the `router_*` files and the cascade
   (`gate_cascade`, `gate_cascade_sim`)
-- `data/guard/`, `data/doctor/`, `data/standin_distilbert.txt`, `scripts/`,
-  `models.txt`: copied from ROUTER; `data/clarify.txt`, `scripts/guard.txt` and
-  `BRIDGE.md` are PROBE's own
-- `tests/test_router.c` ROUTER's tests, copied; `tests/test_probe.c` PROBE's:
+- `BRIDGE.md` the design of the path from an intent to a reply
+- `tests/test_probe.c` PROBE's tests:
   the batch file, the summary maths, a whole batch run on fake stores and heads, and
   the chat loop, test capture, label parsing and rewrite on the same fakes
-- `cache/`, `heads/`, `results/`, `logs/`: made here, git-ignored
+- `results/`, `logs/`: made here, git-ignored

@@ -16,8 +16,8 @@ Some words used below:
 
 - **Terminal**: the window where you type commands.
 - **Models**: the three AI files in `models/` (about 470 MB in all).
-- **Cache** and **heads**: files the chat needs next to the models (`PROBE/cache`
-  and `PROBE/heads`). They are not in git, so a fresh copy has to make them.
+- **Cache** and **heads**: files the chat needs next to the models (`shared/cache`
+  and `shared/heads`). They are not in git, so a fresh copy has to make them.
 - **Lock**: a small file (`.model.lock`). It makes sure only one program uses a
   model at a time, because the computer has little memory.
 
@@ -122,7 +122,7 @@ new sentence to `PROBE/cache`, so a repeated sentence loads nothing.)
   of RAM with about 1.8 GB free, and nothing else running helps. Close other
   programs (a browser is the usual cause) and start again.
 - *An error about a missing file under `heads/` or `cache/`, for example
-  `no heads/cascade.doctor.txt; run probe cascadetune --script doctor first`.*
+  `no ../shared/heads/cascade.doctor.txt; run router cascadetune --script doctor first`.*
   The set-up is not complete here. Follow case B from step B4.
 - *`flock: command not found`, `make: command not found` or `gcc: command not
   found`.* See the list of tools in case B.
@@ -144,8 +144,8 @@ Copy the whole `Elisa` folder from this computer to the other one (USB stick,
 not keep, or the chat will not start:
 
 - `models/` (about 470 MB)
-- `PROBE/cache/` (about 54 MB)
-- `PROBE/heads/` (about 1 MB)
+- `shared/cache/` (about 54 MB)
+- `shared/heads/` (about 1 MB)
 
 You can leave out `PROBE/logs/` (your own past chats) and `PROBE/results/`.
 Then, on the new computer:
@@ -163,7 +163,8 @@ computer.) Then continue at step 3 of case A, with the new path in step 1.
 
 Get the repo with `git clone https://github.com/DominoMatt/Elisa.git`, or copy
 the folder as in way 1 without the three big folders. Git carries the code, the training data and
-`models/fetch_models.sh`, but not `models/*/`, `PROBE/cache/`, `PROBE/heads/`.
+`models/fetch_models.sh`, but not `models/*/` or what goes in
+`shared/cache/` and `shared/heads/`.
 
 **Step B1. Download the three models.**
 
@@ -180,55 +181,54 @@ If it stops with an error, run it again: it keeps the files it already has.
 The models are pinned to exact versions, and the check proves the files are
 the right ones. This is about 470 MB, so it takes a while on a slow line.
 
-**Step B2. Build the program.**
+**Step B2. Build the two programs.** ROUTER prepares the files, PROBE is the chat.
 
 ```
-cd PROBE
+cd ROUTER
 make
+cd ../PROBE
+make
+cd ../ROUTER
 ```
 
 **Step B3. Make the embeddings (the cache).** This reads every training and
-test sentence with each model and stores the numbers. The README says it takes
-about 16 minutes with all three models. A fresh copy has no `cache/` or `heads/`
-folder and the program does not make them, so the first line does.
+test sentence with each model and stores the numbers in `shared/cache/`. It takes
+about 16 minutes with all three models.
 
 ```
-mkdir -p cache heads
-flock ../.model.lock ./probe embed --model all
+flock ../.model.lock ./router embed --model all
 ```
 
-Shortcut: if `ROUTER/cache/` exists on this computer, copy it instead of
-waiting (the README's seeding step): `mkdir -p cache heads` and then
-`cp ../ROUTER/cache/*.store cache/`. A fresh clone has no `ROUTER/cache/`, so
-then you must run the `embed` command above.
-
-**Step B4. Train the heads and tune them.** No model is loaded. The README says
-the first takes about 50 seconds; `tune` is the slowest of the three and can take
-several minutes. Run them in this order:
+**Step B4. Train the heads and tune them.** No model is loaded. The first takes
+about 50 seconds; `tune` is the slowest of the three and can take several minutes.
+Run them in this order:
 
 ```
-./probe heads --model all
-./probe tune --model all
-./probe cascadetune
+./router train --model all
+./router tune --model all
+./router cascadetune
 ```
 
-`heads` makes the three `*.doctor.head` files in `PROBE/heads/`. `tune` finds
+`train` makes the three `*.doctor.head` files in `shared/heads/`. `tune` finds
 the crisis floor for each head and writes it into it. `cascadetune` makes
-`heads/cascade.doctor.txt`, which says when to trust MiniLM alone. After it,
-`ls heads` should show four files: `cascade.doctor.txt`, `distilbert.doctor.head`,
-`e5.doctor.head`, `minilm.doctor.head`. Optional check: `./probe eval` prints
-the accuracy on the test set.
+`cascade.doctor.txt`, which says when to trust MiniLM alone. After it,
+`ls ../shared/heads` should show four files: `cascade.doctor.txt`,
+`distilbert.doctor.head`, `e5.doctor.head`, `minilm.doctor.head`. Optional check:
+`./router eval` prints the accuracy on the test set. Then go back: `cd ../PROBE`.
 
 **Step B5. Chat.** Go on with step 3 of case A.
 
 The first chats may be slower than described there: the chat's last step looks
-up word vectors and adds new ones to `cache/standin_words_distilbert.store`,
+up word vectors and adds new ones to `shared/cache/standin_words_distilbert.store`,
 loading DistilBERT for them. `embed` does not fill that file; the chat does, as
-new words come up. Copying `PROBE/cache` from a working computer (way 1) brings
+new words come up. Copying `shared/cache` from a working computer (way 1) brings
 the words it already has.
 
-More detail on every command is in `PROBE/README.md` ("Build and run", "First
-time: heads and cache", "probe chat", "probe train").
+More detail is in `PROBE/README.md` ("Build and run", "probe chat", "probe train")
+and, for the commands of steps B3 and B4, in `ROUTER/README.md`.
+
+Files made before 2026-12-18 were in other folders: see "Files from before
+2026-12-18" in `shared/README.md`.
 
 | Folder        | What it is                                                                                                    | Language |
 |---------------|---------------------------------------------------------------------------------------------------------------|----------|
@@ -242,8 +242,8 @@ time: heads and cache", "probe chat", "probe train").
 | `PROBE/`      | The thought probe: runs each turn through ELIZA 1966, MiniLM, e5, DistilBERT and the cascade, one model at a time, with the reply, time and RAM of each | C89      |
 | `GATE/`       | The learned gate (in progress): measures how much a perfect choice between the three models could gain over the cascade (headroom) before a gate is built | C89      |
 
-`shared/` is not a layer: it holds the code that `ROUTER/`, `PROBE/` and `GATE/`
-have in common (see `shared/README.md`).
+`shared/` is not a layer: it holds the code, the data and the trained files that
+`ROUTER/`, `PROBE/` and `GATE/` have in common (see `shared/README.md`).
 
 See each folder's README for how to build and run it.
 

@@ -42,8 +42,8 @@ LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTE
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(PROBE_HEADERS)
 
 BUILD_DIR = build
-TEST_BINARIES = $(BUILD_DIR)/test_router $(BUILD_DIR)/test_probe
-SANITIZED_TEST_BINARIES = $(BUILD_DIR)/test_router_sanitized $(BUILD_DIR)/test_probe_sanitized
+TEST_BINARIES = $(BUILD_DIR)/test_probe
+SANITIZED_TEST_BINARIES = $(BUILD_DIR)/test_probe_sanitized
 
 all: probe
 
@@ -53,14 +53,8 @@ probe: src/main.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(BUILD_DIR)/test_router: tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
-
 $(BUILD_DIR)/test_probe: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
-
-$(BUILD_DIR)/test_router_sanitized: tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
@@ -75,13 +69,11 @@ FIXTURE_DIRECTORIES = $(BUILD_DIR)/probe_fixture/cache $(BUILD_DIR)/probe_fixtur
 
 test: $(TEST_BINARIES)
 	mkdir -p $(FIXTURE_DIRECTORIES)
-	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_router
 	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_probe
 
 # make check runs the same tests under the sanitizers (slower).
 check: $(SANITIZED_TEST_BINARIES)
 	mkdir -p $(FIXTURE_DIRECTORIES)
-	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_router_sanitized
 	$(WITH_MODEL_LOCK) ./$(BUILD_DIR)/test_probe_sanitized
 
 clean:

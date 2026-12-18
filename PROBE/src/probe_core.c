@@ -12,13 +12,13 @@
 #include "router_cache.h"
 #include "router_standin.h"
 
-#define DEFAULT_DATA_DIRECTORY "data"
-#define DEFAULT_CACHE_DIRECTORY "cache"
-#define DEFAULT_HEADS_DIRECTORY "heads"
-#define DEFAULT_PROFILE_PATH "models.txt"
+#define DEFAULT_DATA_DIRECTORY "../shared/data"
+#define DEFAULT_CACHE_DIRECTORY "../shared/cache"
+#define DEFAULT_HEADS_DIRECTORY "../shared/heads"
+#define DEFAULT_PROFILE_PATH "../shared/models.txt"
 #define DEFAULT_SCRIPT_NAME "doctor"
 #define GUARD_FOLDER "guard"
-#define SCRIPT_FOLDER "scripts"
+#define SCRIPT_FOLDER "../shared/scripts"
 #define SCRIPT_EXTENSION ".txt"
 #define GUARD_SCRIPT_NAME "guard"
 #define INTENTS_FILE "intents.txt"
@@ -181,12 +181,12 @@ static int open_heads(Probe *probe, char *error_text, size_t error_text_size)
         }
         probe->heads[model_index] = router_head_open(path, head_error, sizeof(head_error));
         if (probe->heads[model_index] == NULL) {
-            sprintf(error_text, "%.300s (run probe heads --model %s --script %.60s)", head_error,
+            sprintf(error_text, "%.300s (run router train --model %s --script %.60s)", head_error,
                     MODEL_NAMES[model_index], probe->config.script_name);
             return 0;
         }
         if (!head_matches_intents(probe->heads[model_index], &probe->table)) {
-            sprintf(error_text, "%.200s: the head was trained for another intent list; run probe heads --model %s",
+            sprintf(error_text, "%.200s: the head was trained for another intent list; run router train --model %s",
                     path, MODEL_NAMES[model_index]);
             return 0;
         }
@@ -206,7 +206,7 @@ static int open_cascade_config(Probe *probe, char *error_text, size_t error_text
         return 0;
     }
     if (!file_exists(path)) {
-        sprintf(error_text, "no %.200s; run probe cascadetune --script %.60s first", path, probe->config.script_name);
+        sprintf(error_text, "no %.200s; run router cascadetune --script %.60s first", path, probe->config.script_name);
         return 0;
     }
     if (!cascade_config_load(path, &probe->cascade_config, config_error, sizeof(config_error))) {

@@ -1,6 +1,5 @@
 /* Command line for GATE. See README.md.
  *
- *   gate heads      trains the three heads from the cached vectors (no model loaded)
  *   gate headroom   how much a perfect model choice could gain over the cascade
  *
  * Options (all optional): --data DIR, --cache DIR, --heads DIR, --results DIR,
@@ -16,8 +15,7 @@
 
 static void print_usage(const char *program_name)
 {
-    printf("usage: %s heads | headroom  [options]\n", program_name);
-    printf("  heads      train the three heads on the cached vectors (no model loaded)\n");
+    printf("usage: %s headroom  [options]\n", program_name);
     printf("  headroom   test set and 5-fold out-of-fold report; writes results/*.txt\n");
     printf("options: --data DIR  --cache DIR  --heads DIR  --results DIR\n");
     printf("         --profile FILE  --cascade FILE  --epochs N\n");
@@ -88,7 +86,8 @@ int main(int argc, char **argv)
         return 1;
     }
     if (strcmp(argv[1], "heads") == 0) {
-        return gate_command_heads(&options);
+        fprintf(stderr, "heads is a command of ROUTER: cd ../ROUTER and run ./router train --model all\n");
+        return 1;
     }
     if (strcmp(argv[1], "headroom") == 0) {
         return gate_command_headroom(&options);

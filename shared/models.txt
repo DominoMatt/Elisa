@@ -1,5 +1,5 @@
 ; Model profiles for the encoder: a short name, where the model lives
-; (relative to the ENCODER folder), the text put in front of every input,
+; (relative to a layer's folder), the text put in front of every input,
 ; how token vectors become one sentence vector, and the longest input.
 ;
 ; pooling: mean_normalize = mean over all tokens, then length 1

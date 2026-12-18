@@ -1,0 +1,4 @@
+# The trained heads and cascade thresholds: made by `router train`, `tune` and `cascadetune`.
+# Only this file is in git, so the folder exists.
+*
+!.gitignore

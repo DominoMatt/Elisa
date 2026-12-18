@@ -8,50 +8,34 @@ no heavy model is ever loaded.
 
 Before building it we measure whether it is worth it: the **headroom**.
 
-This first step has two commands. Neither loads a model (the one-time setup does).
+This first step has one command. It loads no model.
 
 ```
 make                  # builds ./gate
-mkdir -p cache heads results            # once, in a fresh copy
-cp ../PROBE/cache/{minilm,e5,distilbert}.store cache/   # the stores PROBE made
-(cd ../PROBE && flock ../.model.lock ./probe embed --model all --data ../GATE/data --cache ../GATE/cache)   # loads the models: adds the lines only GATE's training file has
-./gate heads          # trains the three heads from cache/ + data/doctor/train.txt (about 50 s)
 ./gate headroom       # the report below, and results/oof_train.txt, results/test_probs.txt (about 3.5 min)
 make test             # the headroom arithmetic on tiny fixtures
 make check            # the same under the sanitizers
 ```
 
-Options for both commands: `--data DIR`, `--cache DIR`, `--heads DIR`,
+It reads the stores and the trained heads in `../shared/`, so do steps B1 to B4 of
+the main README first.
+
+Options: `--data DIR`, `--cache DIR`, `--heads DIR`,
 `--results DIR`, `--profile FILE`, `--cascade FILE`, `--epochs N`.
 
-## What is shared and what is copied
+## What is GATE's and what is shared
 
-The encoder chain, the network and most `router_*` files come from `../shared/`,
-the one copy that ROUTER, PROBE and GATE use, and so does the cascade it is measured
-against (`gate_cascade`, `gate_backing`, `gate_cascade_sim`). The files in the table are GATE's
-own copies, taken from PROBE at the commit after `3dadc20`. They are not edited
-here, so a `diff` against PROBE shows what PROBE changed since: today that is `data/doctor/train.txt`, which still has the 16 "I'm back" lines PROBE
-removed on 2026-12-17).
+The code below GATE's own files, the data, the embedding stores, the trained heads
+and the cascade it is measured against are in `../shared/`, which ROUTER, PROBE and
+GATE use together. Until 2026-12-18 GATE had its own copies and a `gate heads`
+command; the heads are now trained by `router train` only.
 
-| In GATE | Copied from |
-| --- | --- |
-| `models.txt` | `PROBE/models.txt` (its `../models/...` paths work from GATE too) |
-| `data/doctor/{intents,replies,train,test,eliza_map}.txt` | `PROBE/data/doctor/` |
-| `data/guard/*.txt` (intents, replies, train, test, crisis_terms) | `PROBE/data/guard/` |
-| `data/cascade.doctor.txt` | `PROBE/heads/cascade.doctor.txt` (confidence 0.90, margin 0; the default crisis bars come from `gate_cascade.h`) |
-| `cache/{minilm,e5,distilbert}.store` (git-ignored) | `PROBE/cache/` |
-
-GATE's own files: `src/main.c`, `src/gate_run.[ch]` (loading and the two
-commands), `src/gate_headroom.[ch]` (the arithmetic), `src/gate_report.[ch]`
+GATE's own files: `src/main.c`, `src/gate_run.[ch]` (loading and the
+command), `src/gate_headroom.[ch]` (the arithmetic), `src/gate_report.[ch]`
 (the printout and the probability files), `tests/test_gate.c`.
 
-Nothing from `PROBE/logs/` is copied and no typed user turn is ever used as
+Nothing from `PROBE/logs/` is read and no typed user turn is ever used as
 training data.
-
-When the results below were made, `gate heads` wrote the same heads as `probe
-heads`, byte for byte. That no longer holds, because PROBE's training data has
-changed since. The crisis floor written into them is 0.15 (the
-value PROBE's `probe tune` chose), the constant `GATE_CRISIS_FLOOR`.
 
 ## The headroom measurement
 
@@ -64,8 +48,8 @@ turn is scored by a head that never trained on it; the folds are PROBE's
 
 - **ORACLE**: a turn counts when at least one of the three models' answers is right.
 - **HEADROOM** = oracle minus cascade: the most a perfect gate could win.
-- "top pick only" columns match `probe eval` (no crisis rules); "with crisis
-  rules" match `probe cascadeeval`'s comparison table.
+- "top pick only" columns match `router eval` (no crisis rules); "with crisis
+  rules" match `router cascadeeval`'s comparison table.
 - Crisis is kept apart: recall and false alarms of the cascade, of each model,
   and of the union (a turn is flagged when any model or the term net flags it).
 

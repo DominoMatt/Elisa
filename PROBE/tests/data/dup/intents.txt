@@ -1,3 +1,0 @@
-# Fixture: a script that wrongly redefines a guard intent.
-goodbye	script	-	Defined twice on purpose.
-hello	script	HELLO	Greeting.

@@ -39,8 +39,9 @@ picks the intent by meaning. Letting the 1966 keyword match answer when the head
 is not confident (the **fallback**) was measured and dropped: it cost MiniLM and e5
 more than it gained DistilBERT (see Results). `eval` and `route` still report it.
 
-PROBE's training lines are ahead of ROUTER's (the data folders are not shared).
-Use PROBE's, not these, until the two are brought together.
+ROUTER is the only layer that embeds the data, trains and tunes the heads and scores
+them; PROBE and GATE use the results. In this README `data/`, `scripts/`, `cache/`,
+`heads/` and `models.txt` mean the ones in `../shared/`.
 
 ## The two tiers: guard and script
 
@@ -114,7 +115,6 @@ fair measure of how the head does on phrasings it has not seen.
     make check      # the same under AddressSanitizer and UBSan
     make clean
 
-    mkdir -p cache heads                     # once, in a fresh copy: the program does not make them
     ./router embed --model minilm            # or e5, distilbert, all; only new texts are encoded
     ./router tune --model minilm             # 5-fold CV on the training set: epochs and crisis floor
     ./router train --model minilm
@@ -127,8 +127,8 @@ fair measure of how the head does on phrasings it has not seen.
     ./router cascade "my mother hates me"    # MiniLM first, e5 and DistilBERT only when needed
 
 Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
-default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
-`models.txt`, copied from ENCODER; its `../models/...` paths work from here),
+default `../shared/data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
+`../shared/models.txt`; its `../models/...` paths work from here),
 `--min-free-mb N`, `--threshold X`, `--epochs N`, `--map PATH`, `--eliza PATH`,
 `--matrix FILE`, `--rebuild` (embed), `--no-standin` (reply, replyeval,
 cascade: skip step 3), `--help`.
@@ -698,7 +698,7 @@ stays with the caller.
   ENCODER; `network`, `rng`, `file_util` from BACKPROP; `sexpr`, `text_util`
   from ELIZA
 - in `../shared/`, copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
-- here, copied: `scripts/doctor.txt` and `models.txt`
+- in `../shared/`, copied: `scripts/doctor.txt` and `models.txt`
 - `data/guard/replies.txt`, `data/doctor/replies.txt`: the intent replies
 - `data/standin_distilbert.txt`: a copy of ENCODER's `results/standin_distilbert.txt` (thresholds and references; ROUTER never reads `../ENCODER`); `cache/standin_words_distilbert.store`: the word-vector cache
 - `tests/test_router.c` and the fixtures in `tests/data/`

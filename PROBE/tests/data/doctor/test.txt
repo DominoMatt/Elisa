@@ -1,7 +1,0 @@
-# Fixture doctor test examples.
-greeting	plain	Hello, how are you
-greeting	nokey	Good evening to you
-family	plain	My father is very strict
-family	nokey	Mum called me yesterday
-desire	plain	I want to travel the world
-desire	nokey	I would love a holiday

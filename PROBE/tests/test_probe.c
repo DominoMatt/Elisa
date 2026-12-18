@@ -32,9 +32,9 @@
 
 #define ERROR_SIZE 512
 #define DETAIL_SIZE 512
-#define GUARD_INTENTS_PATH "data/guard/intents.txt"
-#define SCRIPT_INTENTS_PATH "data/doctor/intents.txt"
-#define PROFILES_PATH "models.txt"
+#define GUARD_INTENTS_PATH "../shared/data/guard/intents.txt"
+#define SCRIPT_INTENTS_PATH "../shared/data/doctor/intents.txt"
+#define PROFILES_PATH "../shared/models.txt"
 #define FIXTURE_CACHE_DIRECTORY "build/probe_fixture/cache"
 #define FIXTURE_HEADS_DIRECTORY "build/probe_fixture/heads"
 #define FIXTURE_REPORT_PATH "build/probe_fixture/report.txt"
@@ -2153,10 +2153,10 @@ static void test_flow_cues_and_window(void)
     ReplyResult reply;
     size_t fill_index;
 
-    probe_flow_load("data", "doctor", &data);
+    probe_flow_load("../shared/data", "doctor", &data);
     check_true("flow: the reply texts are loaded", data.has_welcome_back && data.has_welcome_back_prefix
                                                     && data.has_hello_again);
-    probe_flow_load("data", "no_such_script", &data);
+    probe_flow_load("../shared/data", "no_such_script", &data);
     check_true("flow: a missing script folder turns the reply texts off", !data.has_hello_again);
 
     memset(&state, 0, sizeof(state));
@@ -3798,7 +3798,7 @@ static void test_ask_maths(void)
 
 /* ---- ask when unsure and walk the readings, in the chat (fixture stores) ---- */
 
-#define CLARIFY_PATH "data/clarify.txt"
+#define CLARIFY_PATH "../shared/data/clarify.txt"
 #define FIXTURE_CLARIFY_BAD_PATH "build/probe_fixture/clarify_bad.txt"
 
 static void write_text_file(const char *path, const char *text)

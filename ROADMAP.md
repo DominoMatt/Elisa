@@ -79,7 +79,7 @@ Consequences for the build:
 
 - Intents come in two tiers: **guard** (shared by every script) and
   **script** (one set per script; DOCTOR's 25 are the first).
-  `ROUTER/data/guard/` plus `ROUTER/data/<script>/`; one head is trained
+  `shared/data/guard/` plus `shared/data/<script>/`; one head is trained
   over both.
 - ROUTER offers a small C API (load a head, classify a vector or text) as
   well as its command line, so later layers and other programs can use it.
@@ -98,7 +98,7 @@ Consequences for the build:
 - **Layers.** Every layer lives in its own top-level folder, with its own
   Makefile (`make`, `make test`, `make check`, `make clean`) and README.
   Layers 1 to 6 stand alone: helpers are copied into each, not linked. Layers 7
-  and up share one copy of their common code in `shared/` (changed 2026-12-18,
+  and up share one copy of their common code, data and trained files in `shared/` (changed 2026-12-18,
   because the copies had drifted apart).
 - **Code style.** Clear, step-by-step code; descriptive names; named
   constants.
@@ -685,7 +685,7 @@ talk in `probe chat --test`, label the saved turns and the crisis flags
 with `probe label`, and the misses show which idioms the models do not
 know ("under the weather" read as feeling good). New training lines for
 those idioms, written separately from the held-out turns, retrain the
-heads in seconds (`probe heads`) with the encoders unchanged. No cloud,
+heads in seconds (`router train`) with the encoders unchanged. No cloud,
 no big model training: a local head tuned to how one person or one
 community talks. Keep the held-out turns honest: never train on them.
 

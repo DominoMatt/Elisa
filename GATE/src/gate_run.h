@@ -1,5 +1,4 @@
-/* The two jobs of the gate program: training the heads and measuring the
- * headroom. gate_run.c holds the file handling, main.c only the command
+/* The job of the gate program: measuring the headroom. gate_run.c holds the file handling, main.c only the command
  * line. Everything reads the cached vectors; no model is loaded. */
 #ifndef GATE_RUN_H
 #define GATE_RUN_H
@@ -11,8 +10,7 @@
 #define GATE_PATH_SIZE 512
 #define GATE_SCRIPT_NAME "doctor"
 #define GATE_GUARD_NAME "guard"
-/* The crisis floor of PROBE's saved heads (chosen there by 5-fold
- * cross-validation, probe tune), so the verdicts equal PROBE's. */
+/* The crisis floor of the out-of-fold verdicts when a saved head cannot be read. */
 #define GATE_CRISIS_FLOOR 0.15
 
 typedef struct {
@@ -28,9 +26,6 @@ typedef struct {
 extern const char *const GATE_MODEL_NAMES[GATE_MODEL_COUNT];
 
 void gate_default_options(GateOptions *options);
-
-/* gate heads: trains the three heads on the training set. Returns 0 on success. */
-int gate_command_heads(const GateOptions *options);
 
 /* gate headroom: the report on the test set and on the training set with
  * 5-fold cross-validation; writes the probability files. Returns 0 on success. */

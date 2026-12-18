@@ -1,6 +1,6 @@
 # shared
 
-Code that layers 7 and up use together: `ROUTER/`, `PROBE/`, `GATE/`, and later
+Code, data and trained files that layers 7 and up use together: `ROUTER/`, `PROBE/`, `GATE/`, and later
 `FRANKENSTEIN/`. There is one copy of each file here, so a fix reaches every
 layer. It is not a layer: it has no program and no tests of its own. The layers'
 Makefiles compile these files directly, and their tests cover them.
@@ -22,6 +22,34 @@ job: it is the fixed-rule gate, and the learned gate of `GATE/` would be its
 alternative. It is here, not in `GATE/`, because `ROUTER/` and `PROBE/` use it and no
 layer may have a path into another.
 
-The data folders are not shared: each layer still has its own `data/`.
+The rest:
 
-After a change here, run `make test` in `ROUTER/`, `PROBE/` and `GATE/`.
+| Folder or file | What it holds | In git |
+|---|---|---|
+| `data/guard/`, `data/doctor/` | intents, training and test lines, replies (the format is in `ROUTER/README.md`) | yes |
+| `data/clarify.txt`, `data/standin_distilbert.txt` | the "do you mean" phrases; the stand-in calibration | yes |
+| `scripts/` | the DOCTOR and guard scripts | yes |
+| `models.txt` | where the models are (paths relative to a layer's folder) | yes |
+| `cache/` | the embedding stores, made by `router embed` | no |
+| `heads/` | the trained heads and the cascade's thresholds, made by `router train`, `tune` and `cascadetune` | no |
+
+`ROUTER/` is the only layer that makes the files in `cache/` and `heads/` from the
+data. `PROBE/` adds the vectors of turns you type to `cache/`.
+
+## Files from before 2026-12-18
+
+Each layer used to have its own `cache/` and `heads/`. They are not in git, so
+they stay where they were until you move them. PROBE's are the ones to keep. From
+the `Elisa` folder:
+
+```
+mv PROBE/cache/*.store shared/cache/
+mv PROBE/heads/* shared/heads/
+```
+
+The old `ROUTER/cache`, `ROUTER/heads`, `GATE/cache` and `GATE/heads` are no longer
+read. Keep `PROBE/logs/` where it is: the chat still uses it.
+
+## After a change
+
+Run `make test` in `ROUTER/`, `PROBE/` and `GATE/`.
