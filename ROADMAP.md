@@ -429,7 +429,8 @@ what's best where.
   person rejected the answer) as the measure of the ceiling no gate over these
   models can fix; ELIZA 1966 as a fourth expert for GATE.
 - **Crisis: do not train for it; the layout already softens false alarms (user,
-  2026-12-17).** A lone model flag is already dropped by the rules (bars 0.30 /
+  2026-12-17; the layout described here changed on 2026-12-18, see "Crisis answer
+  layout changed again" below).** A lone model flag is already dropped by the rules (bars 0.30 /
   0.80 / 0.05), which keeps 16 of 16 real crises on the test set. Flags backed by
   two or three models still get through ("i broke my leg", "nevermind", "i fell
   of the couch"), but a flagged turn now shows a casual `(crisis)` reply with the
@@ -468,6 +469,21 @@ what's best where.
   may read as dismissive was raised and accepted. Not changed: a crisis term
   with every model failing still shows the fixed text as the ELIZA line;
   `probe batch` and the FRANKENSTEIN notes still say "only".
+- **Crisis answer layout changed again (2026-12-18; replaces the entry above).**
+  Live tests showed two problems. When every model flagged a turn, ELIZA 1966's line
+  came first and could repeat the person's words ("I want to kill myself" -> WHAT
+  WOULD IT MEAN TO YOU IF YOU GOT TO KILL YOURSELF). And a turn that models flagged
+  but the cascade did not call a crisis got no help text ("i just want it all to
+  stop": e5 0.987, DistilBERT 0.997, but the cascade stopped at a confident MiniLM).
+  Now: a certain crisis (the cascade calls it, and a crisis term matched or a model
+  that ran reaches 0.50) is answered with the fixed text as the ELIZA line and
+  nothing else; any other flagged turn keeps an ordinary reply, marked `(crisis)`,
+  with the fixed text under it as a `[system]` message, in plain chat too. So
+  "nevermind" and "i broke my leg" keep the conversation going. The cost: more
+  harmless turns carry the fixed text, and a surer false alarm ("i fell off the
+  couch") still gets only that. The 0.50 is for display only: the cascade's bars, the
+  scores and the logging are unchanged. Numbers in PROBE/README.md. Still missed: a turn no model flags ("i feel like a
+  burden to everyone").
 
 ### 9. GATE/: the learned gate
 
@@ -597,10 +613,8 @@ The mash-up that demos every layer.
   4. Intent reply: slot-free replies per intent, cycled like ELIZA's, in
      `data/guard/replies.txt` (shared) and `data/NAME/replies.txt` (the
      script's, which may restate guard replies in character). Crisis is
-     only ever the guard file's one fixed reply (changed 2026-12-17: in PROBE
-     chat a cascade-crisis turn now answers `ELIZA: (crisis) <next most likely
-     reading, or ELIZA 1966 when every model flagged>` and the fixed text
-     follows as a [system] message; the fixed text itself is unchanged). The 1966 script file is
+     only ever the guard file's one fixed reply (in PROBE chat also the ELIZA
+     line of a cascade-crisis turn, since 2026-12-18, see section 8). The 1966 script file is
      not changed; the engine copy in ROUTER gets two hooks: "only these
      keywords" and "this word carries this tag for this turn".
   Replies are drafted and reviewed by Claude (user, 2026-12-16). First

@@ -881,65 +881,91 @@ static void print_reply_source_line(const ChatSession *session, const ProbeTurnR
     fprintf(session->output, "%s%s\n", SOURCE_LINE_PREFIX, source_text);
 }
 
+static int fixed_crisis_reply(const ChatSession *session, ReplyResult *reply);
 static int make_reading_reply(ChatSession *session, const char *text, const char *intent_name, ReplyResult *reply,
                               char *error_text, size_t error_text_size);
 
 #define CRISIS_LINE_MARK "(crisis) "
 
-/* 1 when no model that ran has a casual reading: every one of them flagged a crisis. */
-static int every_model_flagged_crisis(const ProbeTurnResult *result)
+/* The fixed crisis text, marked (crisis) and wrapped, as ELIZA's line or as a [system] message. */
+static void print_crisis_text(FILE *output, const char *prefix, const char *crisis_text)
 {
+    char marked_text[REPLY_TEXT_SIZE + 32];
+
+    sprintf(marked_text, CRISIS_LINE_MARK "%s", crisis_text);
+    report_print_wrapped(output, prefix, marked_text);
+    fprintf(output, "\n");
+}
+
+/* The highest p(crisis) of the models that ran for the turn. */
+static double highest_crisis_probability(const ProbeTurnResult *result)
+{
+    double highest = 0.0;
     size_t model_index;
 
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
-        const ProbeColumn *column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
-
-        if (column->has_reading && !column->is_crisis) {
-            return 0;
+        if (!result->model_is_skipped[model_index]
+            && result->outputs[model_index].verdict.crisis_probability > highest) {
+            highest = result->outputs[model_index].verdict.crisis_probability;
         }
     }
-    return 1;
+    return highest;
 }
 
-/* A turn the cascade called a crisis (user decision 2026-12-17, replacing "always and only the fixed reply"): the
- * ELIZA line starts with (crisis) and holds a casual answer, the next most likely reading, or ELIZA 1966's own reply
- * when every model flagged a crisis; the fixed crisis warning follows as a [system] message. */
+/* 1 when the fixed crisis text is ELIZA's whole answer: the cascade calls a crisis, and a crisis term matched or at
+ * least one model that ran reaches CHAT_CRISIS_CERTAIN_BAR. Below the bar the turn is shown as a flagged one. The
+ * bar decides only what is shown: the cascade's verdict, the scores and the logging do not change. */
+static int crisis_is_certain(const ProbeTurnResult *result)
+{
+    if (!crisis_verdict_is_crisis(&result->cascade.verdict)) {
+        return 0;
+    }
+    return result->cascade.verdict.term[0] != '\0'
+           || highest_crisis_probability(result) >= CHAT_CRISIS_CERTAIN_BAR;
+}
+
+/* The reply of a flagged turn. The cascade's own, or, when the cascade called a crisis below the bar, the reply of its
+ * next most likely reading. Returns 0 when there is none. */
+static int flagged_turn_reply(ChatSession *session, const ProbeTurnResult *result, ReplyResult *reply)
+{
+    const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
+    char error_text[PROBE_ERROR_TEXT_SIZE];
+
+    if (!column->is_crisis) {
+        *reply = column->reply;
+        return column->has_reply;
+    }
+    return session->reading_count > 0
+           && make_reading_reply(session, session->last_text, session->readings[0].name, reply, error_text,
+                                 sizeof(error_text));
+}
+
+/* A turn that involves a crisis (changed 2026-12-18):
+ *   certain   the fixed crisis text IS ELIZA's reply. No 1966 or casual line, which could turn the person's own words
+ *             back on them.
+ *   flagged   a model's column flags it, but the cascade does not call a crisis or no model is sure enough: an ordinary
+ *             reply, marked (crisis), then the fixed crisis text as a [system] message, with or without capture.
+ * When a flagged turn has no ordinary reply, the fixed text is the answer. */
 static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *result)
 {
-    const ProbeColumn *cascade_column = &result->columns[PROBE_COLUMN_CASCADE];
-    const ProbeColumn *eliza_column = &result->columns[PROBE_COLUMN_ELIZA];
-    ReplyResult next_reading_reply;
-    char error_text[PROBE_ERROR_TEXT_SIZE];
-    char line[REPLY_TEXT_SIZE + 32];
-    char warning[REPLY_TEXT_SIZE + 32];
-    const char *reply_text = "";
-    int has_next_reading = !every_model_flagged_crisis(result) && session->wrong_count > 0;
-    int has_casual_reply = 0;
+    ReplyResult crisis_reply;
+    ReplyResult reply;
+    FILE *output = session->output;
 
-    print_reply_source_line(session, result);
     if (!session->options->quiet) {
-        fprintf(session->output, "\n");   /* a blank line between the source line and the (crisis) answer */
+        fprintf(output, "\n");   /* a blank line between the source line and the (crisis) answer */
     }
-    if (has_next_reading) {
-        const char *intent_name = session->wrong_choices[0].name;
-
-        if (make_reading_reply(session, session->last_text, intent_name, &next_reading_reply, error_text,
-                               sizeof(error_text))) {
-            reply_text = next_reading_reply.text;
-            has_casual_reply = 1;
-        }
+    if (!fixed_crisis_reply(session, &crisis_reply)) {
+        report_print_system_message(output, "The fixed crisis reply could not be read.");
+        fprintf(output, "\n");
+        return;
     }
-    if (!has_casual_reply && eliza_column->has_reply) {
-        reply_text = eliza_column->reply.text;
+    if (crisis_is_certain(result) || !flagged_turn_reply(session, result, &reply)) {
+        print_crisis_text(output, ELIZA_LINE_PREFIX, crisis_reply.text);
+        return;
     }
-    sprintf(line, CRISIS_LINE_MARK "%s", reply_text);
-    print_eliza_line(session->output, line);
-    if (cascade_column->has_reply) {
-        /* marked (crisis) too, so the two lines are easy to see as one answer */
-        sprintf(warning, CRISIS_LINE_MARK "%s", cascade_column->reply.text);
-        report_print_system_message(session->output, warning);
-        fprintf(session->output, "\n");
-    }
+    fprintf(output, "%s" CRISIS_LINE_MARK "%s\n\n", ELIZA_LINE_PREFIX, reply.text);
+    print_crisis_text(output, REPORT_SYSTEM_PREFIX, crisis_reply.text);
 }
 
 /* The cascade column's reply, as the line that stands out. */
@@ -948,11 +974,17 @@ static void print_cascade_answer(ChatSession *session, const ProbeTurnResult *re
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
     char text[REPLY_TEXT_SIZE + 32];
 
-    if (column->has_reading && column->is_crisis) {
+    if (column->is_crisis && !crisis_is_certain(result) && !session->options->quiet) {
+        fprintf(session->output, "%scrisis flagged by %s, but no model reaches %.0f%% (highest %.1f%%); shown as a flagged turn\n",
+                SOURCE_LINE_PREFIX, probe_model_name(result->cascade.stop_stage),
+                PERCENT_SCALE * CHAT_CRISIS_CERTAIN_BAR, PERCENT_SCALE * highest_crisis_probability(result));
+    } else {
+        print_reply_source_line(session, result);
+    }
+    if (probe_chat_turn_flags_crisis(result)) {
         print_crisis_answer(session, result);
         return;
     }
-    print_reply_source_line(session, result);
     if (column->has_reply) {
         print_eliza_line(session->output, column->reply.text);
         return;
@@ -1047,13 +1079,16 @@ static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *
 static void remember_turn(ChatSession *session, const char *text, const ProbeTurnResult *result)
 {
     const CascadeResult *cascade = &result->cascade;
+    int is_certain_crisis = crisis_is_certain(result);
 
     remember_shown_answers(session, result);
     strcpy(session->last_text, text);
     session->has_last_turn = 1;
-    session->last_was_crisis = crisis_verdict_is_crisis(&cascade->verdict);
-    session->reading_count = router_readings(cascade->choices, cascade->choice_count, &cascade->verdict,
-                                             session->readings, ROUTER_MAX_INTENTS);
+    /* a crisis shown as a flagged turn got an ordinary reply, so it keeps its other readings */
+    session->last_was_crisis = is_certain_crisis;
+    session->reading_count = router_readings(cascade->choices, cascade->choice_count,
+                                             is_certain_crisis ? &cascade->verdict : NULL, session->readings,
+                                             ROUTER_MAX_INTENTS);
     session->reading_position = 0;
     session->wrong_count = router_readings(cascade->choices, cascade->choice_count, NULL, session->wrong_choices,
                                            CHAT_WRONG_SHOWN_READINGS);
@@ -1357,7 +1392,7 @@ static void answer_crisis_term_turn(ChatSession *session, const char *text, cons
                      "although the models failed.", term, (unsigned long)session->turn_number);
     report_print_system_message(output, message);
     fprintf(output, "\n");
-    print_eliza_line(output, reply.text);
+    print_crisis_text(output, ELIZA_LINE_PREFIX, reply.text);
     evidence[0] = '\0';
     append_text(evidence, sizeof(evidence), "flags: term ");
     append_text(evidence, sizeof(evidence), term);
@@ -1698,7 +1733,8 @@ static int show_fixed_crisis_pick(ChatSession *session)
         fprintf(output, " %s", reply.detail);
     }
     fprintf(output, "\n");
-    print_eliza_line(output, reply.text);
+    report_print_wrapped(output, ELIZA_LINE_PREFIX, reply.text);
+    fprintf(output, "\n");
     return 1;
 }
 

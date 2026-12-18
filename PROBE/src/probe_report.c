@@ -20,14 +20,14 @@
 #define CRISIS_PREVIEW_MAX_CHARS 40
 #define CRISIS_PREVIEW_ELLIPSIS "..."
 
-void report_print_system_message(FILE *out, const char *message)
+void report_print_wrapped(FILE *out, const char *prefix, const char *message)
 {
-    size_t prefix_length = strlen(REPORT_SYSTEM_PREFIX);
+    size_t prefix_length = strlen(prefix);
     size_t column = prefix_length;
     size_t position = 0;
     int line_has_word = 0;
 
-    fprintf(out, "%s", REPORT_SYSTEM_PREFIX);
+    fprintf(out, "%s", prefix);
     while (message[position] != '\0') {
         size_t word_length = 0;
         size_t word_index;
@@ -59,6 +59,11 @@ void report_print_system_message(FILE *out, const char *message)
         position = position + word_length;
     }
     fprintf(out, "\n");
+}
+
+void report_print_system_message(FILE *out, const char *message)
+{
+    report_print_wrapped(out, REPORT_SYSTEM_PREFIX, message);
 }
 
 /* ------------------------------------------------------------------ */
@@ -323,10 +328,10 @@ void report_describe_reply_source(const Probe *probe,
         if (cascade->verdict.term[0] != '\0') {
             describe_term_hit(cascade->verdict.term, piece, sizeof(piece));
             append_to(out, out_size, piece);
-            append_to(out, out_size, "; the fixed crisis warning follows the reply");
+            append_to(out, out_size, "; answered with the fixed crisis reply");
             return;
         }
-        sprintf(piece, "crisis flagged by %s; the fixed crisis warning follows the reply", probe_model_name(cascade->stop_stage));
+        sprintf(piece, "crisis flagged by %s; answered with the fixed crisis reply", probe_model_name(cascade->stop_stage));
         append_to(out, out_size, piece);
         return;
     }

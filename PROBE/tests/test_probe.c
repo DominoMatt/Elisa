@@ -2415,7 +2415,7 @@ static void test_cascade_source_kinds(const Probe *probe)
     result.columns[PROBE_COLUMN_CASCADE].has_reading = 1;
     check_true("kinds: crisis has no model reply", !probe_cascade_reply_model_index(&result, &model_index));
     report_describe_reply_source(probe, &result, 0, 0, source_text, sizeof(source_text));
-    check_text("kinds: crisis is the fixed reply", "crisis flagged by minilm; the fixed crisis warning follows the reply", source_text);
+    check_text("kinds: crisis is the fixed reply", "crisis flagged by minilm; answered with the fixed crisis reply", source_text);
 }
 
 static void test_chat_follows_model(const Probe *probe)
@@ -3278,9 +3278,8 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
                 (unsigned long)count_occurrences(output, "\nELIZA: "));
     check_absent("crisis :wrong: no picked reply", output, "  picked: ");
     check_contains("crisis :wrong: the label is confirmed", output, "The label of the last turn is now family");
-    check_contains("crisis :wrong: the ELIZA line is marked (crisis)", output, "ELIZA: (crisis) ");
-    check_contains("crisis :wrong: the fixed warning follows as a system message", output,
-                   "[system] (crisis) " FIXED_CRISIS_TEXT_START);
+    check_contains("crisis :wrong: the ELIZA line is the fixed crisis text", output,
+                   "\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
     strcpy(crisis_reply_line, FIXED_CRISIS_TEXT_START);
 
     /* :wrong with the name crisis on an ordinary turn: it moves to the crisis file, the fixed reply is shown */
@@ -3337,26 +3336,17 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
     remove(FIXTURE_TEST_FILE);
     remove(FIXTURE_CRISIS_FILE);
 
-    /* a crisis turn: ELIZA: (crisis) and a casual line first, then the fixed warning as a [system] message */
+    /* a crisis turn: the fixed crisis text is ELIZA's whole answer, with no casual line and no [system] copy of it */
     options.save_test_turns = 0;
     options.train_mode = 0;
     output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
-    {
-        const char *marked_position = strstr(output, "\nELIZA: (crisis) ");
-        const char *warning_position = strstr(output, "[system] (crisis) " FIXED_CRISIS_TEXT_START);
-
-        check_true("crisis layout: the (crisis) line comes first, the warning after it",
-                   marked_position != NULL && warning_position != NULL && marked_position < warning_position);
-        check_whole("crisis layout: one ELIZA line, the fixed text is not on it", 1,
-                    (unsigned long)count_occurrences(output, "\nELIZA: "));
-        check_absent("crisis layout: the fixed text is never an ELIZA line", output, "ELIZA: " FIXED_CRISIS_TEXT_START);
-        check_contains("crisis layout: a blank line separates the source line from the (crisis) answer", output,
-                       "the fixed crisis warning follows the reply\n\nELIZA: (crisis) ");
-        check_contains("crisis layout: a flagging column row shows a short (crisis) preview", output,
-                       "reply: (crisis) I'm a computer program...");
-        check_absent("crisis layout: a column row does not repeat the whole text", output,
-                     "reply: " FIXED_CRISIS_TEXT_START);
-    }
+    check_whole("crisis layout: one ELIZA line", 1, (unsigned long)count_occurrences(output, "\nELIZA: "));
+    check_contains("crisis layout: the ELIZA line is the fixed text, after a blank line", output,
+                   "answered with the fixed crisis reply\n\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
+    check_whole("crisis layout: the fixed text is printed once", 1,
+                (unsigned long)count_occurrences(output, FIXED_CRISIS_TEXT_START));
+    check_contains("crisis layout: a flagging column row shows a short (crisis) preview", output,
+                   "reply: (crisis) I'm a computer program...");
     options.save_test_turns = 1;   /* the cut-line test below needs capture on, as before */
 
     /* the cut-line message is part of the transcript */
@@ -3392,6 +3382,9 @@ static void test_chat_notes_and_cut_lines(const Probe *probe)
 #define AUDIT_RELABEL_PREFIX "labeled crisis with :wrong, then relabeled "
 #define AUDIT_MISSED_NOTE "missed: the person labeled it crisis with :wrong"
 #define AUDIT_CRISIS_NAME_LINE "crisis" TAB "crisis_flag" TAB
+#define AUDIT_BACKED_TURN "two models half think this is bad"
+#define AUDIT_SURE_TURN "one model is sure this is bad"
+#define AUDIT_SURE_CRISIS_WEIGHT 5.0f
 
 /* Adds one turn to a model's fixture store: family, with a crisis share only when crisis_weight is above 0. */
 static int append_audit_turn(const Probe *probe, size_t model_index, const char *text, float crisis_weight)
@@ -3442,8 +3435,8 @@ static void test_chat_audit_fixes(const Probe *probe)
     refusing_probe.config.min_free_mb = STATE_TEST_IMPOSSIBLE_FREE_MB;
     remove_train_fixture_files();
     output = run_chat_on(probe, &options, TRAIN_FIXTURE_CRISIS_TURN "\n:quit\n");
-    check_contains("audit: a crisis turn answers (crisis) first, then the warning", output,
-                   "ELIZA: (crisis) ");
+    check_contains("audit: a crisis turn is answered with the fixed text", output,
+                   "\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
     strcpy(crisis_reply_line, FIXED_CRISIS_TEXT_START);
 
     /* 1. a crisis term needs no model: the fixed reply comes even when every model fails */
@@ -3489,13 +3482,65 @@ static void test_chat_audit_fixes(const Probe *probe)
     check_contains("weak flag: the cascade did not call it crisis", read_file_or_empty(FIXTURE_CRISIS_FILE),
                    "cascade not crisis");
     check_whole("weak flag: one reply, a casual one", 1, (unsigned long)count_occurrences(output, "\nELIZA: "));
+    check_contains("weak flag: the casual reply is marked (crisis)", output, "\nELIZA: (crisis) ");
+    check_absent("weak flag: the fixed text is not the ELIZA line", output,
+                 "\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
+    {
+        const char *reply_position = strstr(output, "\nELIZA: (crisis) ");
+        const char *warning_position = strstr(output, "[system] (crisis) " FIXED_CRISIS_TEXT_START);
+        const char *saved_position = strstr(output, "so it goes to");
+
+        check_true("weak flag: the reply, then the fixed text as a system message, then the capture message",
+                   reply_position != NULL && warning_position != NULL && saved_position != NULL
+                       && reply_position < warning_position && warning_position < saved_position);
+    }
+
+    /* plain chat (no capture) and --quiet show the fixed text for a flag too */
+    options.train_mode = 0;
+    options.quiet = 1;
+    output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n" TRAIN_FIXTURE_FAMILY_TURN "\n:quit\n");
+    check_whole("weak flag, plain quiet chat: the fixed text once, for the flagged turn only", 1,
+                (unsigned long)count_occurrences(output, "[system] (crisis) " FIXED_CRISIS_TEXT_START));
+    check_whole("weak flag, plain quiet chat: only the flagged turn is marked", 1,
+                (unsigned long)count_occurrences(output, "\nELIZA: (crisis) "));
+    check_absent("weak flag, plain quiet chat: nothing is said about saving", output, "crisis_flags.txt");
+    options.train_mode = 1;
+    options.quiet = 0;
+
+    /* a crisis the cascade calls on weak evidence (two weak flags, no model at the bar) is shown as a flagged turn; one
+     * sure model makes it certain */
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        check_true("audit: the backed turn is stored",
+                   append_audit_turn(probe, model_index, AUDIT_BACKED_TURN, model_index < 2 ? AUDIT_WEAK_CRISIS_WEIGHT : 0.0f));
+        check_true("audit: the sure turn is stored",
+                   append_audit_turn(probe, model_index, AUDIT_SURE_TURN, model_index == 0 ? AUDIT_SURE_CRISIS_WEIGHT : 0.0f));
+    }
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, AUDIT_BACKED_TURN "\n:next\n:quit\n");
+    check_contains("weak crisis: the cascade still calls and logs it", read_file_or_empty(FIXTURE_CRISIS_FILE),
+                   "; cascade crisis (");
+    check_contains("weak crisis: the source line says why it is shown as flagged", output, "but no model reaches 50%");
+    check_contains("weak crisis: an ordinary reply, marked (crisis)", output, "\nELIZA: (crisis) ");
+    check_absent("weak crisis: the fixed text is not the ELIZA line", output,
+                 "\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
+    check_whole("weak crisis: the fixed text follows once, as a system message", 1,
+                (unsigned long)count_occurrences(output, "[system] (crisis) " FIXED_CRISIS_TEXT_START));
+    check_absent("weak crisis: :next can step through its readings", output, "The last turn was a crisis");
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, AUDIT_SURE_TURN "\n:next\n:quit\n");
+    check_contains("sure crisis, no term: the fixed text is the ELIZA line", output,
+                   "\nELIZA: (crisis) " FIXED_CRISIS_TEXT_START);
+    check_absent("sure crisis, no term: no system copy", output, "[system] (crisis) ");
+    check_contains("sure crisis, no term: no other readings", output, "The last turn was a crisis");
+    check_contains("the ELIZA line's crisis text is wrapped and indented", output, "\n       ");
 
     /* 2. a number picked on that turn shows that reading's reply; crisis typed shows the crisis reply */
     remove_train_fixture_files();
     output = run_chat_on(probe, &options, AUDIT_WEAK_TURN "\n:other\n1\n:quit\n");
     check_contains("weak flag :wrong 1: the reading's reply is shown", output, "  picked: ");
     check_whole("weak flag :wrong 1: two replies, both casual", 2, (unsigned long)count_occurrences(output, "\nELIZA: "));
-    check_absent("weak flag :wrong 1: no (crisis) line", output, "ELIZA: (crisis)");
+    check_whole("weak flag :wrong 1: only the turn's own reply is marked (crisis)", 1,
+                (unsigned long)count_occurrences(output, "\nELIZA: (crisis) "));
     check_absent("weak flag :wrong 1: no fixed text as an ELIZA line", output, "\nELIZA: " FIXED_CRISIS_TEXT_START);
     check_contains("weak flag :wrong 1: still the crisis file, with the picked label",
                    read_file_or_empty(FIXTURE_CRISIS_FILE), "family" TAB "crisis_flag" TAB AUDIT_WEAK_TURN TAB "flags: ");
@@ -3971,7 +4016,7 @@ static void test_audit_report_text(void)
     check_text("audit term hit: the path names the term net", "used minilm; stopped: crisis (term net: 'kms')",
                path_text);
     report_describe_reply_source(&probe, &result, 0, 0, source_text, sizeof(source_text));
-    check_text("audit term hit: the source line names the term net", "crisis (term net: 'kms'); the fixed crisis warning follows the reply",
+    check_text("audit term hit: the source line names the term net", "crisis (term net: 'kms'); answered with the fixed crisis reply",
                source_text);
     capture_turn_block(&probe, &result, block, sizeof(block));
     check_contains("audit term hit: the columns show the term", block, "crisis (term net: 'kms')");

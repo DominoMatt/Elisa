@@ -35,7 +35,10 @@
 #define REPORT_SYSTEM_PREFIX "[system] "
 #define REPORT_SYSTEM_WIDTH 72
 
-/* Prints message as "[system] ...", wrapped at REPORT_SYSTEM_WIDTH columns. */
+/* Prints prefix and message, wrapped at REPORT_SYSTEM_WIDTH columns; later lines are indented by the prefix's length. */
+void report_print_wrapped(FILE *out, const char *prefix, const char *message);
+
+/* Prints message as "[system] ...", wrapped the same way. */
 void report_print_system_message(FILE *out, const char *message);
 
 /* The cascade's path, as the line under its row: "used minilm; stopped: minilm

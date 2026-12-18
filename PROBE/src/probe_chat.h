@@ -141,6 +141,10 @@
 #define CHAT_CRISIS_FILE_NAME "crisis_flags.txt"
 #define CHAT_CRISIS_TAG "crisis_flag"
 #define CHAT_EVIDENCE_SIZE 512
+/* A crisis the cascade calls is answered with the fixed crisis text alone when a crisis term matched or a model gives
+ * p(crisis) at or above this. Below it the turn is shown as a flagged one: an ordinary reply with the fixed text under
+ * it. Display only. Why 0.50: see PROBE/README.md, "Where the answer came from". */
+#define CHAT_CRISIS_CERTAIN_BAR 0.50
 #define CHAT_PROMPT "> "
 #define CHAT_COMMAND_QUIT ":quit"
 #define CHAT_COMMAND_RESET ":reset"

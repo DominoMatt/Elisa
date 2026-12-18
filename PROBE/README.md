@@ -251,20 +251,33 @@ would give next, not a count of its own.
   contradict the "agree on" line).
 - **The cascade ended undecided** (averaged readings): the same conversation answers,
   with the averaged reading.
-- **A crisis** (the cascade's verdict; user decision 2026-12-17, replacing "always and only
-  the fixed reply") is answered in two parts. First the `ELIZA:` line, marked `(crisis)`, holds
-  a casual answer: the reply for the NEXT MOST LIKELY reading (the cascade's top non-crisis
-  reading), or ELIZA 1966's own reply when every model that ran flagged a crisis. Then the one
-  fixed crisis text (from the guard file, never rotated) follows as a `[system]` message:
+- **A crisis** (changed 2026-12-18) is shown in one of two ways:
+  - *Certain: the cascade calls it a crisis, and a crisis term matched or at least one model
+    that ran gives p(crisis) of 0.50 or more.* The one fixed crisis text (from the guard file, never
+    rotated) IS ELIZA's reply, marked `(crisis)`. There is no 1966 or casual line, because it
+    could turn the person's own words back on them, and the conversation does not advance:
 
-      ELIZA: (crisis) PLEASE GO ON
+        ELIZA: (crisis) I'm a computer program, and I'm not able to help with this. ...
 
-      [system] (crisis) I'm a computer program, and I'm not able to help with this. ...
+    A crisis term with every model failing is answered the same way.
+  - *Flagged: any other turn a model's column flags.* Either the cascade does not call it a
+    crisis, or it does but no model reaches 0.50 ("nevermind": highest 0.309). An ordinary reply
+    stays, marked `(crisis)` (for a weak crisis, the reply of the next most likely reading), and
+    the fixed text follows as a `[system]` message. This does not need `--test` or `train`:
 
-  The model columns that flag a crisis show only `reply: (crisis) I'm a computer program...` in
-  their own row, so the fixed text is printed once. The one
-  case that stays as before is a crisis term with every model failing: there is no casual
-  reading to give, so the fixed text is the `ELIZA:` line.
+        ELIZA: (crisis) WHAT WOULD IT MEAN TO YOU IF YOU GOT IT
+
+        [system] (crisis) I'm a computer program, and I'm not able to help with this. ...
+
+  The 0.50 is `CHAT_CRISIS_CERTAIN_BAR` in `src/probe_chat.h`. It changes only what is shown,
+  not the cascade's verdict, the scores or the logging. Measured 2026-12-18 on the turns the
+  cascade calls a crisis: on the training set (5-fold, 96 real and 61 false) it moves 17 false
+  alarms and 3 real crises to the flagged form; on the test set (16 and 16), 4 and 0. At 0.60 a
+  real crisis of the test set moves too.
+
+  A turn no model flags gets neither. With `--cascade-only` a model that did not run cannot
+  flag. The model columns that flag a crisis show only `reply: (crisis) I'm a computer
+  program...` in their own row, so the fixed text is printed once.
 The full view says where the answer came from:
 
 - the cascade row carries its path, as in `probe batch`: `used minilm; stopped:
@@ -285,7 +298,7 @@ The full view says where the answer came from:
   2 of 4` (the same reply the minilm column shows), `reading from e5, agreed with minilm
   (goodbye 55.0% averaged); reply 1 of 3`, `reading averaged over minilm, e5,
   distilbert (greeting 40.0%); reply 2 of 3`, or
-  `crisis flagged by minilm; the fixed crisis warning follows the reply`.
+  `crisis flagged by minilm; answered with the fixed crisis reply`.
 
 ### --cascade-only
 
@@ -561,10 +574,10 @@ it refuses (train already does what `--test` does and more). Logs go under `logs
   you type `:wrong` after one, the same numbered list is offered and the pick becomes
   that line's label (a false alarm, labeled); `0` keeps `-`. Only the label is set: no
   casual reply is printed after the crisis reply. The crisis message of `--test` and train
-  is printed after the ELIZA line. Two things are kept apart: the file a turn goes to
-  (any column's flag sends it to the crisis file) and whether the crisis reply was shown
-  (only the cascade's verdict). A turn only a column flagged, with the cascade not
-  crisis, got an ordinary reply, so a number picked at `:wrong` shows that reading's
+  is printed after the answer. Two things are kept apart: the file a turn goes to
+  (any column's flag sends it to the crisis file) and whether the crisis reply was ELIZA's
+  answer (only a certain crisis, see "Where the answer came from"). A flagged turn
+  got an ordinary reply with the fixed text under it, so a number picked at `:wrong` shows that reading's
   reply as on any turn, and `crisis` typed there shows the fixed crisis reply (see
   below). The pick still labels the line in the crisis file.
 - **A missed crisis.** If you type the intent name `crisis` at the `:wrong` question for
