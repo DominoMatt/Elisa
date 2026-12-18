@@ -531,7 +531,7 @@ The mash-up that demos every layer.
   agree. Crisis stops it at once. A first simulation on the test set
   (thresholds not yet cross-validated) matched the three-model vote
   (87.8%) at about a quarter of the encoding time. It is GATE's baseline.
-  **Built 2026-12-16** (`router_cascade`): thresholds chosen by 5-fold CV
+  **Built 2026-12-16** (`router_cascade`, since 2026-12-18 `shared/gate_cascade`): thresholds chosen by 5-fold CV
   on the training set (stop when MiniLM's top pick is at least 0.80, or two
   models agree). On the 443 test turns, with crisis rules applied: 84.9%
   against 84.0% for the vote, crisis 16 of 16, false alarms 28 against 39,

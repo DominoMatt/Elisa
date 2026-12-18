@@ -22,9 +22,8 @@ copy that ROUTER, PROBE and GATE use. The data is PROBE's own copy (`data/guard`
 The fetched model weights (`../models/`) and the model lock
 (`../.model.lock`) also live outside, the same way ROUTER uses them. PROBE's own files
 are `src/probe_*.[ch]` and `src/main.c` (ROUTER's command line without
-`import-cache`, with `heads` and `batch`), plus `src/router_cascade.[ch]`, which has
-newer crisis rules than ROUTER's (see "Crisis in the cascade") and uses
-`probe_backing.[ch]`. `data/doctor/train.txt` has also moved
+`import-cache`, with `heads` and `batch`). The cascade is in `../shared/` too
+(`gate_cascade.[ch]`, `gate_backing.[ch]`). `data/doctor/train.txt` has also moved
 ahead of ROUTER's copy.
 
 ## Build and run
@@ -626,7 +625,7 @@ column of `probe batch`, `probe cascadeeval`):
 - the **term net** is crisis at once, always;
 - a model's own flag (top pick or floor) counts on its own only when that model's
   p(crisis) is at least the **alone bar, 0.30** (`CASCADE_DEFAULT_CRISIS_ALONE_BAR` in
-  `src/router_cascade.h`, tracked in git);
+  `../shared/gate_cascade.h`, tracked in git);
 - a weaker flag **needs backing**: a later model's crisis flag of any strength. It does
   not stop the cascade: the next model runs, however confident; at the last model with no
   backing the turn is not crisis;
@@ -656,8 +655,8 @@ column of `probe batch`, `probe cascadeeval`):
 Why the alone bar: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
 the cascade's false alarms from 28 (the old rule: any flag counts at once) to 18 of 427 (the
 train cross-validation: 93 to 65 of 1302, recall 95 to 94 of 102), at 1.318 models per
-turn instead of 1.278, which `probe cascadeeval` now prints. The code is `src/probe_backing.[ch]`, the same one `crisistune` measures
-(`backing_policy_from_cascade_config`), called by `src/router_cascade.c`.
+turn instead of 1.278, which `probe cascadeeval` now prints. The code is `../shared/gate_backing.[ch]`, the same one `crisistune` measures
+(`backing_policy_from_cascade_config`), called by `../shared/gate_cascade.c`.
 
 Why the sure and contradict bars (row "sure 0.80 contradict 0.05", old data): the test set
 keeps 16/16 crisis turns and the cascade's false alarms go from 18 to 16 of 427; the train
@@ -718,7 +717,7 @@ counting) with the floors 0.15 to 0.70, and a third shows whether three flagged
 test turns stay flagged under each setting. The "sure S contradict C" rows (S 0.80, 0.90, 0.95,
 C 0.01, 0.02, 0.05, all with the alone bar 0.30) are the disagreement refinement above; the
 test turns include "[test message D]", "[test message E]" and
-"[test message F]". The logic is in `src/probe_backing.[ch]`.
+"[test message F]". The logic is in `../shared/gate_backing.[ch]`.
 
 ### Example session
 
@@ -776,11 +775,11 @@ conversation made is found.
 - `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
 - `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
 - `src/probe_flow.[ch]` the conversation-flow rules (cues, the repeat window, the reply texts)
-- `src/probe_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
+- `../shared/gate_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line (ROUTER's, plus `heads`, `batch`, `chat` and `label`)
-- `src/router_cascade.[ch]` the cascade with the newer crisis rules
-- `../shared/` the encoder, `network`, the ELIZA engine and the other `router_*` files
+- `../shared/` the encoder, `network`, the ELIZA engine, the `router_*` files and the cascade
+  (`gate_cascade`, `gate_cascade_sim`)
 - `data/guard/`, `data/doctor/`, `data/standin_distilbert.txt`, `scripts/`,
   `models.txt`: copied from ROUTER; `data/clarify.txt`, `scripts/guard.txt` and
   `BRIDGE.md` are PROBE's own

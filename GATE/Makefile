@@ -1,6 +1,5 @@
 # GATE build. Plain ANSI C (C89), standard library plus -lm.
-# The gate_*.c files and main.c are GATE's own; router_cascade and
-# probe_backing are copies of PROBE's. The rest is in ../shared.
+# src/ has GATE's own files; the rest, the cascade included, is in ../shared.
 
 CC ?= gcc
 CFLAGS_COMMON = -std=c89 -pedantic -Wall -Wextra -Werror
@@ -16,8 +15,8 @@ LAYER_SOURCES = $(SHARED_DIR)/wordpiece.c $(SHARED_DIR)/unicode_tables.c $(SHARE
                  $(SHARED_DIR)/model_config.c $(SHARED_DIR)/model_profile.c $(SHARED_DIR)/encoder.c $(SHARED_DIR)/model_session.c \
                  $(SHARED_DIR)/network.c $(SHARED_DIR)/rng.c $(SHARED_DIR)/file_util.c \
                  $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c $(SHARED_DIR)/router_api.c \
-                 $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c src/router_cascade.c \
-                 $(SHARED_DIR)/router_cascade_sim.c $(SHARED_DIR)/router_eval.c src/probe_backing.c
+                 $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/gate_cascade.c \
+                 $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/gate_backing.c
 GATE_SOURCES = src/gate_headroom.c src/gate_report.c src/gate_run.c
 
 LIBRARY_SOURCES = $(LAYER_SOURCES) $(GATE_SOURCES)

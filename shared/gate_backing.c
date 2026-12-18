@@ -1,5 +1,5 @@
-/* See probe_backing.h. */
-#include "probe_backing.h"
+/* See gate_backing.h. */
+#include "gate_backing.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -95,7 +95,7 @@ int backing_all_models_is_crisis(const BackingPolicy *policy, const CrisisVerdic
     return weak_flag_count >= 2;
 }
 
-/* The same test as the cascade's own (router_cascade.c keeps it private): on the stage's readings, which have no
+/* The same test as the cascade's own (gate_cascade.c keeps it private): on the stage's readings, which have no
  * crisis class (a crisis flag that is not counted is not a confident top). */
 static int output_is_confident(const CascadeConfig *config, const CascadeModelOutput *output)
 {

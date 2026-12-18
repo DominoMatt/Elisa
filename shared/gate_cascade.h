@@ -14,7 +14,7 @@
  *                 top intent of an earlier stage that ran.
  *
  * Which crisis flags count (the user's decision of 2026-12-16, the policy of
- * probe_backing.[ch], "all flags" scope): the term net always counts at once.
+ * gate_backing.[ch], "all flags" scope): the term net always counts at once.
  * A model's own flag (top pick or floor) counts on its own only when its
  * p(crisis) is at least config.crisis_alone_bar (CASCADE_DEFAULT_CRISIS_ALONE_BAR,
  * 0.30). A weaker flag is pending and needs BACKING: a later model's crisis
@@ -48,8 +48,7 @@
  *   UNDECIDED  the average over the stages that ran
  * result.verdict is the verdict of the stage that ended the cascade.
  *
- * Using it (PROBE and FRANKENSTEIN copy this file, router_cascade.c and what
- * router_api.h needs):
+ * Using it (from any layer that compiles ../shared):
  *
  *     CascadeConfig config;
  *     cascade_config_load("heads/cascade.doctor.txt", &config, error, sizeof(error));
@@ -85,8 +84,8 @@
  * time in serial mode.
  * The decision for each text depends only on that text's own answers, so
  * batch and one-text-at-a-time runs give identical results. */
-#ifndef ROUTER_CASCADE_H
-#define ROUTER_CASCADE_H
+#ifndef GATE_CASCADE_H
+#define GATE_CASCADE_H
 
 #include <stddef.h>
 

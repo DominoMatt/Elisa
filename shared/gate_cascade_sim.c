@@ -1,7 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "router_cascade_sim.h"
+#include "gate_cascade_sim.h"
 
 typedef struct {
     const CascadeSimTable *table;

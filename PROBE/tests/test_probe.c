@@ -17,7 +17,7 @@
 
 #include "model_profile.h"
 #include "probe_ask.h"
-#include "probe_backing.h"
+#include "gate_backing.h"
 #include "probe_batch.h"
 #include "probe_chat.h"
 #include "probe_clarify.h"
@@ -27,7 +27,7 @@
 #include "probe_report.h"
 #include "probe_summary.h"
 #include "router_cache.h"
-#include "router_cascade.h"
+#include "gate_cascade.h"
 #include "router_head.h"
 
 #define ERROR_SIZE 512
@@ -1346,7 +1346,7 @@ static void test_crisis_file_label(const Probe *probe)
     remove(FIXTURE_LABEL_FILE);
 }
 
-/* ---- crisis backing (probe_backing): policies on fake verdicts ---- */
+/* ---- crisis backing (gate_backing): policies on fake verdicts ---- */
 
 #define BACKING_TEST_CLASS_COUNT 4
 #define BACKING_TEST_CRISIS_CLASS 3

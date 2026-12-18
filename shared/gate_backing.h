@@ -38,14 +38,14 @@
  * is not yet backed does NOT stop the cascade: the next model runs, however
  * confident the answers are, until the last model; at the last model with no
  * backing the turn is not crisis. With no weak flag pending the ordinary
- * stopping rules apply (confident, agree), as in router_cascade.c. */
-#ifndef PROBE_BACKING_H
-#define PROBE_BACKING_H
+ * stopping rules apply (confident, agree), as in gate_cascade.c. */
+#ifndef GATE_BACKING_H
+#define GATE_BACKING_H
 
 #include <stddef.h>
 
-#include "router_cascade.h"
-#include "router_cascade_sim.h"
+#include "gate_cascade.h"
+#include "gate_cascade_sim.h"
 #include "router_crisis.h"
 #include "router_data.h"
 
@@ -69,7 +69,7 @@ typedef enum {
     BACKING_FLAG_NEEDS_BACKING   /* a weak model flag */
 } BackingFlag;
 
-/* The policy the real cascade uses (router_cascade.c): all flags need backing
+/* The policy the real cascade uses (gate_cascade.c): all flags need backing
  * below config->crisis_alone_bar. This is the row of probe crisistune with
  * that bar. */
 void backing_policy_from_cascade_config(const CascadeConfig *config, BackingPolicy *policy);

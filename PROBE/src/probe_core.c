@@ -8,7 +8,7 @@
 
 #include "memory_gate.h"
 #include "model_session.h"
-#include "probe_backing.h"
+#include "gate_backing.h"
 #include "router_cache.h"
 #include "router_standin.h"
 

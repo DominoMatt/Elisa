@@ -27,18 +27,18 @@ Options for both commands: `--data DIR`, `--cache DIR`, `--heads DIR`,
 ## What is shared and what is copied
 
 The encoder chain, the network and most `router_*` files come from `../shared/`,
-the one copy that ROUTER, PROBE and GATE use. The files in the table are GATE's
+the one copy that ROUTER, PROBE and GATE use, and so does the cascade it is measured
+against (`gate_cascade`, `gate_backing`, `gate_cascade_sim`). The files in the table are GATE's
 own copies, taken from PROBE at the commit after `3dadc20`. They are not edited
 here, so a `diff` against PROBE shows what PROBE changed since: today that is `data/doctor/train.txt`, which still has the 16 "I'm back" lines PROBE
 removed on 2026-12-17).
 
 | In GATE | Copied from |
 | --- | --- |
-| `src/router_cascade`, `probe_backing` (.c and .h) | `PROBE/src/` |
 | `models.txt` | `PROBE/models.txt` (its `../models/...` paths work from GATE too) |
 | `data/doctor/{intents,replies,train,test,eliza_map}.txt` | `PROBE/data/doctor/` |
 | `data/guard/*.txt` (intents, replies, train, test, crisis_terms) | `PROBE/data/guard/` |
-| `data/cascade.doctor.txt` | `PROBE/heads/cascade.doctor.txt` (confidence 0.90, margin 0; the default crisis bars come from `router_cascade.h`) |
+| `data/cascade.doctor.txt` | `PROBE/heads/cascade.doctor.txt` (confidence 0.90, margin 0; the default crisis bars come from `gate_cascade.h`) |
 | `cache/{minilm,e5,distilbert}.store` (git-ignored) | `PROBE/cache/` |
 
 GATE's own files: `src/main.c`, `src/gate_run.[ch]` (loading and the two

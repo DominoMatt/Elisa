@@ -25,7 +25,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#include "router_cascade.h"
+#include "gate_cascade.h"
 #include "router_data.h"
 
 #define ASK_NO_CLASS ((size_t)-1)

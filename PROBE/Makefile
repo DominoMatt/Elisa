@@ -1,6 +1,6 @@
 # Probe build. Plain ANSI C (C89), standard library plus -lm.
-# src/ has PROBE's own files and its cascade; the encoder, the network, the
-# ELIZA engine and the rest of the router are in ../shared.
+# src/ has PROBE's own files; the encoder, the network, the ELIZA engine, the
+# router and the cascade are in ../shared.
 
 CC ?= gcc
 CFLAGS_COMMON = -std=c89 -pedantic -Wall -Wextra -Werror
@@ -27,16 +27,16 @@ ELIZA_HEADERS = $(SHARED_DIR)/eliza.h $(SHARED_DIR)/eliza_internal.h $(SHARED_DI
 ROUTER_SOURCES = $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c \
                  $(SHARED_DIR)/router_baseline.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/router_api.c \
                  $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/router_reply.c \
-                 src/router_cascade.c $(SHARED_DIR)/router_cascade_sim.c $(SHARED_DIR)/router_standin.c
+                 $(SHARED_DIR)/gate_cascade.c $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_standin.c
 ROUTER_HEADERS = $(SHARED_DIR)/router_data.h $(SHARED_DIR)/router_cache.h $(SHARED_DIR)/router_head.h \
                  $(SHARED_DIR)/router_baseline.h $(SHARED_DIR)/router_eval.h $(SHARED_DIR)/router_api.h \
                  $(SHARED_DIR)/router_crisis.h $(SHARED_DIR)/router_tune.h $(SHARED_DIR)/router_reply.h \
-                 src/router_cascade.h $(SHARED_DIR)/router_cascade_sim.h $(SHARED_DIR)/router_standin.h
+                 $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h
 
 PROBE_SOURCES = src/probe_batch.c src/probe_summary.c src/probe_core.c src/probe_report.c \
-                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c src/probe_backing.c src/probe_flow.c
+                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c $(SHARED_DIR)/gate_backing.c src/probe_flow.c
 PROBE_HEADERS = src/probe_batch.h src/probe_summary.h src/probe_core.h src/probe_report.h \
-                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h src/probe_backing.h src/probe_flow.h
+                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h $(SHARED_DIR)/gate_backing.h src/probe_flow.h
 
 LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES) $(PROBE_SOURCES)
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(PROBE_HEADERS)

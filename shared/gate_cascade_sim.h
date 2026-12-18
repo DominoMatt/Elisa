@@ -4,12 +4,12 @@
  * built on them answers the cascade. Used by router cascadetune (the choice
  * of thresholds) and router cascadeeval (the report). Not part of the API
  * that PROBE or FRANKENSTEIN copy. */
-#ifndef ROUTER_CASCADE_SIM_H
-#define ROUTER_CASCADE_SIM_H
+#ifndef GATE_CASCADE_SIM_H
+#define GATE_CASCADE_SIM_H
 
 #include <stddef.h>
 
-#include "router_cascade.h"
+#include "gate_cascade.h"
 #include "router_data.h"
 
 typedef struct {

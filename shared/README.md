@@ -14,13 +14,14 @@ stands alone, with its own copies, because each shows one step of AI history.
 | `encoder`, `model_*`, `safetensors`, `tensor_ops`, `json`, `memory_gate` | the transformer encoder and the memory gate | `ENCODER/` |
 | `network`, `rng`, `file_util` | the backpropagation network and helpers | `BACKPROP/` |
 | `eliza`, `eliza_internal.h`, `eliza_script`, `sexpr`, `text_util` | the ELIZA engine, with the reply hooks added; `ELIZA/` keeps the 1966 version | `ELIZA/`, `ROUTER/` |
+| `gate_cascade`, `gate_backing`, `gate_cascade_sim` | the cascade: which model to ask, when to stop, which crisis flags count, and its simulation | `ROUTER/`, `PROBE/` |
 | `router_*` | intents, embedding store, heads, crisis verdicts, tuning, replies, stand-ins | `ROUTER/` |
 
-Not here yet, because the copies differ: `router_cascade.[ch]` (`ROUTER/` has an
-older version without the newer crisis rules) and `probe_backing.[ch]`, which
-belongs with it. Each layer keeps its own in `src/`. `router_cascade_sim.c` is here
-and uses the `router_cascade.h` of the layer that compiles it.
+The cascade is named `gate_*` because choosing which model to trust is the gate's
+job: it is the fixed-rule gate, and the learned gate of `GATE/` would be its
+alternative. It is here, not in `GATE/`, because `ROUTER/` and `PROBE/` use it and no
+layer may have a path into another.
 
-The data folders are not shared either: each layer still has its own `data/`.
+The data folders are not shared: each layer still has its own `data/`.
 
 After a change here, run `make test` in `ROUTER/`, `PROBE/` and `GATE/`.

@@ -2,9 +2,9 @@
 
 Routes a user turn to an **intent by meaning**, instead of by keyword. It is
 layer 7 of Elisa, in plain ANSI C (C89), standard library plus `-lm`. The
-encoder, the backpropagation network, the ELIZA engine and most of ROUTER's own
-code are in `../shared/`, which PROBE and GATE use too; `src/` has the command
-line and the cascade. The shared ELIZA engine has two small additions (see
+encoder, the backpropagation network, the ELIZA engine, ROUTER's own code and
+the cascade are in `../shared/`, which PROBE and GATE use too; `src/` has only the
+command line. The shared ELIZA engine has two small additions (see
 Replies); the `ELIZA/` layer folder is not changed.
 
 A sentence goes through a pretrained encoder (MiniLM, e5 or DistilBERT, run by
@@ -39,9 +39,8 @@ picks the intent by meaning. Letting the 1966 keyword match answer when the head
 is not confident (the **fallback**) was measured and dropped: it cost MiniLM and e5
 more than it gained DistilBERT (see Results). `eval` and `route` still report it.
 
-PROBE is ahead of ROUTER in two places that are not shared yet: the cascade
-(`src/router_cascade.[ch]`, newer crisis rules) and the training lines. Use PROBE's,
-not these, until the two are brought together.
+PROBE's training lines are ahead of ROUTER's (the data folders are not shared).
+Use PROBE's, not these, until the two are brought together.
 
 ## The two tiers: guard and script
 
@@ -554,8 +553,11 @@ free MiniLM, load e5 and ask again, and only if the turn is still undecided
 does it load DistilBERT. After each model it stops when
 
 1. **crisis**: that model's crisis verdict flags the turn (top pick, floor or
-   term net, see "Crisis safety"). Crisis stops the cascade at once, whatever
-   the others would say.
+   term net, see "Crisis safety") and the flag counts. A term-net hit or a flag at
+   p(crisis) 0.80 or more counts at once. A weaker flag asks the next model first: from
+   0.30 it stands unless every later model contradicts it, below 0.30 it needs a second
+   model's flag (the full rules are in PROBE's README, "Crisis in the cascade"). A
+   crisis that counts stops the cascade, whatever the others would say.
 2. **confident**: the model's top probability is at least `confidence` and the
    gap to its second choice is at least `margin`.
 3. **agree**: from the second model on, its top intent is the top intent of an
@@ -632,11 +634,10 @@ time from the measured per-model times (69.4, 168.5 and 261.5 ms per turn,
 higher because any of three models can flag; the cascade only asks a second
 model when the first is unsure, and a flag from MiniLM stops it at once.
 
-**From C.** `src/router_cascade.h` is documented to be copied like
-`router_api.h`. The cascade does not know how a model is asked: a
+**From C.** `../shared/gate_cascade.h` documents its use, like `router_api.h`. The cascade does not know how a model is asked: a
 `CascadeProvider` has three callbacks (`begin_stage`, `run_stage`, `end_stage`),
 so the same logic runs on real sessions (`main.c`), on cached vectors
-(`router_cascade_sim.c`, used by `cascadetune` and `cascadeeval`) and on fakes
+(`gate_cascade_sim.c`, used by `cascadetune` and `cascadeeval`) and on fakes
 in the tests. `cascade_run_batch` works stage by stage, so a serial provider
 opens a model in `begin_stage`, closes it in `end_stage`, and never has two open.
 
@@ -687,8 +688,9 @@ stays with the caller.
 - `../shared/router_api.[ch]` the library interface
 - `../shared/router_reply.[ch]` from intent to reply: the steps and the reply files
 - `../shared/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
-- `src/router_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
-- `../shared/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
+- `../shared/gate_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
+- `../shared/gate_backing.[ch]` which crisis flags count: the "needs backing" and disagreement rules
+- `../shared/gate_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
 - `heads/cascade.doctor.txt` the chosen thresholds; `heads/model_times.txt` measured times
 - `src/main.c` the command line
 - in `../shared/`, copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
