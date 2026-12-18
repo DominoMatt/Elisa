@@ -160,9 +160,8 @@ computer.) Then continue at step 3 of case A, with the new path in step 1.
 
 **Way 2: start from nothing.**
 
-The repo is a local git repo with no remote, so get it with `git clone
-/path/to/Elisa` from a copy of the folder, or copy the folder as in way 1
-without the three big folders. Git carries the code, the training data and
+Get the repo with `git clone https://github.com/DominoMatt/Elisa.git`, or copy
+the folder as in way 1 without the three big folders. Git carries the code, the training data and
 `models/fetch_models.sh`, but not `models/*/`, `PROBE/cache/`, `PROBE/heads/`.
 
 **Step B1. Download the three models.**
@@ -189,20 +188,22 @@ make
 
 **Step B3. Make the embeddings (the cache).** This reads every training and
 test sentence with each model and stores the numbers. The README says it takes
-about 16 minutes with all three models.
+about 16 minutes with all three models. A fresh copy has no `cache/` or `heads/`
+folder and the program does not make them, so the first line does.
 
 ```
+mkdir -p cache heads
 flock ../.model.lock ./probe embed --model all
 ```
 
 Shortcut: if `ROUTER/cache/` exists on this computer, copy it instead of
-waiting (the README's seeding step): `mkdir -p cache` and then
+waiting (the README's seeding step): `mkdir -p cache heads` and then
 `cp ../ROUTER/cache/*.store cache/`. A fresh clone has no `ROUTER/cache/`, so
 then you must run the `embed` command above.
 
-**Step B4. Train the heads and tune them.** No model is loaded, so these are
-quick (the README says the first takes about 50 seconds; it gives no time for
-the other two). Run them in this order:
+**Step B4. Train the heads and tune them.** No model is loaded. The README says
+the first takes about 50 seconds; `tune` is the slowest of the three and can take
+several minutes. Run them in this order:
 
 ```
 ./probe heads --model all
@@ -221,9 +222,9 @@ the accuracy on the test set.
 
 The first chats may be slower than described there: the chat's last step looks
 up word vectors and adds new ones to `cache/standin_words_distilbert.store`,
-loading DistilBERT for them. I could not find in the README whether `embed`
-fills that file; copying `PROBE/cache` from a working computer (way 1) avoids
-the question.
+loading DistilBERT for them. `embed` does not fill that file; the chat does, as
+new words come up. Copying `PROBE/cache` from a working computer (way 1) brings
+the words it already has.
 
 More detail on every command is in `PROBE/README.md` ("Build and run", "First
 time: heads and cache", "probe chat", "probe train").

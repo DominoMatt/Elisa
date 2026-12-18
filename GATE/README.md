@@ -8,10 +8,13 @@ no heavy model is ever loaded.
 
 Before building it we measure whether it is worth it: the **headroom**.
 
-This first step has two commands. Neither loads a model.
+This first step has two commands. Neither loads a model (the one-time setup does).
 
 ```
 make                  # builds ./gate
+mkdir -p cache heads results            # once, in a fresh copy
+cp ../PROBE/cache/{minilm,e5,distilbert}.store cache/   # the stores PROBE made
+(cd ../PROBE && flock ../.model.lock ./probe embed --model all --data ../GATE/data --cache ../GATE/cache)   # loads the models: adds the lines only GATE's training file has
 ./gate heads          # trains the three heads from cache/ + data/doctor/train.txt (about 50 s)
 ./gate headroom       # the report below, and results/oof_train.txt, results/test_probs.txt (about 3.5 min)
 make test             # the headroom arithmetic on tiny fixtures
@@ -24,8 +27,10 @@ Options for both commands: `--data DIR`, `--cache DIR`, `--heads DIR`,
 ## What is copied from where
 
 GATE stands alone: every file it uses is a copy, with no path into another
-layer (copied from PROBE at the commit after `3dadc20`; the files are
-unchanged, so a later `diff` against PROBE shows only real changes).
+layer (copied from PROBE at the commit after `3dadc20`; the copies are
+not edited here, so a `diff` against PROBE shows what PROBE changed since: today
+that is `data/doctor/train.txt`, which still has the 16 "I'm back" lines PROBE
+removed on 2026-12-17).
 
 | In GATE | Copied from |
 | --- | --- |
@@ -45,8 +50,9 @@ commands), `src/gate_headroom.[ch]` (the arithmetic), `src/gate_report.[ch]`
 Nothing from `PROBE/logs/` is copied and no typed user turn is ever used as
 training data.
 
-`gate heads` writes the same heads as `probe heads`: the three files are
-byte-identical to PROBE's. The crisis floor written into them is 0.15 (the
+When the results below were made, `gate heads` wrote the same heads as `probe
+heads`, byte for byte. That no longer holds, because PROBE's training data has
+changed since. The crisis floor written into them is 0.15 (the
 value PROBE's `probe tune` chose), the constant `GATE_CRISIS_FLOOR`.
 
 ## The headroom measurement

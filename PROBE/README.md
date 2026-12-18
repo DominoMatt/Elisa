@@ -22,13 +22,15 @@ step, the cascade) are **copied** into `src/`, with their data (`data/guard`,
 Only the fetched model weights (`../models/`) and the shared lock
 (`../.model.lock`) live outside, the same way ROUTER uses them. PROBE's own files
 are `src/probe_*.[ch]` and `src/main.c` (ROUTER's command line without
-`import-cache`, with `heads` and `batch`); the copied ROUTER sources are
-unchanged.
+`import-cache`, with `heads` and `batch`). The copied ROUTER sources are unchanged
+except `router_cascade.[ch]`, which has the newer crisis rules (see "Crisis in the
+cascade") and uses `probe_backing.[ch]`. `data/doctor/train.txt` has also moved
+ahead of ROUTER's copy.
 
 ## Build and run
 
     make            # builds ./probe
-    make test       # model-free tests: ROUTER's copied tests and PROBE's own, a few seconds
+    make test       # ROUTER's copied tests and PROBE's own, a few seconds; needs the files of models/fetch_models.sh
     make check      # the same under AddressSanitizer and UBSan
     make clean
 
@@ -36,11 +38,12 @@ unchanged.
 
 PROBE keeps its own embedding stores (`cache/`) and heads (`heads/`), both
 git-ignored. Embedding every phrasing of the data takes about 16 minutes with all
-three models, so there is a **one-time seeding step**: the stores are plain text
+three models, so there is a **one-time seeding step** (make both folders first: the
+program does not): the stores are plain text
 keyed by the exact text, so a copy of another folder's stores is just a data copy.
 If ROUTER's stores exist:
 
-    mkdir -p cache
+    mkdir -p cache heads
     cp ../ROUTER/cache/*.store cache/      # the three model stores and the stand-in word-vector store
 
 (or run `flock ../.model.lock ./probe embed --model all` to make them from

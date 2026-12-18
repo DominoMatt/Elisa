@@ -12,6 +12,8 @@
 /ROUTER/cache/
 # Trained heads: rebuilt by `router train` in seconds
 /ROUTER/heads/
+# Staged drafts: local only, must never be committed (see CLAUDE.md)
+/ROUTER/data_staged/
 
 # PROBE: the same, rebuilt by `probe embed` (or seeded, see PROBE/README.md) and `probe heads`
 /PROBE/cache/

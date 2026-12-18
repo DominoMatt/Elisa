@@ -104,7 +104,8 @@ Consequences for the build:
   4 GB of RAM, with about 2 GB already in use. Heavy models are **serially
   gated**: one loaded at a time, each freed before the next, and free memory
   checked before every load.
-- **Local only.** The git repo has no remote. Model weights and llama.cpp
+- **Runs locally.** Nothing at run time needs a network. The code is on GitHub;
+  chat logs stay on the machine (git-ignored). Model weights and llama.cpp
   sources are git-ignored and fetched by script at pinned versions.
 
 ## Layers built
@@ -616,8 +617,9 @@ The mash-up that demos every layer.
   drafts up front. They feed the heads (labels in the person's own
   words), GATE (which model was right), and reply quality (which replies
   people choose). Same rules as A-or-B: crisis is never offered as a
-  choice and crisis turns are never logged; a fixed hash-chosen share
-  goes to a held-out file.
+  choice, and crisis-flagged turns go only to their own review file (since
+  2026-12-16, see section 8); a fixed hash-chosen share goes to a held-out
+  file.
 - Guard intents answer first: crisis gets a fixed safety reply; meta_identity
   explains what the program is; jailbreak, gibberish and hostility get
   steady, in-character replies.
@@ -722,7 +724,7 @@ held-out test set and the ELIZA 1966 match as the baseline.
 ## Order of work
 
 1. ROUTER/ (done: all reply steps, stand-in included)
-2. PROBE/ (in progress: probe train built; reply-selection audit running)
+2. PROBE/ (in progress: probe train built, reply-selection audit done)
 3. GATE/ (PARKED: not on the timeline, user decision 2026-12-17; the headroom
    measure is done and `picked:` notes keep being collected)
 4. FRANKENSTEIN/

@@ -35,8 +35,12 @@ layer). What is new compared with 1966 is the input: not the words, but a
 the same land close together whatever words they use.
 
 So ROUTER turns ELIZA's keywords into **intents** (what the turn is about) and
-picks the intent by meaning. When the head is not confident, the 1966 keyword
-match can still answer: the **fallback**.
+picks the intent by meaning. Letting the 1966 keyword match answer when the head
+is not confident (the **fallback**) was measured and dropped: it cost MiniLM and e5
+more than it gained DistilBERT (see Results). `eval` and `route` still report it.
+
+PROBE's copy of this code has moved ahead (newer crisis rules in the cascade, more
+training lines). Copy from PROBE, not from here, until the two are brought together.
 
 ## The two tiers: guard and script
 
@@ -106,10 +110,11 @@ fair measure of how the head does on phrasings it has not seen.
 ## Build and run
 
     make            # builds ./router
-    make test       # unit tests and one real model test, about 5 seconds
+    make test       # unit tests and one real model test, about 5 seconds; needs the files of models/fetch_models.sh
     make check      # the same under AddressSanitizer and UBSan
     make clean
 
+    mkdir -p cache heads                     # once, in a fresh copy: the program does not make them
     ./router embed --model minilm            # or e5, distilbert, all; only new texts are encoded
     ./router tune --model minilm             # 5-fold CV on the training set: epochs and crisis floor
     ./router train --model minilm
