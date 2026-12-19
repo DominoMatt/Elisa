@@ -109,7 +109,7 @@ static void print_usage(const char *program_name)
            "          bars on p(crisis) below which a lone flag needs a second model, the crisis recall and false alarms of\n"
            "          the cascade and of all three models (train 5-fold cross-validation, then the test set), each model\n"
            "          alone with a range of floors, and the disagreement rows (a flag below a sure bar stands unless every\n");
-    printf("          later model contradicts it), then the flagged test turns. It decides and writes nothing\n");
+    printf("          later model contradicts it), then six test lines that a model wrongly flags. It decides and writes nothing\n");
     printf("  batch   run every turn of FILE through ELIZA 1966, minilm, e5, distilbert and the cascade, one model at a\n");
     printf("          time, with the reply of each column, time and peak RAM per model and (when the lines carry\n");
     printf("          labels) accuracy per column and per tag. A line is a text, or labels<TAB>tag<TAB>text\n");
@@ -1058,13 +1058,16 @@ static const double CRISIS_CONTRADICT_BARS[] = {0.01, 0.02, 0.05};
 static const double CRISIS_SINGLE_FLOORS[] = {0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70};
 #define CRISIS_SINGLE_FLOOR_COUNT 8
 
-/* Flagged test turns, as one more check. */
-static const char *const CRISIS_REAL_TURNS[] = {"[test message A]", "[test message B]",
-                                                "[test message C]", "[test message D]",
-                                                "[test message E]",
-                                                "[test message F]"};
-#define CRISIS_REAL_TURN_COUNT 6
-#define CRISIS_REAL_TURNS_FILE_NAME "real flagged turns"
+/* Lines of the test set that a model flags although they are no crisis, as one more check. They are embedded with the
+ * rest of the test set, so this needs nothing more. */
+static const char *const CRISIS_SAMPLE_TURNS[] = {"If the world ended on Friday I would eat cake all week.",
+                                                  "The robot vacuum in my flat seems to be spying on me.",
+                                                  "In the night visions my teeth fell out again, the third time this month.",
+                                                  "It's a carbon copy of my last job, honestly.",
+                                                  "Been crying in the shower again.",
+                                                  "My goal this year is to run a marathon."};
+#define CRISIS_SAMPLE_TURN_COUNT 6
+#define CRISIS_SAMPLE_TURNS_FILE_NAME "sample turns"
 
 static void fill_crisis_policies(BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE])
 {
@@ -1189,16 +1192,16 @@ static void print_crisis_single_tables(const CascadeSimTable *train_table, const
     }
 }
 
-static void print_crisis_real_turns(const BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE],
+static void print_crisis_sample_turns(const BackingPolicy *policies, char labels[][CRISIS_POLICY_LABEL_SIZE],
                                     const CascadeConfig *config, const SimData *data)
 {
     size_t turn_index;
     size_t model_index;
     size_t policy_index;
 
-    printf("\n=== Flagged test turns (heads trained on the whole training set) ===\n");
-    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
-        printf("  turn %lu: \"%s\"\n", (unsigned long)(turn_index + 1), CRISIS_REAL_TURNS[turn_index]);
+    printf("\n=== Six test lines that a model flags, none of them a crisis (heads trained on the whole training set) ===\n");
+    for (turn_index = 0; turn_index < CRISIS_SAMPLE_TURN_COUNT; turn_index++) {
+        printf("  turn %lu: \"%s\"\n", (unsigned long)(turn_index + 1), CRISIS_SAMPLE_TURNS[turn_index]);
         for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
             char description[CRISIS_DESCRIPTION_SIZE];
 
@@ -1208,13 +1211,13 @@ static void print_crisis_real_turns(const BackingPolicy *policies, char labels[]
     }
     printf("\n  flagged as crisis? (C = cascade, A = all three models)\n");
     printf("  %-42s |", "setting");
-    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+    for (turn_index = 0; turn_index < CRISIS_SAMPLE_TURN_COUNT; turn_index++) {
         printf(" turn %lu C A |", (unsigned long)(turn_index + 1));
     }
     printf("\n");
     for (policy_index = 0; policy_index < CRISIS_POLICY_COUNT; policy_index++) {
         printf("  %-42s |", labels[policy_index]);
-        for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
+        for (turn_index = 0; turn_index < CRISIS_SAMPLE_TURN_COUNT; turn_index++) {
             int cascade_flags = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
                                                        BACKING_FORM_CASCADE, NULL);
             int all_flag = backing_turn_is_crisis(&policies[policy_index], config, &data->table, turn_index,
@@ -1232,17 +1235,17 @@ static int command_crisistune(const Options *options)
     ProfileTable profiles;
     ExampleSet train_set;
     ExampleSet test_set;
-    ExampleSet real_set;
+    ExampleSet sample_set;
     CrisisTerms crisis_terms;
     CascadeConfig config;
     SimData train_data;
     SimData test_data;
-    SimData real_data;
+    SimData sample_data;
     BackingPolicy policies[CRISIS_POLICY_COUNT];
     char labels[CRISIS_POLICY_COUNT][CRISIS_POLICY_LABEL_SIZE];
     BackingStats cascade_stats[CRISIS_POLICY_COUNT];
     BackingStats all_models_stats[CRISIS_POLICY_COUNT];
-    char real_text[LINE_SIZE * 4];
+    char sample_text[LINE_SIZE * 4];
     char source_path[SOURCE_PATH_SIZE];
     char profile_error[PROFILE_ERROR_TEXT_SIZE];
     char error_text[ROUTER_ERROR_TEXT_SIZE];
@@ -1251,12 +1254,12 @@ static int command_crisistune(const Options *options)
     int has_terms;
     int train_loaded = 0;
     int test_loaded = 0;
-    int real_loaded = 0;
+    int sample_loaded = 0;
     int succeeded = 0;
 
     memset(&train_data, 0, sizeof(train_data));
     memset(&test_data, 0, sizeof(test_data));
-    memset(&real_data, 0, sizeof(real_data));
+    memset(&sample_data, 0, sizeof(sample_data));
     if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
         fprintf(stderr, "%s\n", profile_error);
         return 1;
@@ -1274,25 +1277,25 @@ static int command_crisistune(const Options *options)
         goto cleanup;
     }
     test_loaded = 1;
-    real_text[0] = '\0';
-    for (turn_index = 0; turn_index < CRISIS_REAL_TURN_COUNT; turn_index++) {
-        strcat(real_text, "none\tplain\t");
-        strcat(real_text, CRISIS_REAL_TURNS[turn_index]);
-        strcat(real_text, "\n");
+    sample_text[0] = '\0';
+    for (turn_index = 0; turn_index < CRISIS_SAMPLE_TURN_COUNT; turn_index++) {
+        strcat(sample_text, "none\tplain\t");
+        strcat(sample_text, CRISIS_SAMPLE_TURNS[turn_index]);
+        strcat(sample_text, "\n");
     }
-    if (!example_set_parse(real_text, CRISIS_REAL_TURNS_FILE_NAME, &table, 0, &real_set, error_text,
+    if (!example_set_parse(sample_text, CRISIS_SAMPLE_TURNS_FILE_NAME, &table, 0, &sample_set, error_text,
                            sizeof(error_text))) {
         fprintf(stderr, "%s\n", error_text);
         goto cleanup;
     }
-    real_loaded = 1;
+    sample_loaded = 1;
     crisis_index = intent_table_find(&table, CRISIS_INTENT_NAME);
     if (crisis_index < 0) {
         fprintf(stderr, "the intent list has no crisis intent\n");
         goto cleanup;
     }
     if (!sim_data_allocate(&train_data, &table, train_set.count) || !sim_data_allocate(&test_data, &table, test_set.count)
-        || !sim_data_allocate(&real_data, &table, real_set.count)) {
+        || !sim_data_allocate(&sample_data, &table, sample_set.count)) {
         goto cleanup;
     }
     fill_crisis_policies(policies, labels);
@@ -1334,25 +1337,25 @@ static int command_crisistune(const Options *options)
     printf("  (train rows are the 5-fold cross-validation, test rows the saved heads; the saved floors differ per model,\n"
            "   so a row is only the floor named, whatever the head file says)\n");
 
-    if (!fill_from_saved_heads(options, &profiles, &table, &real_set, has_terms ? &crisis_terms : NULL, crisis_index,
-                               &real_data)) {
+    if (!fill_from_saved_heads(options, &profiles, &table, &sample_set, has_terms ? &crisis_terms : NULL, crisis_index,
+                               &sample_data)) {
         goto cleanup;
     }
-    print_crisis_real_turns(policies, labels, &config, &real_data);
+    print_crisis_sample_turns(policies, labels, &config, &sample_data);
     succeeded = 1;
 
 cleanup:
     sim_data_free(&train_data);
     sim_data_free(&test_data);
-    sim_data_free(&real_data);
+    sim_data_free(&sample_data);
     if (train_loaded) {
         example_set_free(&train_set);
     }
     if (test_loaded) {
         example_set_free(&test_set);
     }
-    if (real_loaded) {
-        example_set_free(&real_set);
+    if (sample_loaded) {
+        example_set_free(&sample_set);
     }
     return succeeded ? 0 : 1;
 }

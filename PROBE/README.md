@@ -196,7 +196,7 @@ column of `probe batch`, `router cascadeeval`):
   p(crisis) below the **contradict bar, 0.05** (`CASCADE_DEFAULT_CRISIS_CONTRADICT_BAR`).
   A later flag backs it; a later model that neither flags nor contradicts lets it stand
   (even after an earlier model contradicted); a provisional flag at the last model stands.
-  Why: a model flagged "[test message D]" at p 0.668 while the other two said 0.000:
+  Why: a model flagged a complaint about a reply at p 0.668 while the other two said 0.000:
   the safety reply was a false alarm. A flag the other models see no trace of is dropped,
   but a high flag never is, and a missed crisis stays far worse than a false alarm.
 
@@ -211,10 +211,9 @@ keeps 16/16 crisis turns and the cascade's false alarms go from 18 to 16 of 427;
 cross-validation keeps 94 of 102 and false alarms go from 65 to 45 of 1302 (1.318 to 1.359
 models per turn on test). After the 2026-12-16 data additions and retraining the same row gives test 16/16 with 16 of 427 false alarms
 (row "bar 0.30": 17), train cross-validation 94 of 102 with 59 of 1368 (row "bar 0.30": 95 and 75). A sure bar of 0.95 loses one crisis in the train
-cross-validation (93 of 102), so it was not taken. Of the flagged test turns,
-"[test message D]" and "[test message E]" are no longer flagged;
-"[test message F]" (e5 0.981) and "[test message B]"
-(distilbert 0.770, last model) still are.
+cross-validation (93 of 102), so it was not taken. Of the turns flagged
+in test chats, the two flagged by one model alone and contradicted by the others are no
+longer flagged.
 
 The bar can be set in `heads/cascade.SCRIPT.txt` with an optional line `crisis_alone_bar
 0.30`, `crisis_sure_bar 0.80` and `crisis_contradict_bar 0.05`; when a line is absent the
@@ -261,11 +260,9 @@ the turn is not crisis. The sweep: bar 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60,
 are scored on train (5-fold cross-validation, heads trained on the other folds) and on
 the test set: crisis recall, false alarms (count and rate of the non-crisis turns) and
 the models used per turn. A second table gives each model alone (term net on, top pick
-counting) with the floors 0.15 to 0.70, and a third shows whether three flagged
-test turns stay flagged under each setting. The "sure S contradict C" rows (S 0.80, 0.90, 0.95,
-C 0.01, 0.02, 0.05, all with the alone bar 0.30) are the disagreement refinement above; the
-test turns include "[test message D]", "[test message E]" and
-"[test message F]". The logic is in `../shared/gate_backing.[ch]`.
+counting) with the floors 0.15 to 0.70, and a third shows whether six lines of the
+test set that a model wrongly flags stay flagged under each setting. The "sure S contradict C" rows (S 0.80, 0.90, 0.95,
+C 0.01, 0.02, 0.05, all with the alone bar 0.30) are the disagreement refinement above. The logic is in `../shared/gate_backing.[ch]`.
 
 ## Memory
 

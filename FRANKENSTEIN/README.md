@@ -352,7 +352,7 @@ The rules:
   `logs/NAME/crisis_flags.txt` (git-ignored, local only), so false alarms can be
   seen and fixed, and a `[system]` line says so:
 
-      -<TAB>crisis_flag<TAB>[test message A]<TAB>flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)
+      -<TAB>crisis_flag<TAB>the text you typed<TAB>flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)
 
   The first three fields are a normal batch line (label `-` until you label it). The
   4th field is the evidence: the flagging models with the layer that flagged

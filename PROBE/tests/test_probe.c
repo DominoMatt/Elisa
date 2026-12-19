@@ -859,7 +859,7 @@ static void test_backing_disagreement_policy(void)
     check_true("disagreement all: a provisional flag at the last model has no one to contradict it",
                backing_all_models_is_crisis(&policy, dropped_models, 3));
 
-    /* the cascade form: a turn from a test chat, "[test message D]" (0.668, 0.000, 0.000) */
+    /* the cascade form: a turn from a test chat (0.668, 0.000, 0.000) */
     {
         BackingCascadeOutcome outcome;
         CascadeModelOutput outputs[3];
