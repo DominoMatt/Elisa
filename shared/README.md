@@ -15,7 +15,12 @@ stands alone, with its own copies, because each shows one step of AI history.
 | `network`, `rng`, `file_util` | the backpropagation network and helpers | `BACKPROP/` |
 | `eliza`, `eliza_internal.h`, `eliza_script`, `sexpr`, `text_util` | the ELIZA engine, with the reply hooks added; `ELIZA/` keeps the 1966 version | `ELIZA/`, `ROUTER/` |
 | `gate_cascade`, `gate_backing`, `gate_cascade_sim` | the cascade: which model to ask, when to stop, which crisis flags count, and its simulation | `ROUTER/`, `PROBE/` |
+| `turn_engine`, `turn_flow`, `turn_ask` | one typed turn through every model and the one spoken conversation: the flow rules, when to ask "DO YOU MEAN X, OR Y?" | `PROBE/` |
+| `turn_display`, `turn_file` | the text of one turn; the file format of saved and batch turns | `PROBE/` |
 | `router_*` | intents, embedding store, heads, crisis verdicts, tuning, replies, stand-ins | `ROUTER/` |
+
+The `turn_*` files came from PROBE, so their functions and types still start with
+`probe_` or `Probe`.
 
 The cascade is named `gate_*` because choosing which model to trust is the gate's
 job: it is the fixed-rule gate, and the learned gate of `GATE/` would be its

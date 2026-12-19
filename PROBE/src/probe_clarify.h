@@ -1,13 +1,13 @@
 /* "Ask when unsure": the question "DO YOU MEAN <A>, OR <B>?" and its answer.
  *
  * No model is involved. From the cascade's readings of a turn, the rule
- * decides whether to ask (probe_ask.h measures it), the phrases of
+ * decides whether to ask (turn_ask.h), the phrases of
  * data/clarify.txt fill the one fixed frame, and the typed answer is read.
  *
  * The rule (user decision, 2026-12-16): ask when the cascade's top reading
  * probability is below CLARIFY_RATIO_THRESHOLD times the second one. Never
  * for a crisis verdict, a pair holding crisis, or gibberish as either
- * reading (probe_ask.c: AskTurn.askable).
+ * reading (AskTurn.askable).
  *
  * Phrase file, one line per intent: intent<TAB>phrase (see data/clarify.txt;
  * "crisis<TAB>-" has no phrase). Errors read "file:LINE: message".
@@ -27,8 +27,8 @@
 
 #include <stddef.h>
 
-#include "probe_ask.h"
 #include "router_data.h"
+#include "turn_ask.h"
 
 /* top < CLARIFY_RATIO_THRESHOLD * second asks (1.2: the ratio rule of
  * `probe askeval --rule ratio --value 1.2`). */

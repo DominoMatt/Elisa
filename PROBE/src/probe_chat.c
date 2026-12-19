@@ -6,9 +6,9 @@
 #include <errno.h>
 #include <string.h>
 
-#include "probe_batch.h"
+#include "turn_file.h"
 #include "probe_clarify.h"
-#include "probe_report.h"
+#include "turn_display.h"
 #include "router_data.h"
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -20,8 +20,6 @@
 #else
 #define PROBE_CHAT_HAS_POSIX 0
 #endif
-
-
 
 void probe_chat_defaults(ProbeChatOptions *options)
 {

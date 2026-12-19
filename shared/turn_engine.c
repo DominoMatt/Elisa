@@ -1,6 +1,6 @@
-/* The thought probe's engine. See probe_core.h. */
+/* The thought probe's engine. See turn_engine.h. */
 
-#include "probe_core.h"
+#include "turn_engine.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +35,16 @@
 #define PROGRESS_MODEL_FORMAT "  [%s] "
 
 static const char *const MODEL_NAMES[PROBE_MODEL_COUNT] = {"minilm", "e5", "distilbert"};
+
+static const char *const COLUMN_NAMES[PROBE_COLUMN_COUNT] = {"eliza", "minilm", "e5", "distilbert", "cascade"};
+
+const char *probe_column_name(size_t column)
+{
+    if (column >= PROBE_COLUMN_COUNT) {
+        return "?";
+    }
+    return COLUMN_NAMES[column];
+}
 
 const char *probe_model_name(size_t model_index)
 {
@@ -1043,7 +1053,7 @@ static void reply_for_one_turn(const Probe *probe, ReplyContext *context, ProbeC
 }
 
 /* ------------------------------------------------------------------ */
-/* The spoken turn and the conversation-flow rules (probe_flow.h)       */
+/* The spoken turn and the conversation-flow rules (turn_flow.h)       */
 /* ------------------------------------------------------------------ */
 
 #define GOODBYE_INTENT_NAME "goodbye"

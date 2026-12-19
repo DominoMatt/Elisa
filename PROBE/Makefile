@@ -27,19 +27,25 @@ ELIZA_HEADERS = $(SHARED_DIR)/eliza.h $(SHARED_DIR)/eliza_internal.h $(SHARED_DI
 ROUTER_SOURCES = $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c \
                  $(SHARED_DIR)/router_baseline.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/router_api.c \
                  $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/router_reply.c \
-                 $(SHARED_DIR)/gate_cascade.c $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_standin.c
+                 $(SHARED_DIR)/gate_cascade.c $(SHARED_DIR)/gate_backing.c $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_standin.c
 ROUTER_HEADERS = $(SHARED_DIR)/router_data.h $(SHARED_DIR)/router_cache.h $(SHARED_DIR)/router_head.h \
                  $(SHARED_DIR)/router_baseline.h $(SHARED_DIR)/router_eval.h $(SHARED_DIR)/router_api.h \
                  $(SHARED_DIR)/router_crisis.h $(SHARED_DIR)/router_tune.h $(SHARED_DIR)/router_reply.h \
-                 $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h
+                 $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_backing.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h
 
-PROBE_SOURCES = src/probe_batch.c src/probe_summary.c src/probe_core.c src/probe_report.c \
-                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c $(SHARED_DIR)/gate_backing.c src/probe_flow.c
-PROBE_HEADERS = src/probe_batch.h src/probe_summary.h src/probe_core.h src/probe_report.h \
-                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h $(SHARED_DIR)/gate_backing.h src/probe_flow.h
+TURN_SOURCES = $(SHARED_DIR)/turn_engine.c $(SHARED_DIR)/turn_flow.c $(SHARED_DIR)/turn_file.c \
+               $(SHARED_DIR)/turn_display.c $(SHARED_DIR)/turn_ask.c
 
-LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES) $(PROBE_SOURCES)
-LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(PROBE_HEADERS)
+TURN_HEADERS = $(SHARED_DIR)/turn_engine.h $(SHARED_DIR)/turn_flow.h $(SHARED_DIR)/turn_file.h \
+               $(SHARED_DIR)/turn_display.h $(SHARED_DIR)/turn_ask.h
+
+PROBE_SOURCES = src/probe_summary.c src/probe_report.c \
+                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c
+PROBE_HEADERS = src/probe_summary.h src/probe_report.h \
+                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h
+
+LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES) $(TURN_SOURCES) $(PROBE_SOURCES)
+LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(TURN_HEADERS) $(PROBE_HEADERS)
 
 BUILD_DIR = build
 TEST_BINARIES = $(BUILD_DIR)/test_probe

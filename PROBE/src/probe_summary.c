@@ -7,16 +7,6 @@
 
 #define PERCENT 100.0
 
-static const char *const COLUMN_NAMES[PROBE_COLUMN_COUNT] = {"eliza", "minilm", "e5", "distilbert", "cascade"};
-
-const char *probe_column_name(size_t column)
-{
-    if (column >= PROBE_COLUMN_COUNT) {
-        return "?";
-    }
-    return COLUMN_NAMES[column];
-}
-
 int summary_init(ProbeSummary *summary, size_t class_count)
 {
     size_t cell_count = (size_t)PROBE_COLUMN_COUNT * class_count * class_count;

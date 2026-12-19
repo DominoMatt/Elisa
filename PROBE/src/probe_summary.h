@@ -17,21 +17,14 @@
 
 #include <stddef.h>
 
-#include "probe_batch.h"
 #include "router_data.h"
+#include "turn_engine.h"
+#include "turn_file.h"
 
-#define PROBE_COLUMN_COUNT 5
-#define PROBE_MODEL_COUNT 3
-#define PROBE_COLUMN_ELIZA 0
-#define PROBE_COLUMN_FIRST_MODEL 1
-#define PROBE_COLUMN_CASCADE 4
 #define SUMMARY_MAX_TAGS 16
 #define SUMMARY_NO_PREDICTION (-1)
 #define SUMMARY_NO_TAG_NAME "(no tag)"
 #define SUMMARY_OTHER_TAGS_NAME "(other tags)"
-
-/* "eliza", "minilm", "e5", "distilbert" or "cascade". */
-const char *probe_column_name(size_t column);
 
 typedef struct {
     size_t turns;

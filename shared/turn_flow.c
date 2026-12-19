@@ -1,5 +1,5 @@
-/* See probe_flow.h. */
-#include "probe_flow.h"
+/* See turn_flow.h. */
+#include "turn_flow.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -7,7 +7,6 @@
 #include "router_data.h"
 
 #define FLOW_REPLIES_FILE "flow_replies.txt"
-#define GUARD_FOLDER_NAME "guard"
 #define FLOW_LINE_SIZE 512
 #define FLOW_PATH_SIZE 512
 #define FLOW_COMMENT_START '#'

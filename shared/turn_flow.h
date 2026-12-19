@@ -11,8 +11,8 @@
  * ProbeFlowData is read-only after loading. ProbeFlowState is the one spoken
  * conversation's memory; it lives in ProbeConversations and is saved and
  * restored with the rest of the conversation state. */
-#ifndef PROBE_FLOW_H
-#define PROBE_FLOW_H
+#ifndef TURN_FLOW_H
+#define TURN_FLOW_H
 
 #include <stddef.h>
 

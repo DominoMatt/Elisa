@@ -354,7 +354,7 @@ refer to (or that there is none). Turn numbers are counted over the whole sessio
 
 Three rules shape the reply that is SPOKEN (the cascade column: what `chat`, `chat --test`,
 `train` and `batch` say). The model columns' previews are left as they are. The code is
-`src/probe_flow.[ch]` and `speak_cascade_turn` in `src/probe_core.c`; they are always on.
+`../shared/turn_flow.[ch]` and `speak_cascade_turn` in `../shared/turn_engine.c`; they are always on.
 
 1. **No repeats.** The last `FLOW_REPEAT_WINDOW` (6) spoken replies are remembered. If a new
    one equals one of them, the reply step is asked again (the rotation or the ELIZA
@@ -740,7 +740,7 @@ alone.
 
 ## From C: the engine
 
-`src/probe_core.h` is the per-turn engine, written to be used by more than the batch
+`../shared/turn_engine.h` is the per-turn engine, written to be used by more than the batch
 command: `probe_analyse_turns(probe, conversations, use_standin, texts, count,
 results, stats, ...)` runs the four phases for any number of turns. A batch passes
 them all; `probe chat` passes one typed turn at a time (the three models loaded one
@@ -754,14 +754,16 @@ conversation made is found.
 
 ## Files
 
-- `src/probe_batch.[ch]` the batch file: lines, labels, tags, errors
 - `src/probe_summary.[ch]` the counting: accuracy per column and tag, confusions
-- `src/probe_core.[ch]` the engine: open, the four phases, time and RAM
-- `src/probe_report.[ch]` the text of a run
+- `src/probe_report.[ch]` the summary and flow block of a run
 - `src/probe_chat.[ch]` the interactive probe, the test capture, `probe train`, the ask and the walk
 - `src/probe_clarify.[ch]` the question frame, its phrases and the answer parsing
-- `src/probe_ask.[ch]` the ask rules and their measures (`asktune`, `askeval`)
-- `src/probe_flow.[ch]` the conversation-flow rules (cues, the repeat window, the reply texts)
+- `src/probe_ask.[ch]` the measures of the ask rules (`asktune`, `askeval`)
+- `../shared/turn_engine.[ch]` the engine: open, the four phases, time and RAM
+- `../shared/turn_display.[ch]` the text of one turn
+- `../shared/turn_file.[ch]` the batch file: lines, labels, tags, errors
+- `../shared/turn_ask.[ch]` the ask rules
+- `../shared/turn_flow.[ch]` the conversation-flow rules (the repeat window, the reply texts)
 - `../shared/gate_backing.[ch]` the "needs backing" policies and their counting (`probe crisistune`)
 - `src/probe_label.[ch]` `probe label`: readings, answers, the safe rewrite of the file
 - `src/main.c` the command line

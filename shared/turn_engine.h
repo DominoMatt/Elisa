@@ -1,7 +1,7 @@
 /* The thought probe's engine: one user turn (a "thought") through every
  * column, one heavy model at a time.
  *
- * The columns (probe_summary.h): ELIZA 1966, MiniLM, e5, DistilBERT and the
+ * The columns: ELIZA 1966, MiniLM, e5, DistilBERT and the
  * cascade. The phases, strictly serial:
  *
  *   1. ELIZA     the plain 1966 engine and its mapped intent (no model).
@@ -34,22 +34,28 @@
  * train` will do the same. The phases are public to be called singly.
  *
  * Every command that may load a model runs under `flock ../.model.lock`. */
-#ifndef PROBE_CORE_H
-#define PROBE_CORE_H
+#ifndef TURN_ENGINE_H
+#define TURN_ENGINE_H
 
 #include <stddef.h>
 #include <stdio.h>
 
 #include "eliza.h"
 #include "model_profile.h"
-#include "probe_flow.h"
-#include "probe_summary.h"
+#include "turn_flow.h"
 #include "router_api.h"
 #include "router_baseline.h"
 #include "gate_cascade.h"
 #include "router_crisis.h"
 #include "router_data.h"
 #include "router_reply.h"
+
+/* The columns of a turn. */
+#define PROBE_COLUMN_COUNT 5
+#define PROBE_MODEL_COUNT 3
+#define PROBE_COLUMN_ELIZA 0
+#define PROBE_COLUMN_FIRST_MODEL 1
+#define PROBE_COLUMN_CASCADE 4
 
 #define PROBE_ERROR_TEXT_SIZE 480
 #define PROBE_PATH_SIZE 512
@@ -88,6 +94,9 @@ typedef struct {
 int probe_open(Probe *probe, const ProbeConfig *config, char *error_text, size_t error_text_size);
 
 void probe_close(Probe *probe);
+
+/* "eliza", "minilm", "e5", "distilbert" or "cascade". */
+const char *probe_column_name(size_t column);
 
 /* "minilm", "e5" or "distilbert". */
 const char *probe_model_name(size_t model_index);

@@ -25,8 +25,8 @@
  * exact text), so a line of ROUTER's test.txt finds its cached vector.
  * Blank lines and lines starting with # are skipped. A line with two
  * fields, or more than four, is an error "file:LINE: message". */
-#ifndef PROBE_BATCH_H
-#define PROBE_BATCH_H
+#ifndef TURN_FILE_H
+#define TURN_FILE_H
 
 #include <stddef.h>
 

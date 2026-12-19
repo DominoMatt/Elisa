@@ -1,6 +1,6 @@
-/* The turns of a batch file. See probe_batch.h. */
+/* The turns of a batch file. See turn_file.h. */
 
-#include "probe_batch.h"
+#include "turn_file.h"
 
 #include <stdio.h>
 #include <stdlib.h>

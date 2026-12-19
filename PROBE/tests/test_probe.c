@@ -18,13 +18,14 @@
 #include "model_profile.h"
 #include "probe_ask.h"
 #include "gate_backing.h"
-#include "probe_batch.h"
+#include "turn_file.h"
 #include "probe_chat.h"
 #include "probe_clarify.h"
 #include "probe_label.h"
-#include "probe_core.h"
-#include "probe_flow.h"
+#include "turn_engine.h"
+#include "turn_flow.h"
 #include "probe_report.h"
+#include "turn_display.h"
 #include "probe_summary.h"
 #include "router_cache.h"
 #include "gate_cascade.h"
@@ -632,7 +633,6 @@ static void test_batch_run(void)
     probe_close(&probe);
 }
 
-
 /* ------------------------------------------------------------------ */
 /* chat and label: on the fixture's fake stores (run after test_batch_run) */
 /* ------------------------------------------------------------------ */
@@ -1096,7 +1096,6 @@ static void test_label_session(const Probe *probe)
     check_contains("label session: nothing was labeled", output_text, "the file was not changed");
     remove(FIXTURE_LABEL_FILE);
 }
-
 
 static void set_fake_verdict(CrisisVerdict *verdict, double probability, CrisisRule rule, const char *term)
 {
@@ -1630,7 +1629,6 @@ static void test_backing_matches_today_and_counts(void)
     }
 }
 
-
 /* ---- the disagreement refinement: a provisional flag stands unless every later model contradicts it ---- */
 
 #define DISAGREEMENT_GRID_SIZE 7
@@ -2103,7 +2101,7 @@ static void test_cascade_follows_model_conversation(const Probe *probe)
 
 #define FIXED_CRISIS_TEXT_START "I'm a computer program, and I'm not able"
 
-/* ---- conversation-flow rules (probe_flow.h) ---- */
+/* ---- conversation-flow rules (turn_flow.h) ---- */
 
 #define FLOW_TURN_CAPACITY 8
 #define FLOW_WEAK_PROBABILITY 0.705
