@@ -160,9 +160,10 @@ training set (5-fold cross-validation) and checks marked settings on the test se
 of the answered turns, pair hits (a right label among the two offered) and needless
 asks (the top reading was already right). `probe askeval --rule undecided|top|gap|ratio
 [--value X]` scores one rule on the test set. It decides nothing; the decision (ratio
-1.2) is in ROADMAP.md section 8. Measured for the ratio rule at R = 1.2: about 2%
-of turns asked on train CV, about 1% on the test set (4 of 443 turns), 79% of
-asked pairs holding a right label on train CV (2 of 4 on test); run `./probe asktune` for
+1.2) is in ROADMAP.md section 8. Measured on 2026-12-19 for the ratio
+rule at R = 1.23, the nearest row: about 2% of turns asked on train CV (30 of 1454), about
+1% on the test set (4 of 443), and a right label among the two offered in 17 of the 30
+(3 of the 4 on test); run `./probe asktune` for
 the whole table.
 
 ## Crisis in the cascade: a weak lone flag needs backing, a middling one must not be contradicted
@@ -184,8 +185,8 @@ column of `probe batch`, `router cascadeeval`):
   stage whose top is crisis (a flag still open) agrees with nothing, so the next model is
   asked before the flag is dismissed. Only a stage whose own flag was not counted sets its
   crisis aside; a crisis runner-up that no model flagged still narrows the margin, so the
-  cascade goes on to the next model as before. On the test set the numbers are unchanged
-  (`router cascadeeval` 88.5%, crisis 16/16, 16 false alarms). On live turns one rare case
+  cascade goes on to the next model as before. On the test set this changed no
+  number. On live turns one rare case
   does change: when the last model's top pick is an unbacked crisis flag and its best
   non-crisis reading matches an earlier model's top, the turn is now AGREE (that pair)
   instead of undecided; the crisis verdict and the models run never change.
@@ -203,7 +204,7 @@ column of `probe batch`, `router cascadeeval`):
 Why the alone bar: `probe crisistune` (row "bar 0.30") on the test set keeps 16/16 crisis turns and cuts
 the cascade's false alarms from 28 (the old rule: any flag counts at once) to 18 of 427 (the
 train cross-validation: 93 to 65 of 1302, recall 95 to 94 of 102), at 1.318 models per
-turn instead of 1.278, which `router cascadeeval` now prints. The code is `../shared/gate_backing.[ch]`, the same one `crisistune` measures
+turn instead of 1.278 (numbers of 2026-12-16; `probe crisistune` prints today's). The code is `../shared/gate_backing.[ch]`, the same one `crisistune` measures
 (`backing_policy_from_cascade_config`), called by `../shared/gate_cascade.c`.
 
 Why the sure and contradict bars (row "sure 0.80 contradict 0.05", old data): the test set

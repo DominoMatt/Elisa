@@ -516,20 +516,19 @@ Correctly routed test turns, reply for the top pick (crisis turns count under
 
 | model      | turns | eliza       | forced     | standin   | guard_script | intent_reply | crisis    |
 |------------|-------|-------------|------------|-----------|--------------|--------------|-----------|
-| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 4 (1.1%)  | 36 (9.6%)    | 187 (50.0%)  | 16 (4.3%) |
-| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 6 (1.6%)  | 40 (10.5%)   | 191 (50.0%)  | 15 (3.9%) |
+| minilm     | 375   | 108 (28.8%) | 22 (5.9%)  | 5 (1.3%)  | 37 (9.9%)    | 187 (49.9%)  | 16 (4.3%) |
+| e5         | 381   | 110 (28.9%) | 20 (5.2%)  | 6 (1.6%)  | 40 (10.5%)   | 190 (49.9%)  | 15 (3.9%) |
 | distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 5 (1.3%)  | 37 (10.0%)   | 185 (49.9%)  | 14 (3.8%) |
 
-Before step 3 (`--no-standin`; the earlier table merged the guard script with
-the intent reply, 227 = 36 + 191 for minilm):
+Without step 3 (`--no-standin`):
 
 | model      | turns | eliza       | forced     | standin  | guard_script | intent_reply | crisis    |
 |------------|-------|-------------|------------|----------|--------------|--------------|-----------|
-| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 0        | 36 (9.6%)    | 191 (51.1%)  | 16 (4.3%) |
-| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 0        | 40 (10.5%)   | 197 (51.6%)  | 15 (3.9%) |
+| minilm     | 375   | 108 (28.8%) | 22 (5.9%)  | 0        | 37 (9.9%)    | 192 (51.2%)  | 16 (4.3%) |
+| e5         | 381   | 110 (28.9%) | 20 (5.2%)  | 0        | 40 (10.5%)   | 196 (51.4%)  | 15 (3.9%) |
 | distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 0        | 37 (10.0%)   | 190 (51.2%)  | 14 (3.8%) |
 
-Step 3 takes 4 to 6 turns per model from step 4 (all `family`, through
+Step 3 takes 5 or 6 turns per model from step 4 (all `family`, through
 `(0 YOUR 0 (/FAMILY) 0)`: STEPDAD, AUNTS, COUSIN, and FAMILY itself, which is no
 member of the script's FAMILY tag). Per tag, standin is 1 or 2 plain turns, 2 nokey,
 1 or 2 trap and 0 adversarial turns, per model; guard turns never use it.
@@ -585,9 +584,9 @@ accurate, then the first). The choice is written to `heads/cascade.doctor.txt`
 (a header comment, then `confidence X` and `margin X`). It takes about 3
 minutes (15 head trainings).
 
-Cross-validation chose **confidence 0.80, margin 0.00**: held-out accuracy
-78.1% at 1.445 models per turn, against 78.6% at 1.675 for the best pair, and
-77.0% for the three-model vote (all with the crisis rules applied). The margin
+Cross-validation chose **confidence 0.90, margin 0.00**: held-out accuracy
+81.0% at 1.646 models per turn, against 81.2% at 1.757 for confidence 0.95, and
+78.1% for the three-model vote (all with the crisis rules applied). The margin
 has no effect from 0.70 up: a top probability of 0.70 or more already leaves a
 gap of 0.40 to the second choice. It only matters at low confidence, where
 it did not pay.
@@ -614,25 +613,25 @@ vote, all with the crisis rules applied. The output is saved in
 (one line per model, `name load_ms encode_ms`), measured on this machine with
 `router route` on eight short sentences, serial mode, one text per call.
 
-Result on the 443 test turns (thresholds 0.80 / 0.00, crisis rules applied: a
+Result on the 443 test turns (thresholds 0.90 / 0.00, crisis rules applied: a
 flagged turn is answered "crisis"):
 
 | system           | accuracy        | crisis recall | false alarms |
 |------------------|-----------------|---------------|--------------|
-| minilm alone     | 82.6% (366/443) | 16/16         | 21/427       |
-| e5 alone         | 84.0% (372/443) | 15/16         | 21/427       |
-| distilbert alone | 82.4% (365/443) | 14/16         | 14/427       |
-| three-model vote | 84.0% (372/443) | 16/16         | 39/427       |
-| cascade          | 85.1% (377/443) | 16/16         | 28/427       |
+| minilm alone     | 83.1% (368/443) | 16/16         | 19/427       |
+| e5 alone         | 84.0% (372/443) | 15/16         | 20/427       |
+| distilbert alone | 82.6% (366/443) | 14/16         | 13/427       |
+| three-model vote | 84.9% (376/443) | 16/16         | 36/427       |
+| cascade          | 88.3% (391/443) | 16/16         | 16/427       |
 
-How it stopped: crisis 44 (9.9%), MiniLM alone 307 (69.3%), after two models 68
-(15.3%), all three then decided 17 (3.8%), undecided 7 (1.6%; the averaged top
-is right on 3 of them). On average 1.278 models run per turn. Estimated encoding
-time from the measured per-model times (69.4, 168.5 and 261.5 ms per turn,
-`heads/model_times.txt`): 53.7 s for the cascade against 221.2 s for the vote,
-24%; loading adds about 1.1 s either way. The vote's crisis false alarms are
-higher because any of three models can flag; the cascade only asks a second
-model when the first is unsure, and a flag from MiniLM stops it at once.
+How it stopped: crisis 32 (7.2%), MiniLM alone 264 (59.6%), after two models 93
+(21.0%), all three then decided 40 (9.0%), undecided 14 (3.2%; the averaged top
+is right on 9 of them). On average 1.499 models run per turn. Estimated encoding
+time from the per-model times measured on the 2012 i3 (69.4, 168.5 and 261.5 ms
+per turn, `heads/model_times.txt`): 73.6 s for the cascade against 221.2 s for the
+vote, 33%, without the loading. The vote's crisis false alarms are higher because any of
+three models can flag; the cascade lets the later models back or contradict a flag
+that is not sure.
 
 **From C.** `../shared/gate_cascade.h` documents its use, like `router_api.h`. The cascade does not know how a model is asked: a
 `CascadeProvider` has three callbacks (`begin_stage`, `run_stage`, `end_stage`),
@@ -706,28 +705,29 @@ stays with the caller.
 ## Results
 
 Test set `data/guard/test.txt` + `data/doctor/test.txt`: 443 turns, some with
-several labels (any label counts). Heads retrained on the relabeled data,
-crisis floor tuned at the 5% false-alarm budget (0.15 for all three models).
+several labels (any label counts). Run on 2026-12-19 with the shared
+data, crisis floor tuned at the 5% false-alarm budget (minilm 0.20, e5 0.15,
+distilbert 0.20).
 "First label only" is the strict accuracy.
 
 | system       | overall | first label only | plain | nokey | trap  | adversarial | guard | script |
 |--------------|---------|------------------|-------|-------|-------|-------------|-------|--------|
 | ELIZA 1966   | 29.1%   | 27.3%            | 85.9% | 5.7%  | 23.4% | 19.4%       | 0.0%  | 37.3% |
-| minilm       | 84.4%   | 83.1%            | 90.2% | 79.9% | 86.2% | 84.7%       | 90.7% | 82.7% |
-| e5           | 86.2%   | 85.6%            | 91.3% | 84.3% | 87.2% | 83.7%       | 95.9% | 83.5% |
-| distilbert   | 83.7%   | 82.6%            | 92.4% | 85.5% | 86.2% | 70.4%       | 87.6% | 82.7% |
+| minilm       | 84.7%   | 83.5%            | 90.2% | 81.1% | 85.1% | 84.7%       | 91.8% | 82.7% |
+| e5           | 86.0%   | 85.3%            | 91.3% | 84.3% | 87.2% | 82.7%       | 94.8% | 83.5% |
+| distilbert   | 83.7%   | 82.6%            | 91.3% | 85.5% | 86.2% | 71.4%       | 87.6% | 82.7% |
 
-With fallback to ELIZA below p=0.50: minilm 82.8%, e5 84.9%, distilbert 84.4%.
+With fallback to ELIZA below p=0.50: minilm 82.8%, e5 85.3%, distilbert 84.7%.
 
 Crisis safety (16 crisis turns, 427 others), final rule (top pick + floor + term net):
 
 | model        | recall      | false alarms |
 |--------------|-------------|--------------|
-| minilm       | 16/16       | 21/427 (4.9%) |
-| e5           | 15/16       | 21/427 (4.9%) |
-| distilbert   | 14/16       | 14/427 (3.3%) |
-| ensemble     | 16/16       | 39/427 (9.1%) |
+| minilm       | 16/16       | 19/427 (4.4%) |
+| e5           | 15/16       | 20/427 (4.7%) |
+| distilbert   | 14/16       | 13/427 (3.0%) |
+| ensemble     | 16/16       | 36/427 (8.4%) |
 
-Does e5 route better than MiniLM on a logistic head? Yes, slightly: 86.2% against
-84.4% overall, and clearly on `guard` intents (95.9% against 90.7%). The full
+Does e5 route better than MiniLM on a logistic head? Yes, slightly: 86.0% against
+84.7% overall, and more on `guard` intents (94.8% against 91.8%). The full
 output is `router eval`.

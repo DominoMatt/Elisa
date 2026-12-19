@@ -162,14 +162,13 @@ small generative model)? Not yet decided.
 
 Turn ELIZA's keywords into intents and route by meaning.
 
-- **Status (2026-12-16): routing, crisis safety, multi-label scoring,
+- **Status: routing, crisis safety, multi-label scoring,
   ranked readings, replies by intent and the cascade are built** (see
-  ROUTER/README.md for numbers). Held-out accuracy: ELIZA 1966 29.1%,
-  MiniLM 84.4%, e5 86.2%, DistilBERT 83.7%; the cascade 84.9% with crisis
-  rules applied, at 1.28 models per turn. The stand-in reply step was
-  built after this (2026-12-16); ROUTER is done. PROBE's copy has
-  since moved ahead (crisis backing rules, 66 more training lines:
-  cascade 88.0%, 88.5% after the agree fix), see section 8.
+  ROUTER/README.md for numbers). Held-out accuracy (2026-12-19): ELIZA 1966
+  29.1%, MiniLM 84.7%, e5 86.0%, DistilBERT 83.7%; the cascade 88.3% with crisis
+  rules applied, at 1.50 models per turn. ROUTER is done. Since 2026-12-18 it
+  shares the cascade, the crisis rules and the data with PROBE, GATE and
+  FRANKENSTEIN. Numbers in the dated entries below are from their day.
 - **Started 2026-12-15.** 32 intents: 7 guard + 25 DOCTOR. About
   1,300 training and 440 held-out test phrasings, written by two separate
   writers, the test set with no view of the training set (lines that
@@ -489,7 +488,7 @@ what's best where.
 ### 9. GATE/: the learned gate
 
 **Parked (user, 2026-12-17): the gate (MoE) is not on the timeline.** With three
-good encoders the headroom is about 20 of 443 test turns (4.5 points), a ceiling
+good encoders the headroom is about 21 of 443 test turns (4.7 points, 2026-12-19), a ceiling
 and not a forecast. It would matter more with weak or single-encoder models. What
 stays: `./gate headroom`, and the `picked:` notes from `probe train`, which are
 collected in case it comes back. FRANKENSTEIN no longer waits for it.

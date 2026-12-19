@@ -437,9 +437,9 @@ const layers=[
  {y:"2018",n:"TOKENIZER",w:"BERT's WordPiece tokenizer.",p:"Matches Hugging Face on all 90 reference cases.",s:"done"},
  {y:"2018–22",n:"ENCODER",w:"A transformer encoder for MiniLM, e5 and DistilBERT.",p:"Matches PyTorch layer by layer to about 1e-6.",s:"done"},
  {y:"2026",n:"ROUTER",w:"Route each turn to an intent by meaning, with ELIZA 1966 as the baseline.",p:"84–86% by meaning against ELIZA's 29%; crisis 16 of 16. Replies in four steps, with the guard script and the stand-in tag; a cascade that stops as soon as it is sure.",s:"done"},
- {y:"now",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"Batch and interactive chat, held-out test capture, asking when unsure, a best-answer picker, a crisis review log. Cascade 88.3% on the 443 test turns, crisis 16 of 16. Training mode (probe train) is built, and conversation-flow rules on the spoken reply, measured with probe batch --conversations.",s:"now"},
- {y:"then",n:"GATE",w:"A learned gate picks which model to trust: a mixture of experts (1991).",p:"Headroom measured: 20 of 443 test turns at most (4.5 points). Not on the timeline for now.",s:"parked"},
- {y:"last",n:"FRANKENSTEIN",w:"The chat app: ELIZA's design with matching by meaning, and its workings on show.",p:"Then a second, non-therapy script to prove the engine is general.",s:"planned"}
+ {y:"2026",n:"PROBE",w:"Every model side by side on one turn, each with the full reply it would give.",p:"A batch report per file of turns, and the measurements behind the crisis and asking rules. Cascade 88.3% on the 443 test turns, crisis 16 of 16.",s:"done"},
+ {y:"then",n:"GATE",w:"A learned gate picks which model to trust: a mixture of experts (1991).",p:"Headroom measured: 21 of 443 test turns at most (4.7 points). Not on the timeline for now.",s:"parked"},
+ {y:"now",n:"FRANKENSTEIN",w:"The chat app: ELIZA's design with matching by meaning.",p:"Started from PROBE's chat: asking when unsure, conversation-flow rules, held-out test capture, a best-answer picker, a crisis review log and a training mode. Still to come: its workings on show, then a second, non-therapy script to prove the engine is general.",s:"now"}
 ];
 const label={done:"built",now:"in progress",planned:"planned",parked:"parked"};
 document.getElementById("steps").innerHTML=layers.map(l=>`<div class="step"><div class="yr">${esc(l.y)}</div><div><h3>${esc(l.n)}</h3><p>${esc(l.w)}</p>${l.p?`<p class="proof">${esc(l.p)}</p>`:""}</div><span class="tag ${l.s}">${label[l.s]}</span></div>`).join("");
