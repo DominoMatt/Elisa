@@ -1,24 +1,24 @@
-/* The interactive probe. See probe_chat.h. */
+/* The interactive probe. See frank_chat.h. */
 
-#include "probe_chat.h"
+#include "frank_chat.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <string.h>
 
 #include "turn_file.h"
-#include "probe_clarify.h"
+#include "frank_clarify.h"
 #include "turn_display.h"
 #include "router_data.h"
 
 #if defined(__unix__) || defined(__APPLE__)
-#define PROBE_CHAT_HAS_POSIX 1
+#define FRANK_CHAT_HAS_POSIX 1
 #include <sys/stat.h>
 #include <unistd.h>
 #define STDIN_DESCRIPTOR 0
 #define NEW_DIRECTORY_MODE 0777
 #else
-#define PROBE_CHAT_HAS_POSIX 0
+#define FRANK_CHAT_HAS_POSIX 0
 #endif
 
 void probe_chat_defaults(ProbeChatOptions *options)
@@ -31,7 +31,7 @@ void probe_chat_defaults(ProbeChatOptions *options)
 
 int probe_chat_stdin_is_terminal(void)
 {
-#if PROBE_CHAT_HAS_POSIX
+#if FRANK_CHAT_HAS_POSIX
     return isatty(STDIN_DESCRIPTOR) != 0;
 #else
     return 0;
@@ -101,7 +101,7 @@ static int logs_directory_is_scratch(const char *logs_directory)
 /* Makes the folder when it is not there yet (one level). */
 static int make_folder(const char *folder, char *error_text, size_t error_text_size)
 {
-#if PROBE_CHAT_HAS_POSIX
+#if FRANK_CHAT_HAS_POSIX
     int made = mkdir(folder, NEW_DIRECTORY_MODE);
 
     if (made == 0 || errno == EEXIST) {
@@ -1803,7 +1803,7 @@ static int answer_is_ignore(const char *answer)
 }
 
 /* The person says the last turn is not to be trained or scored on (an aside, a test of the program): it stays in the
- * file with label - and the note ignored, and probe label does not offer it. A crisis-file turn keeps its evidence
+ * file with label - and the note ignored, and frankenstein label does not offer it. A crisis-file turn keeps its evidence
  * and gets "; ignored" at the end. */
 static void mark_pending_turn_ignored(ChatSession *session)
 {
@@ -1812,7 +1812,7 @@ static void mark_pending_turn_ignored(ChatSession *session)
     session->pending_is_ignored = 1;
     report_print_system_message(session->output,
                                 "The last turn is marked ignored: it stays in the file with the label -, and "
-                                "training, scoring and probe label skip it (saved when you type the next turn, or "
+                                "training, scoring and frankenstein label skip it (saved when you type the next turn, or "
                                 "on :quit).");
     fprintf(session->output, "\n");
 }
@@ -1910,7 +1910,7 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
         if (!session_captures_turns(session)) {
             /* a tool for the person testing or training, not for plain chat */
             report_print_system_message(session->output,
-                                        "Walking the readings is only for --test, or probe train: start one of "
+                                        "Walking the readings is only for --test, or frankenstein train: start one of "
                                         "those to use this command.");
             return 1;
         }
@@ -1920,7 +1920,7 @@ static int handle_command(ChatSession *session, int *leave, int *failed, char *e
     if (strcmp(line, CHAT_COMMAND_WRONG) == 0 || strcmp(line, CHAT_COMMAND_OTHER) == 0) {
         if (!session_captures_turns(session)) {
             report_print_system_message(session->output,
-                                        "Labels are only saved with --test, or in probe train: start one of those "
+                                        "Labels are only saved with --test, or in frankenstein train: start one of those "
                                         "to use this command.");
             return 1;
         }
@@ -1995,7 +1995,7 @@ int probe_chat_run(const Probe *probe,
     if (capture_is_on && logs_directory_is_scratch(options->logs_directory)) {
         report_print_system_message(session.output,
                                     "SCRATCH SESSION (--scratch): everything is saved under logs/scratch/, apart "
-                                    "from the real logs. Nothing trains on it, and probe label does not read it.");
+                                    "from the real logs. Nothing trains on it, and frankenstein label does not read it.");
         fprintf(session.output, "\n");
     }
     if (options->train_mode) {
@@ -2020,7 +2020,7 @@ int probe_chat_run(const Probe *probe,
         fprintf(session.output, "\n");
     } else if (options->save_test_turns) {
         sprintf(message, "Test capture is on: the turns you type are saved to %.500s as your held-out test turns "
-                         "(label unknown yet, or the intent you pick when asked or with :wrong; run probe label on it). "
+                         "(label unknown yet, or the intent you pick when asked or with :wrong; run frankenstein label on it). "
                          "The last turn is saved when you type the next one, or on :quit. "
                          "A turn flagged as a crisis is not saved there: it goes to %.500s, with the evidence, for review.",
                 session.test_file_path, session.crisis_file_path);

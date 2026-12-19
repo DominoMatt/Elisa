@@ -20,7 +20,8 @@
 /PROBE/heads/
 # Batch reports written with --out
 /PROBE/results/
-# Training-mode logs (turns typed by a person)
+# Chat logs (turns typed by a person). PROBE/logs/ is where they went before 2026-12-19.
+/FRANKENSTEIN/logs/
 /PROBE/logs/
 
 /GATE/cache/

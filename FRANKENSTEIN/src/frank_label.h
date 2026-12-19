@@ -1,5 +1,5 @@
-/* `probe label FILE`: gives labels to the turns of a batch file that have
- * none (the file `probe chat --test` writes).
+/* `frankenstein label FILE`: gives labels to the turns of a batch file that have
+ * none (the file `frankenstein chat --test` writes).
  *
  * A line is a turn to label when it has the three fields
  * "labels<TAB>tag<TAB>text" and the labels field is "-" (or empty). Comment
@@ -22,8 +22,8 @@
  *
  * A bad answer is explained and asked again. The file is rewritten in place
  * safely: written to FILE.tmp, then renamed over FILE. */
-#ifndef PROBE_LABEL_H
-#define PROBE_LABEL_H
+#ifndef FRANK_LABEL_H
+#define FRANK_LABEL_H
 
 #include <stddef.h>
 #include <stdio.h>

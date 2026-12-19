@@ -34,18 +34,19 @@ ROUTER_HEADERS = $(SHARED_DIR)/router_data.h $(SHARED_DIR)/router_cache.h $(SHAR
                  $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_backing.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h
 
 TURN_SOURCES = $(SHARED_DIR)/turn_engine.c $(SHARED_DIR)/turn_flow.c $(SHARED_DIR)/turn_file.c \
-               $(SHARED_DIR)/turn_display.c $(SHARED_DIR)/turn_ask.c
+               $(SHARED_DIR)/turn_display.c $(SHARED_DIR)/turn_ask.c $(SHARED_DIR)/option_values.c
 
 TURN_HEADERS = $(SHARED_DIR)/turn_engine.h $(SHARED_DIR)/turn_flow.h $(SHARED_DIR)/turn_file.h \
-               $(SHARED_DIR)/turn_display.h $(SHARED_DIR)/turn_ask.h
+               $(SHARED_DIR)/turn_display.h $(SHARED_DIR)/turn_ask.h $(SHARED_DIR)/option_values.h
 
-PROBE_SOURCES = src/probe_summary.c src/probe_report.c \
-                 src/probe_chat.c src/probe_label.c src/probe_ask.c src/probe_clarify.c
-PROBE_HEADERS = src/probe_summary.h src/probe_report.h \
-                 src/probe_chat.h src/probe_label.h src/probe_ask.h src/probe_clarify.h
+PROBE_SOURCES = src/probe_summary.c src/probe_report.c src/probe_ask.c
+PROBE_HEADERS = src/probe_summary.h src/probe_report.h src/probe_ask.h
 
 LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES) $(TURN_SOURCES) $(PROBE_SOURCES)
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS) $(TURN_HEADERS) $(PROBE_HEADERS)
+
+# The checks and the fake models that PROBE's and FRANKENSTEIN's tests share
+FIXTURE_FILES = $(SHARED_DIR)/tests/turn_fixture.c
 
 BUILD_DIR = build
 TEST_BINARIES = $(BUILD_DIR)/test_probe
@@ -59,11 +60,11 @@ probe: src/main.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(BUILD_DIR)/test_probe: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
+$(BUILD_DIR)/test_probe: tests/test_probe.c $(FIXTURE_FILES) $(SHARED_DIR)/tests/turn_fixture.h $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -I$(SHARED_DIR)/tests -o $@ tests/test_probe.c $(FIXTURE_FILES) $(LIBRARY_SOURCES) $(LIBRARIES)
 
-$(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRARIES)
+$(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(FIXTURE_FILES) $(SHARED_DIR)/tests/turn_fixture.h $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -I$(SHARED_DIR)/tests -o $@ tests/test_probe.c $(FIXTURE_FILES) $(LIBRARY_SOURCES) $(LIBRARIES)
 
 # Tests can load a real model, so they run under the shared model lock (one model in
 # memory at a time, across all programs). If a chat or another run holds it, the tests
@@ -71,7 +72,7 @@ $(BUILD_DIR)/test_probe_sanitized: tests/test_probe.c $(LIBRARY_SOURCES) $(LIBRA
 MODEL_LOCK = ../.model.lock
 WITH_MODEL_LOCK = flock -n $(MODEL_LOCK) true || echo "waiting for $(MODEL_LOCK): another program has a model loaded"; flock $(MODEL_LOCK)
 
-FIXTURE_DIRECTORIES = $(BUILD_DIR)/probe_fixture/cache $(BUILD_DIR)/probe_fixture/heads
+FIXTURE_DIRECTORIES = $(BUILD_DIR)/turn_fixture/cache $(BUILD_DIR)/turn_fixture/heads
 
 test: $(TEST_BINARIES)
 	mkdir -p $(FIXTURE_DIRECTORIES)

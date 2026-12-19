@@ -26,11 +26,11 @@ ELIZA_HEADERS = $(SHARED_DIR)/eliza.h $(SHARED_DIR)/eliza_internal.h $(SHARED_DI
 ROUTER_SOURCES = $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c \
                  $(SHARED_DIR)/router_baseline.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/router_api.c \
                  $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/router_reply.c \
-                 $(SHARED_DIR)/gate_cascade.c $(SHARED_DIR)/gate_backing.c $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_standin.c
+                 $(SHARED_DIR)/gate_cascade.c $(SHARED_DIR)/gate_backing.c $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_standin.c $(SHARED_DIR)/option_values.c
 ROUTER_HEADERS = $(SHARED_DIR)/router_data.h $(SHARED_DIR)/router_cache.h $(SHARED_DIR)/router_head.h \
                  $(SHARED_DIR)/router_baseline.h $(SHARED_DIR)/router_eval.h $(SHARED_DIR)/router_api.h \
                  $(SHARED_DIR)/router_crisis.h $(SHARED_DIR)/router_tune.h $(SHARED_DIR)/router_reply.h \
-                 $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_backing.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h
+                 $(SHARED_DIR)/gate_cascade.h $(SHARED_DIR)/gate_backing.h $(SHARED_DIR)/gate_cascade_sim.h $(SHARED_DIR)/router_standin.h $(SHARED_DIR)/option_values.h
 
 LIBRARY_SOURCES = $(ENCODER_SOURCES) $(NETWORK_SOURCES) $(ELIZA_SOURCES) $(ROUTER_SOURCES)
 LIBRARY_HEADERS = $(ENCODER_HEADERS) $(NETWORK_HEADERS) $(ELIZA_HEADERS) $(ROUTER_HEADERS)

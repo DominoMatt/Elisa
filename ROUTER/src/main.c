@@ -24,6 +24,7 @@
 #include "file_util.h"
 #include "memory_gate.h"
 #include "model_session.h"
+#include "option_values.h"
 #include "router_api.h"
 #include "router_baseline.h"
 #include "router_cache.h"
@@ -69,7 +70,6 @@
 
 #define PATH_SIZE 512
 #define SOURCE_PATH_SIZE 1100
-#define SCRIPT_NAME_MAX_LENGTH 60
 #define SET_NAME_MAX_LENGTH 20
 #define NAME_SIZE 128
 #define MAX_UNMAPPED_SHOWN 64
@@ -183,43 +183,6 @@ static void print_usage(const char *program_name)
 /* ------------------------------------------------------------------ */
 /* Arguments                                                            */
 /* ------------------------------------------------------------------ */
-
-static int parse_whole_number(const char *value, unsigned long limit, unsigned long *number)
-{
-    char *end = NULL;
-    unsigned long parsed;
-
-    if (value[0] < '0' || value[0] > '9') {
-        return 0;
-    }
-    parsed = strtoul(value, &end, 10);
-    if (*end != '\0' || parsed > limit) {
-        return 0;
-    }
-    *number = parsed;
-    return 1;
-}
-
-/* A script name is a folder name: letters, digits, underscore, hyphen. */
-static int script_name_is_valid(const char *name)
-{
-    size_t index;
-    size_t length = strlen(name);
-
-    if (length == 0 || length > SCRIPT_NAME_MAX_LENGTH) {
-        return 0;
-    }
-    for (index = 0; index < length; index++) {
-        char character = name[index];
-        int is_letter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-        int is_digit = character >= '0' && character <= '9';
-
-        if (!is_letter && !is_digit && character != '_' && character != '-') {
-            return 0;
-        }
-    }
-    return 1;
-}
 
 static int option_needs_value(const char *argument)
 {

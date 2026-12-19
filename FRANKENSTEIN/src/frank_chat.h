@@ -1,4 +1,4 @@
-/* The interactive probe: `probe chat`.
+/* The chat: `frankenstein chat` (`probe chat` until 2026-12-19).
  *
  * Reads typed turns, one per line, from any FILE (a terminal or a pipe), and
  * for each prints the same five-column block as `probe batch` (ELIZA 1966,
@@ -20,7 +20,7 @@
  * only the notice, a one-line trace (cascade intent, probability, step), the
  * "ELIZA:" lines, the questions below, the walk and the [system] messages.
  *
- * Ask when unsure (probe_clarify.h): when the cascade's top reading is less
+ * Ask when unsure (frank_clarify.h): when the cascade's top reading is less
  * than ask_ratio (default CLARIFY_RATIO_THRESHOLD, 1.2) times the second,
  * the end of the block is "ELIZA: DO YOU MEAN <A>, OR <B>?" instead of the
  * reply, and the next typed line is the answer: 1 or a picks A, 2 or b picks
@@ -52,12 +52,12 @@
  *
  * Test capture (save_test_turns): each typed turn is appended to
  * LOGS/SCRIPT/user_test.txt as a batch line "-<TAB>user<TAB>text" (label
- * unknown yet; `probe label` fills it in). It is held-out data: heads, tune
+ * unknown yet; `frankenstein label` fills it in). It is held-out data: heads, tune
  * and cascadetune read only the training files of data/, never this file.
  * A turn that ANY column flags as crisis is not written there; it goes to its
  * own file LOGS/SCRIPT/crisis_flags.txt as "-<TAB>crisis_flag<TAB>text<TAB>
  * evidence" (label unknown; the fourth field is ignored by batch and label, and
- * kept when label rewrites the file; `probe label` works on that file, crisis
+ * kept when label rewrites the file; `frankenstein label` works on that file, crisis
  * being a possible label, or the turn's real intent), so false alarms can be
  * seen and fixed. The evidence reads like
  *   flags: e5 floor 0.270; minilm 0.006 distilbert 0.149; cascade crisis (e5 floor)
@@ -90,13 +90,13 @@
  * the default, runs and logs every column. Step 3 (the stand-in tag) may
  * still load DistilBERT for word vectors afterwards.
  *
- * Training mode (`probe train`, train_mode): the same screen and cascade, plus
+ * Training mode (`frankenstein train`, train_mode): the same screen and cascade, plus
  * training capture. Every non-crisis turn is accepted silently: its label is
  * the cascade's final intent (the intent picked in an ask, when it asked) and
  * it is written as a four-field batch line "label<TAB>user<TAB>text<TAB>note".
  * The note says how the label was got: "accepted" (the cascade's intent),
  * "asked" (the answer to DO YOU MEAN), "picked" (chosen with :wrong), "none"
- * (:wrong then 0, "no reading fits": label "-", to fix later with probe label)
+ * (:wrong then 0, "no reading fits": label "-", to fix later with frankenstein label)
  * or "unanswered" (asked about and a new turn typed instead: label "-"). The file is
  * decided by a fixed hash of the text: CHAT_TRAIN_HELD_OUT_PERCENT percent of the
  * texts go to LOGS/SCRIPT/user_test.txt (held out: never trained on), the rest
@@ -119,9 +119,9 @@
  * in memory and is written when the next turn is typed, on :reset, on :quit and
  * at the end of input. Training mode keeps the session transcript like --test.
  *
- * The whole session runs under `flock ../.model.lock ./probe ...`. */
-#ifndef PROBE_CHAT_H
-#define PROBE_CHAT_H
+ * The whole session runs under `flock ../.model.lock ./frankenstein ...`. */
+#ifndef FRANK_CHAT_H
+#define FRANK_CHAT_H
 
 #include <stddef.h>
 #include <stdio.h>
@@ -175,7 +175,7 @@ typedef struct {
     int use_standin;              /* step 3 (the stand-in tag) */
     int show_prompt;              /* print "> " before each read (a terminal) */
     int save_test_turns;          /* --test */
-    int train_mode;               /* `probe train`: capture every turn with a label (see above); implies the capture of --test */
+    int train_mode;               /* `frankenstein train`: capture every turn with a label (see above); implies the capture of --test */
     int quiet;                    /* --quiet: only the notice, the ELIZA lines, the questions and a trace line */
     double ask_ratio;             /* ask when top < ask_ratio * second; default CLARIFY_RATIO_THRESHOLD */
     const char *logs_directory;   /* the folder of logs/SCRIPT/, default "logs" */

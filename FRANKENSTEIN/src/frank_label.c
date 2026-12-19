@@ -1,6 +1,6 @@
-/* `probe label FILE`. See probe_label.h. */
+/* `frankenstein label FILE`. See frank_label.h. */
 
-#include "probe_label.h"
+#include "frank_label.h"
 
 #include <ctype.h>
 #include <stdlib.h>

@@ -34,7 +34,7 @@ GATE's own files: `src/main.c`, `src/gate_run.[ch]` (loading and the
 command), `src/gate_headroom.[ch]` (the arithmetic), `src/gate_report.[ch]`
 (the printout and the probability files), `tests/test_gate.c`.
 
-Nothing from `PROBE/logs/` is read and no typed user turn is ever used as
+Nothing from the chat's `logs/` is read and no typed user turn is ever used as
 training data.
 
 ## The headroom measurement

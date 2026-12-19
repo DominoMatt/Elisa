@@ -1,10 +1,9 @@
-/* See probe_clarify.h. */
-#include "probe_clarify.h"
+/* See frank_clarify.h. */
+#include "frank_clarify.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
-
 
 #define LINE_SIZE 512
 #define ANSWER_SIZE 32

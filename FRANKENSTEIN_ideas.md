@@ -4,7 +4,9 @@
 > settled. Some of it is already out of date: since it was written, the
 > cascade became 88.5% (agree fix), PROBE's chat was fixed by three audits,
 > and the "one ELIZA" (single conversation) question is open. ROADMAP.md
-> section 10 remains the reference for FRANKENSTEIN.
+> section 10 remains the reference for FRANKENSTEIN. Since 2026-12-19 the folder
+> exists, with PROBE's chat moved into it as it was; the copying described in
+> section 2 is out of date, because the layers now share code in `shared/`.
 
 # FRANKENSTEIN (layer 10): build plan, draft for review
 

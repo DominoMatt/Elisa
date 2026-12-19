@@ -22,8 +22,8 @@
  *                                  the question is repeated ONCE with the
  *                                  options numbered, nothing is recorded
  *   anything else               -> neither: the line is a new turn */
-#ifndef PROBE_CLARIFY_H
-#define PROBE_CLARIFY_H
+#ifndef FRANK_CLARIFY_H
+#define FRANK_CLARIFY_H
 
 #include <stddef.h>
 

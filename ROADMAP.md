@@ -509,6 +509,11 @@ The probe becomes training data: like epochs for a neural layer.
 
 ### 10. FRANKENSTEIN/: the chat app
 
+**Started 2026-12-19:** the chat, the training mode and the labelling moved here from
+PROBE, unchanged (`probe chat` is now `frankenstein`). Entries in section 8 that say
+`probe chat`, `probe train`, `probe label` or `PROBE/logs/` are from before the move.
+The rest of this section is the plan, not what is built.
+
 The mash-up that demos every layer.
 
 - ELIZA's keyword, decomposition and reassembly loop, with matching by
@@ -740,10 +745,11 @@ held-out test set and the ELIZA 1966 match as the baseline.
 ## Order of work
 
 1. ROUTER/ (done: all reply steps, stand-in included)
-2. PROBE/ (in progress: probe train built, reply-selection audit done)
+2. PROBE/ (done: the batch comparison and the measurements; its chat is FRANKENSTEIN's
+   since 2026-12-19)
 3. GATE/ (PARKED: not on the timeline, user decision 2026-12-17; the headroom
    measure is done and `picked:` notes keep being collected)
-4. FRANKENSTEIN/
+4. FRANKENSTEIN/ (started 2026-12-19 with PROBE's chat, training mode and labelling)
 
 LLAMACPP/ is on hold and comes back only if ENCODER/ falls short.
 

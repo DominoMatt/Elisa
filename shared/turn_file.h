@@ -17,8 +17,8 @@
  * scores each tag apart.
  *
  * A fourth field may follow the text (labels <TAB> tag <TAB> text <TAB>
- * note): `probe chat --test` writes it in logs/NAME/crisis_flags.txt as the
- * evidence of a crisis flag. It is ignored for scoring, and `probe label`
+ * note): `frankenstein chat --test` writes it in logs/NAME/crisis_flags.txt as the
+ * evidence of a crisis flag. It is ignored for scoring, and `frankenstein label`
  * keeps it when it rewrites the file.
  *
  * The text is kept exactly as written (the embedding store is keyed by the
@@ -78,11 +78,11 @@ size_t batch_turns_labeled_count(const BatchTurnSet *set);
 int batch_turn_label_matches(const BatchTurn *turn, size_t predicted_index);
 
 /* A text that starts with "#" would read as a comment in a text-only line, so
- * the files probe chat --test writes (user_test.txt, crisis_flags.txt) store
+ * the files frankenstein chat --test writes (user_test.txt, crisis_flags.txt) store
  * it with a leading backslash. A text that itself starts with a backslash gets
  * one more, so the escape is reversible: a writer puts BATCH_TEXT_ESCAPE in
  * front of a text for which batch_text_needs_escape is 1; batch_text_unescape
- * (in place) removes one leading backslash. The batch reader and probe label
+ * (in place) removes one leading backslash. The batch reader and frankenstein label
  * unescape the text field. */
 #define BATCH_TEXT_ESCAPE "\\"
 int batch_text_needs_escape(const char *text);
