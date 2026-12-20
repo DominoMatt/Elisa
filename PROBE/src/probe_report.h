@@ -27,69 +27,17 @@
 
 #include <stdio.h>
 
-#include "probe_batch.h"
-#include "probe_core.h"
 #include "probe_summary.h"
+#include "turn_display.h"
+#include "turn_engine.h"
 
 #define REPORT_CONFUSIONS_SHOWN 5
-#define REPORT_SYSTEM_PREFIX "[system] "
-#define REPORT_SYSTEM_WIDTH 72
-
-/* Prints message as "[system] ...", wrapped at REPORT_SYSTEM_WIDTH columns. */
-void report_print_system_message(FILE *out, const char *message);
-
-/* The cascade's path, as the line under its row: "used minilm; stopped: minilm
- * is confident (100.0%)", "used minilm+e5; stopped: e5 and minilm agree on
- * greeting", "used minilm+e5+distilbert; stopped: undecided after 3 models;
- * averaged: ..." (the pair the answer reads: never the crisis intent unless the
- * verdict is crisis), "used minilm; stopped: crisis, flagged by minilm", or
- * "used minilm; stopped: crisis (term net: 'kms')" when the term net decided. */
-void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size_t out_size);
-
-/* Where the final ELIZA line came from, for the full chat view: "reading from
- * minilm (greeting 100.0%); minilm's reply 2 of 3" when the cascade stopped on
- * one model (confident, or agree: "reading from e5, agreed with minilm (...)"),
- * because its reply is then that model column's own. An undecided turn says
- * "reading averaged over minilm, e5, distilbert (...); reply 2 of 3 in the
- * cascade's own conversation"; a crisis "the fixed crisis reply". cycle_position
- * and cycle_count are those of the conversation that answered (the model's, or
- * the cascade's own). cycle_count is 0 when the position is not known (or the
- * reply did not come from an intent's reply cycle): the line then names the
- * reply step instead. */
-void report_describe_reply_source(const Probe *probe,
-                                  const ProbeTurnResult *result,
-                                  size_t cycle_position,
-                                  size_t cycle_count,
-                                  char *out,
-                                  size_t out_size);
-
 /* Counts every labeled turn into summary (which the caller initialized with
  * summary_init for the probe's intent count). */
 void report_build_summary(const Probe *probe,
                           const BatchTurnSet *turns,
                           const ProbeTurnResult *results,
                           ProbeSummary *summary);
-
-void report_print_turn(FILE *out,
-                       const Probe *probe,
-                       const BatchTurn *turn,
-                       const ProbeTurnResult *result,
-                       size_t turn_number);
-
-/* The same, with the choice of printing the turn's text line ("> text").
- * A chat with a session transcript passes 0: the transcript already holds the
- * typed line, so the text would appear twice. */
-void report_print_turn_echo(FILE *out,
-                            const Probe *probe,
-                            const BatchTurn *turn,
-                            const ProbeTurnResult *result,
-                            size_t turn_number,
-                            int echo_text);
-
-/* One line after an interactive turn: the time of each model's phase and
- * whether it had to load ("cached" = every vector was in the store), then
- * the replies phase. */
-void report_print_turn_timing(FILE *out, const ProbeStats *stats, int use_standin);
 
 void report_print_summary(FILE *out,
                           const Probe *probe,

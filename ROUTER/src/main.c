@@ -24,11 +24,13 @@
 #include "file_util.h"
 #include "memory_gate.h"
 #include "model_session.h"
+#include "option_values.h"
 #include "router_api.h"
 #include "router_baseline.h"
 #include "router_cache.h"
-#include "router_cascade.h"
-#include "router_cascade_sim.h"
+#include "gate_backing.h"
+#include "gate_cascade.h"
+#include "gate_cascade_sim.h"
 #include "router_data.h"
 #include "router_crisis.h"
 #include "router_eval.h"
@@ -36,13 +38,13 @@
 #include "router_reply.h"
 #include "router_tune.h"
 
-#define DEFAULT_DATA_DIRECTORY "data"
-#define DEFAULT_CACHE_DIRECTORY "cache"
-#define DEFAULT_HEADS_DIRECTORY "heads"
-#define DEFAULT_PROFILE_PATH "models.txt"
+#define DEFAULT_DATA_DIRECTORY "../shared/data"
+#define DEFAULT_CACHE_DIRECTORY "../shared/cache"
+#define DEFAULT_HEADS_DIRECTORY "../shared/heads"
+#define DEFAULT_PROFILE_PATH "../shared/models.txt"
 #define DEFAULT_SCRIPT_NAME "doctor"
 #define GUARD_FOLDER "guard"
-#define ELIZA_SCRIPT_FOLDER "scripts"
+#define ELIZA_SCRIPT_FOLDER "../shared/scripts"
 #define ELIZA_SCRIPT_EXTENSION ".txt"
 #define GUARD_SCRIPT_NAME "guard"
 #define INTENTS_FILE "intents.txt"
@@ -68,7 +70,6 @@
 
 #define PATH_SIZE 512
 #define SOURCE_PATH_SIZE 1100
-#define SCRIPT_NAME_MAX_LENGTH 60
 #define SET_NAME_MAX_LENGTH 20
 #define NAME_SIZE 128
 #define MAX_UNMAPPED_SHOWN 64
@@ -182,43 +183,6 @@ static void print_usage(const char *program_name)
 /* ------------------------------------------------------------------ */
 /* Arguments                                                            */
 /* ------------------------------------------------------------------ */
-
-static int parse_whole_number(const char *value, unsigned long limit, unsigned long *number)
-{
-    char *end = NULL;
-    unsigned long parsed;
-
-    if (value[0] < '0' || value[0] > '9') {
-        return 0;
-    }
-    parsed = strtoul(value, &end, 10);
-    if (*end != '\0' || parsed > limit) {
-        return 0;
-    }
-    *number = parsed;
-    return 1;
-}
-
-/* A script name is a folder name: letters, digits, underscore, hyphen. */
-static int script_name_is_valid(const char *name)
-{
-    size_t index;
-    size_t length = strlen(name);
-
-    if (length == 0 || length > SCRIPT_NAME_MAX_LENGTH) {
-        return 0;
-    }
-    for (index = 0; index < length; index++) {
-        char character = name[index];
-        int is_letter = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-        int is_digit = character >= '0' && character <= '9';
-
-        if (!is_letter && !is_digit && character != '_' && character != '-') {
-            return 0;
-        }
-    }
-    return 1;
-}
 
 static int option_needs_value(const char *argument)
 {
@@ -2330,16 +2294,27 @@ static void cli_cascade_end_stage(void *user_data, size_t stage_index)
     cascade->serial_session = NULL;
 }
 
+#define UNDECIDED_SHOWN_READINGS 2
+
 static void print_cascade_stop(const CascadeConfig *config, const CascadeResult *result)
 {
     const CascadeModelOutput *stop_output = &result->outputs[result->stop_stage];
     const char *stop_model = KNOWN_MODEL_NAMES[result->stop_stage];
     char crisis_text[CRISIS_DESCRIPTION_SIZE];
-    double top_probability = stop_output->choices[0].probability;
+    double top_probability = 0.0;
     double second_probability = 0.0;
+    RouterChoice shown_readings[UNDECIDED_SHOWN_READINGS];
+    RouterChoice stage_readings[ROUTER_MAX_INTENTS];
+    size_t stage_reading_count;
+    size_t shown_count;
 
-    if (stop_output->choice_count > 1) {
-        second_probability = stop_output->choices[1].probability;
+    /* the stage's readings: a crisis flag that was not counted is not its top */
+    stage_reading_count = cascade_stage_readings(stop_output, stage_readings, ROUTER_MAX_INTENTS);
+    if (stage_reading_count > 0) {
+        top_probability = stage_readings[0].probability;
+    }
+    if (stage_reading_count > 1) {
+        second_probability = stage_readings[1].probability;
     }
     switch (result->stop) {
     case CASCADE_STOP_CRISIS:
@@ -2353,15 +2328,22 @@ static void print_cascade_stop(const CascadeConfig *config, const CascadeResult 
         break;
     case CASCADE_STOP_AGREE:
         printf("  stopped: %s and %s agree on %s\n", stop_model, KNOWN_MODEL_NAMES[result->agree_stage],
-               stop_output->choices[0].name);
+               stage_readings[0].name);
         break;
     case CASCADE_STOP_UNDECIDED:
     default:
+        /* the readings, as the chat shows them: a crisis the verdict did not accept is not a reading */
+        shown_count = router_readings(result->choices, result->choice_count, &result->verdict, shown_readings,
+                                      UNDECIDED_SHOWN_READINGS);
+        if (shown_count == 0) {
+            printf("  stopped: undecided after %lu models; there is no reading\n", (unsigned long)result->stages_run);
+            break;
+        }
         printf("  stopped: undecided after %lu models; the averaged probabilities rank %s %.1f%% above %s %.1f%%\n",
-               (unsigned long)result->stages_run, result->choices[0].name,
-               PERCENT * result->choices[0].probability,
-               result->choice_count > 1 ? result->choices[1].name : "nothing",
-               result->choice_count > 1 ? PERCENT * result->choices[1].probability : 0.0);
+               (unsigned long)result->stages_run, shown_readings[0].name,
+               PERCENT * shown_readings[0].probability,
+               shown_count > 1 ? shown_readings[1].name : "nothing",
+               shown_count > 1 ? PERCENT * shown_readings[1].probability : 0.0);
         break;
     }
 }
@@ -2375,11 +2357,13 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
     size_t rank;
     const char *reply_intent_name = CRISIS_INTENT_NAME;
     double reply_probability = 0.0;
+    char verdict_text[CRISIS_DESCRIPTION_SIZE * 2];
 
     printf("\n> %s\n", text);
     for (stage_index = 0; stage_index < result->stages_run; stage_index++) {
         const CascadeModelOutput *output = &result->outputs[stage_index];
         char crisis_text[CRISIS_DESCRIPTION_SIZE];
+        char stage_note[CRISIS_DESCRIPTION_SIZE * 2];
 
         printf("  %-10s", KNOWN_MODEL_NAMES[stage_index]);
         for (rank = 0; rank < output->choice_count && rank < CASCADE_SHOWN_CHOICES; rank++) {
@@ -2388,9 +2372,17 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
         printf("\n");
         crisis_verdict_describe(&output->verdict, crisis_text, sizeof(crisis_text));
         printf("             %s\n", crisis_text);
+        backing_describe_stage_note(config, result, stage_index, KNOWN_MODEL_NAMES, stage_note, sizeof(stage_note));
+        if (stage_note[0] != '\0') {
+            printf("             %s\n", stage_note);
+        }
     }
     printf("  models run: %lu of %d\n", (unsigned long)result->stages_run, KNOWN_MODEL_COUNT);
     print_cascade_stop(config, result);
+    backing_describe_verdict(config, result, KNOWN_MODEL_NAMES, verdict_text, sizeof(verdict_text));
+    if (verdict_text[0] != '\0') {
+        printf("  crisis verdict: %s\n", verdict_text);
+    }
     print_readings_for_choices(result->choices, result->choice_count, &result->verdict, "  ");
     if (crisis_verdict_is_crisis(&result->verdict)) {
         print_one_reply(context, text, reply_intent_name, "reply:", reply_probability, 0);

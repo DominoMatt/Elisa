@@ -18,8 +18,8 @@
 #include "router_api.h"
 #include "router_baseline.h"
 #include "router_cache.h"
-#include "router_cascade.h"
-#include "router_cascade_sim.h"
+#include "gate_cascade.h"
+#include "gate_cascade_sim.h"
 #include "router_crisis.h"
 #include "router_data.h"
 #include "router_eval.h"
@@ -30,18 +30,18 @@
 #include "file_util.h"
 #include "tensor_ops.h"
 
-#define PROFILES_PATH "models.txt"
-#define REAL_GUARD_INTENTS_PATH "data/guard/intents.txt"
-#define REAL_SCRIPT_INTENTS_PATH "data/doctor/intents.txt"
-#define REAL_GUARD_TRAIN_PATH "data/guard/train.txt"
-#define REAL_SCRIPT_TRAIN_PATH "data/doctor/train.txt"
-#define REAL_GUARD_TEST_PATH "data/guard/test.txt"
-#define REAL_SCRIPT_TEST_PATH "data/doctor/test.txt"
-#define REAL_SCRIPT_PATH "scripts/doctor.txt"
-#define REAL_GUARD_REPLIES_PATH "data/guard/replies.txt"
-#define REAL_SCRIPT_REPLIES_PATH "data/doctor/replies.txt"
-#define REAL_MAP_PATH "data/doctor/eliza_map.txt"
-#define REAL_GUARD_SCRIPT_PATH "scripts/guard.txt"
+#define PROFILES_PATH "../shared/models.txt"
+#define REAL_GUARD_INTENTS_PATH "../shared/data/guard/intents.txt"
+#define REAL_SCRIPT_INTENTS_PATH "../shared/data/doctor/intents.txt"
+#define REAL_GUARD_TRAIN_PATH "../shared/data/guard/train.txt"
+#define REAL_SCRIPT_TRAIN_PATH "../shared/data/doctor/train.txt"
+#define REAL_GUARD_TEST_PATH "../shared/data/guard/test.txt"
+#define REAL_SCRIPT_TEST_PATH "../shared/data/doctor/test.txt"
+#define REAL_SCRIPT_PATH "../shared/scripts/doctor.txt"
+#define REAL_GUARD_REPLIES_PATH "../shared/data/guard/replies.txt"
+#define REAL_SCRIPT_REPLIES_PATH "../shared/data/doctor/replies.txt"
+#define REAL_MAP_PATH "../shared/data/doctor/eliza_map.txt"
+#define REAL_GUARD_SCRIPT_PATH "../shared/scripts/guard.txt"
 #define FIXTURE_GUARD_INTENTS_PATH "tests/data/guard/intents.txt"
 #define FIXTURE_SCRIPT_INTENTS_PATH "tests/data/doctor/intents.txt"
 #define FIXTURE_DUPLICATE_INTENTS_PATH "tests/data/dup/intents.txt"
@@ -50,9 +50,9 @@
 #define SCRATCH_STORE_PATH "build/scratch.store"
 #define SCRATCH_LEGACY_PATH "build/scratch_legacy.vec"
 #define SCRATCH_HEAD_PATH "build/scratch.head"
-#define REAL_CRISIS_TERMS_PATH "data/guard/crisis_terms.txt"
+#define REAL_CRISIS_TERMS_PATH "../shared/data/guard/crisis_terms.txt"
 #define MODEL_NAME "minilm"
-#define STANDIN_CALIBRATION_PATH "data/standin_distilbert.txt"
+#define STANDIN_CALIBRATION_PATH "../shared/data/standin_distilbert.txt"
 #define SCRATCH_WORD_CACHE_PATH "build/scratch_words.store"
 #define STANDIN_KEY_SEPARATOR "\037"
 #define DETAIL_SIZE 512
@@ -2048,6 +2048,7 @@ static void test_cascade_rules(void)
     cascade_default_config(&config);
     config.confidence_threshold = 0.70;
     config.margin_threshold = 0.10;
+    config.crisis_sure_bar = 0.0;   /* these cases are about the stopping rules; the disagreement rule has its own tests */
     fake_provider_setup(&fake, &provider, 1);
     ran = cascade_run_batch(&config, &provider, FAKE_TEXTS, FAKE_TEXT_COUNT, results, error_text, sizeof(error_text));
     report_check("cascade: the batch runs", ran, ran ? NULL : error_text);
@@ -2131,6 +2132,7 @@ static void test_cascade_agree_ranks_the_pair(void)
     cascade_default_config(&config);
     config.confidence_threshold = 0.70;
     config.margin_threshold = 0.10;
+    config.crisis_sure_bar = 0.0;
     memset(&provider, 0, sizeof(provider));
     provider.run_stage = agree_pair_run_stage;
     ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
@@ -2180,6 +2182,65 @@ static void test_cascade_stage_readings(void)
     reading_count = cascade_stage_readings(&output, readings, FAKE_CLASS_COUNT);
     check_true("stage readings: an unflagged crisis is kept", reading_count == FAKE_CLASS_COUNT);
     check_true("stage readings: the unflagged crisis keeps its rank", strcmp(readings[2].name, "crisis") == 0);
+}
+
+/* A crisis top whose flag is not counted (below the alone bar, one stage only) is not what the stage is confident
+ * about: the confident test reads the top reading, and that is a with 20%. */
+static int uncounted_crisis_run_stage(void *user_data, size_t stage_index, size_t text_index, const char *text,
+                                      CascadeModelOutput *output, char *error_text, size_t error_text_size)
+{
+    static const double probabilities[FAKE_CLASS_COUNT] = {0.20, 0.03, 0.02, 0.75};
+
+    (void)user_data;
+    (void)stage_index;
+    (void)text_index;
+    (void)text;
+    (void)error_text;
+    (void)error_text_size;
+    cascade_rank_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CLASS_NAMES, output->choices);
+    output->choice_count = FAKE_CLASS_COUNT;
+    crisis_decide_from_probabilities(probabilities, FAKE_CLASS_COUNT, FAKE_CRISIS_INDEX, 0.5, &output->verdict);
+    return 1;
+}
+
+static void test_cascade_uncounted_crisis_is_not_confident(void)
+{
+    CascadeConfig config;
+    CascadeProvider provider;
+    CascadeResult result;
+    RouterChoice readings[1];
+    const char *texts[1] = {"a crisis top the bars do not count"};
+    char error_text[ERROR_SIZE];
+    int ran;
+
+    cascade_default_config(&config);
+    config.stage_count = 1;
+    config.confidence_threshold = 0.70;
+    config.margin_threshold = 0.10;
+    config.crisis_alone_bar = 0.80;
+    memset(&provider, 0, sizeof(provider));
+    provider.run_stage = uncounted_crisis_run_stage;
+    ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
+    report_check("uncounted crisis: the batch runs", ran, ran ? NULL : error_text);
+    if (!ran) {
+        return;
+    }
+    check_true("uncounted crisis: the turn is not a crisis", !crisis_verdict_is_crisis(&result.verdict));
+    check_true("uncounted crisis: not stopped as confident on the crisis top", result.stop != CASCADE_STOP_CONFIDENT);
+    check_true("uncounted crisis: undecided, as its reading a has only 20%", result.stop == CASCADE_STOP_UNDECIDED);
+    check_true("uncounted crisis: the answer is a reading",
+               router_readings(result.choices, result.choice_count, &result.verdict, readings, 1) == 1
+                   && strcmp(readings[0].name, "a") == 0);
+
+    /* a reading that is confident on its own still stops the cascade as before */
+    config.crisis_alone_bar = 0.80;
+    config.confidence_threshold = 0.15;
+    config.margin_threshold = 0.10;
+    ran = cascade_run_batch(&config, &provider, texts, 1, &result, error_text, sizeof(error_text));
+    report_check("uncounted crisis: the second batch runs", ran, ran ? NULL : error_text);
+    if (ran) {
+        check_true("uncounted crisis: a confident reading stops it", result.stop == CASCADE_STOP_CONFIDENT);
+    }
 }
 
 static void test_cascade_serial_and_single(void)
@@ -2262,6 +2323,12 @@ static void test_cascade_config_file(void)
     check_close("cascade config: confidence", 0.65, config.confidence_threshold, 1e-12);
     check_close("cascade config: margin", 0.2, config.margin_threshold, 1e-12);
     check_whole("cascade config: all stages", CASCADE_MAX_STAGES, config.stage_count);
+    check_close("cascade config: no bar line gives the tracked default", CASCADE_DEFAULT_CRISIS_ALONE_BAR,
+                config.crisis_alone_bar, 1e-12);
+    check_true("cascade config: a crisis_alone_bar line parses",
+               cascade_config_parse("confidence 0.65\nmargin 0.2\ncrisis_alone_bar 0.45\n", "c.txt", &config,
+                                    error_text, sizeof(error_text)));
+    check_close("cascade config: the bar from the file", 0.45, config.crisis_alone_bar, 1e-12);
     check_true("cascade config: a missing margin is refused",
                !cascade_config_parse("confidence 0.65\n", "c.txt", &config, error_text, sizeof(error_text)));
     check_true("cascade config: a number above 1 is refused",
@@ -2627,6 +2694,7 @@ int main(void)
     test_cascade_rules();
     test_cascade_agree_ranks_the_pair();
     test_cascade_stage_readings();
+    test_cascade_uncounted_crisis_is_not_confident();
     test_cascade_serial_and_single();
     test_cascade_config_file();
     test_cascade_choice_of_thresholds();

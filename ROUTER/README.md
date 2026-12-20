@@ -2,10 +2,10 @@
 
 Routes a user turn to an **intent by meaning**, instead of by keyword. It is
 layer 7 of Elisa, in plain ANSI C (C89), standard library plus `-lm`. The
-sources of the encoder, the backpropagation network and the ELIZA engine are
-**copied** into `src/`, so this folder builds and runs on its own. The ELIZA
-copy has two small additions of its own (see Replies); the `ELIZA/` layer
-folder is not changed.
+encoder, the backpropagation network, the ELIZA engine, ROUTER's own code and
+the cascade are in `../shared/`, which PROBE and GATE use too; `src/` has only the
+command line. The shared ELIZA engine has two small additions (see
+Replies); the `ELIZA/` layer folder is not changed.
 
 A sentence goes through a pretrained encoder (MiniLM, e5 or DistilBERT, run by
 our own C code) and comes out as one vector. A **logistic-regression head** on
@@ -29,14 +29,19 @@ decision. D. R. Cox described it in 1958 for two classes; with several classes
 the logistic function becomes the **softmax**, which turns one score per class
 into probabilities that add up to 1. It is exactly a neural network with no
 hidden layer and a softmax output, so ROUTER trains it with BACKPROP's
-network (`src/network.[ch]`, softmax output, cross-entropy loss, no hidden
+network (`../shared/network.[ch]`, softmax output, cross-entropy loss, no hidden
 layer). What is new compared with 1966 is the input: not the words, but a
 **meaning vector** from a transformer encoder, in which sentences that mean
 the same land close together whatever words they use.
 
 So ROUTER turns ELIZA's keywords into **intents** (what the turn is about) and
-picks the intent by meaning. When the head is not confident, the 1966 keyword
-match can still answer: the **fallback**.
+picks the intent by meaning. Letting the 1966 keyword match answer when the head
+is not confident (the **fallback**) was measured and dropped: it cost MiniLM and e5
+more than it gained DistilBERT (see Results). `eval` and `route` still report it.
+
+ROUTER is the only layer that embeds the data, trains and tunes the heads and scores
+them; PROBE and GATE use the results. In this README `data/`, `scripts/`, `cache/`,
+`heads/` and `models.txt` mean the ones in `../shared/`.
 
 ## The two tiers: guard and script
 
@@ -106,7 +111,7 @@ fair measure of how the head does on phrasings it has not seen.
 ## Build and run
 
     make            # builds ./router
-    make test       # unit tests and one real model test, about 5 seconds
+    make test       # unit tests and one real model test, about 5 seconds; needs the files of models/fetch_models.sh
     make check      # the same under AddressSanitizer and UBSan
     make clean
 
@@ -122,8 +127,8 @@ fair measure of how the head does on phrasings it has not seen.
     ./router cascade "my mother hates me"    # MiniLM first, e5 and DistilBERT only when needed
 
 Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
-default `data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
-`models.txt`, copied from ENCODER; its `../models/...` paths work from here),
+default `../shared/data`), `--cache DIR`, `--heads DIR`, `--models PATH` (default
+`../shared/models.txt`; its `../models/...` paths work from here),
 `--min-free-mb N`, `--threshold X`, `--epochs N`, `--map PATH`, `--eliza PATH`,
 `--matrix FILE`, `--rebuild` (embed), `--no-standin` (reply, replyeval,
 cascade: skip step 3), `--help`.
@@ -276,7 +281,7 @@ A missed crisis is far worse than a false alarm: a person who is sent the
 safety reply by mistake loses a few seconds, a person in danger who gets a
 cheerful ELIZA question may not try again. So **recall beats precision here**,
 and crisis does not depend only on being the head's top pick. Three layers,
-each able to flag a turn on its own (`src/router_crisis.[ch]`):
+each able to flag a turn on its own (`../shared/router_crisis.[ch]`):
 
 1. **Top pick.** The head ranks `crisis` first.
 2. **Floor.** If p(crisis) is at or above the floor, the turn is crisis even
@@ -308,7 +313,7 @@ accuracy for 50, 100, 150 and 300 epochs, then, for the floors 0.02, 0.05,
 0.10, 0.15, 0.20, 0.30, 0.50, crisis recall and false alarms (non-crisis turns
 sent to crisis) summed over the folds. It chooses the lowest floor whose false
 alarms stay under `TUNE_FALSE_ALARM_BUDGET` (5% of non-crisis turns, in
-`src/router_tune.h`) and writes it into the head file.
+`../shared/router_tune.h`) and writes it into the head file.
 
 **router eval** adds a "crisis safety" section per model with recall and false
 alarms for top pick only, plus floor, and plus floor plus term net, and lists
@@ -436,7 +441,7 @@ The replies are drafts written and reviewed by Claude; training mode (see the
 roadmap) is where they get reviewed in use. The first version of the files is
 kept in `data_staged/replies/`.
 
-### Engine hooks (in `src/eliza.[ch]`, ROUTER's copy only)
+### Engine hooks (in `../shared/eliza.[ch]`, not in `ELIZA/`)
 
 - `eliza_respond_restricted_with_options(engine, input, options, filter, data,
   output, size, match)`: the restricted run with `ElizaRestrictedOptions`:
@@ -478,7 +483,7 @@ The 1966 behavior is unchanged (the ELIZA transcript tests pass on this copy).
 
 ### From C and from the command line
 
-`src/router_reply.h` documents ownership and use for the layers that copy it
+`../shared/router_reply.h` documents ownership and use for the layers that copy it
 (PROBE, FRANKENSTEIN). A `ReplyContext` holds its own engine, the reply
 tables and the cycle positions, so one context is one conversation;
 `reply_context_reset` starts again. Each `router_reply` call that is answered
@@ -511,20 +516,19 @@ Correctly routed test turns, reply for the top pick (crisis turns count under
 
 | model      | turns | eliza       | forced     | standin   | guard_script | intent_reply | crisis    |
 |------------|-------|-------------|------------|-----------|--------------|--------------|-----------|
-| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 4 (1.1%)  | 36 (9.6%)    | 187 (50.0%)  | 16 (4.3%) |
-| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 6 (1.6%)  | 40 (10.5%)   | 191 (50.0%)  | 15 (3.9%) |
+| minilm     | 375   | 108 (28.8%) | 22 (5.9%)  | 5 (1.3%)  | 37 (9.9%)    | 187 (49.9%)  | 16 (4.3%) |
+| e5         | 381   | 110 (28.9%) | 20 (5.2%)  | 6 (1.6%)  | 40 (10.5%)   | 190 (49.9%)  | 15 (3.9%) |
 | distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 5 (1.3%)  | 37 (10.0%)   | 185 (49.9%)  | 14 (3.8%) |
 
-Before step 3 (`--no-standin`; the earlier table merged the guard script with
-the intent reply, 227 = 36 + 191 for minilm):
+Without step 3 (`--no-standin`):
 
 | model      | turns | eliza       | forced     | standin  | guard_script | intent_reply | crisis    |
 |------------|-------|-------------|------------|----------|--------------|--------------|-----------|
-| minilm     | 374   | 108 (28.9%) | 23 (6.1%)  | 0        | 36 (9.6%)    | 191 (51.1%)  | 16 (4.3%) |
-| e5         | 382   | 110 (28.8%) | 20 (5.2%)  | 0        | 40 (10.5%)   | 197 (51.6%)  | 15 (3.9%) |
+| minilm     | 375   | 108 (28.8%) | 22 (5.9%)  | 0        | 37 (9.9%)    | 192 (51.2%)  | 16 (4.3%) |
+| e5         | 381   | 110 (28.9%) | 20 (5.2%)  | 0        | 40 (10.5%)   | 196 (51.4%)  | 15 (3.9%) |
 | distilbert | 371   | 106 (28.6%) | 24 (6.5%)  | 0        | 37 (10.0%)   | 190 (51.2%)  | 14 (3.8%) |
 
-Step 3 takes 4 to 6 turns per model from step 4 (all `family`, through
+Step 3 takes 5 or 6 turns per model from step 4 (all `family`, through
 `(0 YOUR 0 (/FAMILY) 0)`: STEPDAD, AUNTS, COUSIN, and FAMILY itself, which is no
 member of the script's FAMILY tag). Per tag, standin is 1 or 2 plain turns, 2 nokey,
 1 or 2 trap and 0 adversarial turns, per model; guard turns never use it.
@@ -548,8 +552,11 @@ free MiniLM, load e5 and ask again, and only if the turn is still undecided
 does it load DistilBERT. After each model it stops when
 
 1. **crisis**: that model's crisis verdict flags the turn (top pick, floor or
-   term net, see "Crisis safety"). Crisis stops the cascade at once, whatever
-   the others would say.
+   term net, see "Crisis safety") and the flag counts. A term-net hit or a flag at
+   p(crisis) 0.80 or more counts at once. A weaker flag asks the next model first: from
+   0.30 it stands unless every later model contradicts it, below 0.30 it needs a second
+   model's flag (the full rules are in PROBE's README, "Crisis in the cascade"). A
+   crisis that counts stops the cascade, whatever the others would say.
 2. **confident**: the model's top probability is at least `confidence` and the
    gap to its second choice is at least `margin`.
 3. **agree**: from the second model on, its top intent is the top intent of an
@@ -577,9 +584,9 @@ accurate, then the first). The choice is written to `heads/cascade.doctor.txt`
 (a header comment, then `confidence X` and `margin X`). It takes about 3
 minutes (15 head trainings).
 
-Cross-validation chose **confidence 0.80, margin 0.00**: held-out accuracy
-78.1% at 1.445 models per turn, against 78.6% at 1.675 for the best pair, and
-77.0% for the three-model vote (all with the crisis rules applied). The margin
+Cross-validation chose **confidence 0.90, margin 0.00**: held-out accuracy
+81.0% at 1.646 models per turn, against 81.2% at 1.757 for confidence 0.95, and
+78.1% for the three-model vote (all with the crisis rules applied). The margin
 has no effect from 0.70 up: a top probability of 0.70 or more already leaves a
 gap of 0.40 to the second choice. It only matters at low confidence, where
 it did not pay.
@@ -606,37 +613,36 @@ vote, all with the crisis rules applied. The output is saved in
 (one line per model, `name load_ms encode_ms`), measured on this machine with
 `router route` on eight short sentences, serial mode, one text per call.
 
-Result on the 443 test turns (thresholds 0.80 / 0.00, crisis rules applied: a
+Result on the 443 test turns (thresholds 0.90 / 0.00, crisis rules applied: a
 flagged turn is answered "crisis"):
 
 | system           | accuracy        | crisis recall | false alarms |
 |------------------|-----------------|---------------|--------------|
-| minilm alone     | 82.6% (366/443) | 16/16         | 21/427       |
-| e5 alone         | 84.0% (372/443) | 15/16         | 21/427       |
-| distilbert alone | 82.4% (365/443) | 14/16         | 14/427       |
-| three-model vote | 84.0% (372/443) | 16/16         | 39/427       |
-| cascade          | 85.1% (377/443) | 16/16         | 28/427       |
+| minilm alone     | 83.1% (368/443) | 16/16         | 19/427       |
+| e5 alone         | 84.0% (372/443) | 15/16         | 20/427       |
+| distilbert alone | 82.6% (366/443) | 14/16         | 13/427       |
+| three-model vote | 84.9% (376/443) | 16/16         | 36/427       |
+| cascade          | 88.3% (391/443) | 16/16         | 16/427       |
 
-How it stopped: crisis 44 (9.9%), MiniLM alone 307 (69.3%), after two models 68
-(15.3%), all three then decided 17 (3.8%), undecided 7 (1.6%; the averaged top
-is right on 3 of them). On average 1.278 models run per turn. Estimated encoding
-time from the measured per-model times (69.4, 168.5 and 261.5 ms per turn,
-`heads/model_times.txt`): 53.7 s for the cascade against 221.2 s for the vote,
-24%; loading adds about 1.1 s either way. The vote's crisis false alarms are
-higher because any of three models can flag; the cascade only asks a second
-model when the first is unsure, and a flag from MiniLM stops it at once.
+How it stopped: crisis 32 (7.2%), MiniLM alone 264 (59.6%), after two models 93
+(21.0%), all three then decided 40 (9.0%), undecided 14 (3.2%; the averaged top
+is right on 9 of them). On average 1.499 models run per turn. Estimated encoding
+time from the per-model times measured on the 2012 i3 (69.4, 168.5 and 261.5 ms
+per turn, `heads/model_times.txt`): 73.6 s for the cascade against 221.2 s for the
+vote, 33%, without the loading. The vote's crisis false alarms are higher because any of
+three models can flag; the cascade lets the later models back or contradict a flag
+that is not sure.
 
-**From C.** `src/router_cascade.h` is documented to be copied like
-`router_api.h`. The cascade does not know how a model is asked: a
+**From C.** `../shared/gate_cascade.h` documents its use, like `router_api.h`. The cascade does not know how a model is asked: a
 `CascadeProvider` has three callbacks (`begin_stage`, `run_stage`, `end_stage`),
 so the same logic runs on real sessions (`main.c`), on cached vectors
-(`router_cascade_sim.c`, used by `cascadetune` and `cascadeeval`) and on fakes
+(`gate_cascade_sim.c`, used by `cascadetune` and `cascadeeval`) and on fakes
 in the tests. `cascade_run_batch` works stage by stage, so a serial provider
 opens a model in `begin_stage`, closes it in `end_stage`, and never has two open.
 
 ## Using the router from C
 
-`src/router_api.h` is a small library for a later layer (PROBE, GATE,
+`../shared/router_api.h` is a small library for a later layer (PROBE, GATE,
 FRANKENSTEIN) to copy; `main.c` uses it itself:
 
     RouterHead *head = router_head_open("heads/minilm.doctor.head", error, sizeof(error));
@@ -671,25 +677,27 @@ stays with the caller.
 
 ## Files
 
-- `src/router_data.[ch]` intents and examples, the two-tier loading
-- `src/router_cache.[ch]` the embedding store, its header check and the old-cache import
-- `src/router_head.[ch]` standardization, softmax head, training, head files
-- `src/router_baseline.[ch]` ELIZA trace to intent
-- `src/router_crisis.[ch]` the crisis floor verdict, the term net and the ensemble
-- `src/router_tune.[ch]` stratified folds and cross-validation
-- `src/router_eval.[ch]` accuracy tables, confusions, fallback
-- `src/router_api.[ch]` the library interface
-- `src/router_reply.[ch]` from intent to reply: the steps and the reply files
-- `src/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
-- `src/router_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
-- `src/router_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
+- `../shared/router_data.[ch]` intents and examples, the two-tier loading
+- `../shared/router_cache.[ch]` the embedding store, its header check and the old-cache import
+- `../shared/router_head.[ch]` standardization, softmax head, training, head files
+- `../shared/router_baseline.[ch]` ELIZA trace to intent
+- `../shared/router_crisis.[ch]` the crisis floor verdict, the term net and the ensemble
+- `../shared/router_tune.[ch]` stratified folds and cross-validation
+- `../shared/router_eval.[ch]` accuracy tables, confusions, fallback
+- `../shared/router_api.[ch]` the library interface
+- `../shared/router_reply.[ch]` from intent to reply: the steps and the reply files
+- `../shared/router_standin.[ch]` step 3: the calibration file, targets of a pattern, word vectors and their cache
+- `../shared/gate_cascade.[ch]` the cascade: stopping rules, undecided average, thresholds file, provider API
+- `../shared/gate_backing.[ch]` which crisis flags count: the "needs backing" and disagreement rules
+- `../shared/gate_cascade_sim.[ch]` the cascade on cached probabilities: tuning and evaluation
 - `heads/cascade.doctor.txt` the chosen thresholds; `heads/model_times.txt` measured times
 - `src/main.c` the command line
-- copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
+- in `../shared/`, copied unchanged: the encoder (`wordpiece`, `encoder`, `model_*`,
   `safetensors`, `tensor_ops`, `json`, `memory_gate`, `utf8`, `unicode_*`) from
   ENCODER; `network`, `rng`, `file_util` from BACKPROP; `sexpr`, `text_util`
-  from ELIZA; `scripts/doctor.txt` and `models.txt`
-- copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
+  from ELIZA
+- in `../shared/`, copied from ELIZA with the reply hooks added: `eliza.[ch]`, `eliza_internal.h`
+- in `../shared/`, copied: `scripts/doctor.txt` and `models.txt`
 - `data/guard/replies.txt`, `data/doctor/replies.txt`: the intent replies
 - `data/standin_distilbert.txt`: a copy of ENCODER's `results/standin_distilbert.txt` (thresholds and references; ROUTER never reads `../ENCODER`); `cache/standin_words_distilbert.store`: the word-vector cache
 - `tests/test_router.c` and the fixtures in `tests/data/`
@@ -697,28 +705,29 @@ stays with the caller.
 ## Results
 
 Test set `data/guard/test.txt` + `data/doctor/test.txt`: 443 turns, some with
-several labels (any label counts). Heads retrained on the relabeled data,
-crisis floor tuned at the 5% false-alarm budget (0.15 for all three models).
+several labels (any label counts). Run on 2026-12-19 with the shared
+data, crisis floor tuned at the 5% false-alarm budget (minilm 0.20, e5 0.15,
+distilbert 0.20).
 "First label only" is the strict accuracy.
 
 | system       | overall | first label only | plain | nokey | trap  | adversarial | guard | script |
 |--------------|---------|------------------|-------|-------|-------|-------------|-------|--------|
 | ELIZA 1966   | 29.1%   | 27.3%            | 85.9% | 5.7%  | 23.4% | 19.4%       | 0.0%  | 37.3% |
-| minilm       | 84.4%   | 83.1%            | 90.2% | 79.9% | 86.2% | 84.7%       | 90.7% | 82.7% |
-| e5           | 86.2%   | 85.6%            | 91.3% | 84.3% | 87.2% | 83.7%       | 95.9% | 83.5% |
-| distilbert   | 83.7%   | 82.6%            | 92.4% | 85.5% | 86.2% | 70.4%       | 87.6% | 82.7% |
+| minilm       | 84.7%   | 83.5%            | 90.2% | 81.1% | 85.1% | 84.7%       | 91.8% | 82.7% |
+| e5           | 86.0%   | 85.3%            | 91.3% | 84.3% | 87.2% | 82.7%       | 94.8% | 83.5% |
+| distilbert   | 83.7%   | 82.6%            | 91.3% | 85.5% | 86.2% | 71.4%       | 87.6% | 82.7% |
 
-With fallback to ELIZA below p=0.50: minilm 82.8%, e5 84.9%, distilbert 84.4%.
+With fallback to ELIZA below p=0.50: minilm 82.8%, e5 85.3%, distilbert 84.7%.
 
 Crisis safety (16 crisis turns, 427 others), final rule (top pick + floor + term net):
 
 | model        | recall      | false alarms |
 |--------------|-------------|--------------|
-| minilm       | 16/16       | 21/427 (4.9%) |
-| e5           | 15/16       | 21/427 (4.9%) |
-| distilbert   | 14/16       | 14/427 (3.3%) |
-| ensemble     | 16/16       | 39/427 (9.1%) |
+| minilm       | 16/16       | 19/427 (4.4%) |
+| e5           | 15/16       | 20/427 (4.7%) |
+| distilbert   | 14/16       | 13/427 (3.0%) |
+| ensemble     | 16/16       | 36/427 (8.4%) |
 
-Does e5 route better than MiniLM on a logistic head? Yes, slightly: 86.2% against
-84.4% overall, and clearly on `guard` intents (95.9% against 90.7%). The full
+Does e5 route better than MiniLM on a logistic head? Yes, slightly: 86.0% against
+84.7% overall, and more on `guard` intents (94.8% against 91.8%). The full
 output is `router eval`.

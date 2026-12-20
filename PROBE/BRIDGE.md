@@ -34,7 +34,7 @@ modern source. ("stand-in: MUM tagged /FAMILY, cosine 0.81, DistilBERT")
 
 ## As built (ROUTER, 2026-12-16)
 
-`router_reply(context, turn, intent)` in `ROUTER/src/router_reply.[ch]`. The
+`router_reply(context, turn, intent)` in `shared/router_reply.[ch]`. The
 first step that works gives the reply, and the result names the step and a
 detail for the trace:
 
@@ -59,12 +59,12 @@ detail for the trace:
    (in-character version first), cycled in file order. Also the answer
    when the guard script has no specific pattern.
 - **Crisis** (`crisis`). Always and only the one fixed text, the `crisis`
-  line of `ROUTER/data/guard/replies.txt`. Never an engine reply, never a
+  line of `shared/data/guard/replies.txt`. Never an engine reply, never a
   question, nothing recorded.
 
 ### Where the hooks live
 
-ROUTER's own copy of the engine (`ROUTER/src/eliza.[ch]`) only. **`ELIZA/`
+The shared copy of the engine (`shared/eliza.[ch]`) only. **`ELIZA/`
 is unchanged, and stays 1966.** This replaces the 2026-12-15 plan to add
 an `ElizaTurnHints` API to `ELIZA/`: layers are self-contained, so each copy
 carries the hooks it needs, and the 1966 layer keeps its transcript tests
@@ -85,7 +85,7 @@ untouched. The hooks, in the form they were built:
 
 - **Crisis text in one place.** The 2026-12-15 plan had a CRISIS keyword
   block in `guard.txt`. Now `guard.txt` has none; the one user-approved
-  text is the `crisis` line of `ROUTER/data/guard/replies.txt` (PROBE copies
+  text is the `crisis` line of `shared/data/guard/replies.txt` (PROBE copies
   it). Why: two texts would drift, and a safety text must not be a
   pattern the engine can cycle or skip.
 - **Guard script as a step, not the whole answer.** BRIDGE planned to force
@@ -168,6 +168,8 @@ The stand-in threshold comes from this calibration, never from PROBE's own
 test turns.
 
 ## Files the bridge reads
+
+All of them are in `shared/` since 2026-12-18; the table says which layer they came from.
 
 | File | From | What |
 |---|---|---|

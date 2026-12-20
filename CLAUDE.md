@@ -3,8 +3,8 @@
 ## Reading chat transcripts and logged turns
 
 Applies when you read, label, score or write training data from
-`PROBE/logs/*/session_*.txt`, `user_test.txt`, `user_train.txt` or
-`crisis_flags.txt`.
+`FRANKENSTEIN/logs/*/session_*.txt`, `user_test.txt`, `user_train.txt` or
+`crisis_flags.txt` (before 2026-12-19 they were written to `PROBE/logs/`).
 
 - **A typed turn may not be meant for ELIZA.** In a test or training session the
   person is often talking to someone else too: a developer, or an AI agent that
@@ -26,8 +26,12 @@ Applies when you read, label, score or write training data from
 
 ## Standing rules (from the project history)
 
-- Layers are C89, standard library only, and each layer folder is stand alone
-  (copies of helpers, never a path into another layer).
+- Layers are C89, standard library only. Layers 1 to 6 (`ELIZA/` to `ENCODER/`)
+  each stand alone (copies of helpers, never a path into another layer).
+- Layers 7 and up (`ROUTER/`, `PROBE/`, `GATE/`, `FRANKENSTEIN/`) share one copy of their common
+  code, data and trained files in `shared/`. Only ROUTER trains and scores.
+  Never copy a file from there into a layer; change it in `shared/` and run the
+  tests of all four. No path into another layer.
 - One heavy model in memory at a time; run model commands under
   `flock ../.model.lock`.
 - `ROUTER/data_staged/` must never be committed.

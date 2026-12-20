@@ -1,8 +1,5 @@
 # GATE build. Plain ANSI C (C89), standard library plus -lm.
-# The sources of the encoder, the backpropagation network, the router
-# (data, cache, head, crisis, tune, cascade) and PROBE's backing policy are
-# copied from PROBE into src/ so this folder stands on its own. The gate_*.c
-# files and main.c are GATE's own.
+# src/ has GATE's own files; the rest, the cascade included, is in ../shared.
 
 CC ?= gcc
 CFLAGS_COMMON = -std=c89 -pedantic -Wall -Wextra -Werror
@@ -10,33 +7,36 @@ CFLAGS = $(CFLAGS_COMMON) -O2
 CFLAGS_SANITIZED = $(CFLAGS_COMMON) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 LIBRARIES = -lm
 
-COPIED_SOURCES = src/wordpiece.c src/unicode_tables.c src/unicode_data.c src/utf8.c \
-                 src/json.c src/safetensors.c src/tensor_ops.c src/memory_gate.c \
-                 src/model_config.c src/model_profile.c src/encoder.c src/model_session.c \
-                 src/network.c src/rng.c src/file_util.c \
-                 src/router_data.c src/router_cache.c src/router_head.c src/router_api.c \
-                 src/router_crisis.c src/router_tune.c src/router_cascade.c \
-                 src/router_cascade_sim.c src/router_eval.c src/probe_backing.c
+# Code that layers 7 and up share (see ../shared/README.md)
+SHARED_DIR = ../shared
+
+LAYER_SOURCES = $(SHARED_DIR)/wordpiece.c $(SHARED_DIR)/unicode_tables.c $(SHARED_DIR)/unicode_data.c $(SHARED_DIR)/utf8.c \
+                 $(SHARED_DIR)/json.c $(SHARED_DIR)/safetensors.c $(SHARED_DIR)/tensor_ops.c $(SHARED_DIR)/memory_gate.c \
+                 $(SHARED_DIR)/model_config.c $(SHARED_DIR)/model_profile.c $(SHARED_DIR)/encoder.c $(SHARED_DIR)/model_session.c \
+                 $(SHARED_DIR)/network.c $(SHARED_DIR)/rng.c $(SHARED_DIR)/file_util.c \
+                 $(SHARED_DIR)/router_data.c $(SHARED_DIR)/router_cache.c $(SHARED_DIR)/router_head.c $(SHARED_DIR)/router_api.c \
+                 $(SHARED_DIR)/router_crisis.c $(SHARED_DIR)/router_tune.c $(SHARED_DIR)/gate_cascade.c \
+                 $(SHARED_DIR)/gate_cascade_sim.c $(SHARED_DIR)/router_eval.c $(SHARED_DIR)/gate_backing.c
 GATE_SOURCES = src/gate_headroom.c src/gate_report.c src/gate_run.c
 
-LIBRARY_SOURCES = $(COPIED_SOURCES) $(GATE_SOURCES)
-LIBRARY_HEADERS = $(wildcard src/*.h)
+LIBRARY_SOURCES = $(LAYER_SOURCES) $(GATE_SOURCES)
+LIBRARY_HEADERS = $(wildcard src/*.h $(SHARED_DIR)/*.h)
 
 BUILD_DIR = build
 
 all: gate
 
 gate: src/main.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
-	$(CC) $(CFLAGS) -Isrc -o $@ src/main.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ src/main.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/test_gate: tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -o $@ tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR)/test_gate_sanitized: tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -o $@ tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARIES)
+	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_gate.c $(LIBRARY_SOURCES) $(LIBRARIES)
 
 test: $(BUILD_DIR)/test_gate
 	./$(BUILD_DIR)/test_gate

@@ -9,8 +9,8 @@
 #include "model_profile.h"
 #include "router_api.h"
 #include "router_cache.h"
-#include "router_cascade.h"
-#include "router_cascade_sim.h"
+#include "gate_cascade.h"
+#include "gate_cascade_sim.h"
 #include "router_crisis.h"
 #include "router_data.h"
 #include "router_head.h"
@@ -26,12 +26,12 @@ const char *const GATE_MODEL_NAMES[GATE_MODEL_COUNT] = {"minilm", "e5", "distilb
 
 void gate_default_options(GateOptions *options)
 {
-    options->data_directory = "data";
-    options->cache_directory = "cache";
-    options->heads_directory = "heads";
+    options->data_directory = "../shared/data";
+    options->cache_directory = "../shared/cache";
+    options->heads_directory = "../shared/heads";
     options->results_directory = "results";
-    options->profile_path = "models.txt";
-    options->cascade_path = "data/cascade.doctor.txt";
+    options->profile_path = "../shared/models.txt";
+    options->cascade_path = "../shared/heads/cascade.doctor.txt";
     options->epochs = DEFAULT_EPOCHS;
 }
 
@@ -202,66 +202,7 @@ static int head_file_path(const GateOptions *options, const char *model_name, ch
     return router_join_path(path, path_size, options->heads_directory, file_name);
 }
 
-/* ---- heads ---- */
-
-static void print_training_progress(size_t epoch, double mean_squared_error, double accuracy, void *user_data)
-{
-    (void)user_data;
-    printf("  epoch %4lu  mse %.5f  train accuracy %5.1f%%\n", (unsigned long)epoch, mean_squared_error,
-           PERCENT * accuracy);
-}
-
-static int train_one_head(const GateOptions *options, const GateData *data, const char *model_name)
-{
-    VectorMatrix matrix;
-    Head head;
-    HeadTrainSettings settings;
-    HeadTrainOutcome outcome;
-    char path[GATE_PATH_SIZE];
-    char error_text[ROUTER_ERROR_TEXT_SIZE];
-
-    if (!load_vectors(options, data, model_name, &data->train_set, &matrix)) {
-        return 0;
-    }
-    printf("training the %s head: %lu examples, %lu dimensions, %lu intents\n", model_name,
-           (unsigned long)matrix.count, (unsigned long)matrix.dimension, (unsigned long)data->table.count);
-    head_default_train_settings(&settings);
-    settings.epochs = (size_t)options->epochs;
-    if (!head_train(&head, model_name, &data->table, &data->train_set, matrix.vectors, matrix.dimension, &settings,
-                    print_training_progress, NULL, &outcome, error_text, sizeof(error_text))) {
-        fprintf(stderr, "%s\n", error_text);
-        vector_matrix_free(&matrix);
-        return 0;
-    }
-    vector_matrix_free(&matrix);
-    head.crisis_floor = GATE_CRISIS_FLOOR;
-    if (!head_file_path(options, model_name, path, sizeof(path))
-        || !head_save(&head, path, error_text, sizeof(error_text))) {
-        fprintf(stderr, "%s\n", error_text[0] != '\0' ? error_text : "the head path is too long");
-        head_free(&head);
-        return 0;
-    }
-    printf("  stopped after %lu epochs: %s; wrote %s (crisis floor %.2f)\n", (unsigned long)outcome.epochs_run,
-           outcome.stop_reason, path, head.crisis_floor);
-    head_free(&head);
-    return 1;
-}
-
-int gate_command_heads(const GateOptions *options)
-{
-    GateData data;
-    size_t model_index;
-    int succeeded = 1;
-
-    if (!gate_data_load(options, &data, 1, 0)) {
-        return 1;
-    }
-    for (model_index = 0; model_index < GATE_MODEL_COUNT && succeeded; model_index++) {
-        succeeded = train_one_head(options, &data, GATE_MODEL_NAMES[model_index]);
-    }
-    gate_data_free(&data);
-    return succeeded ? 0 : 1;
-}
+/* ---- head files ---- */
 
 /* ---- headroom ---- */
 
@@ -344,17 +285,17 @@ static int fill_from_saved_head(const GateOptions *options, const GateData *data
 
     if (!head_file_path(options, model_name, path, sizeof(path))
         || !head_load(path, &head, error_text, sizeof(error_text))) {
-        fprintf(stderr, "%s (run gate heads first)\n", error_text[0] != '\0' ? error_text : "the head path is too long");
+        fprintf(stderr, "%s (run router train first)\n", error_text[0] != '\0' ? error_text : "the head path is too long");
         return 0;
     }
     if (head.class_count != data->table.count) {
-        fprintf(stderr, "%s: trained for another intent list; run gate heads\n", path);
+        fprintf(stderr, "%s: trained for another intent list; run router train\n", path);
         head_free(&head);
         return 0;
     }
     for (class_index = 0; class_index < data->table.count; class_index++) {
         if (strcmp(head.class_names[class_index], data->table.intents[class_index].name) != 0) {
-            fprintf(stderr, "%s: trained for another intent list; run gate heads\n", path);
+            fprintf(stderr, "%s: trained for another intent list; run router train\n", path);
             head_free(&head);
             return 0;
         }
@@ -364,7 +305,7 @@ static int fill_from_saved_head(const GateOptions *options, const GateData *data
         return 0;
     }
     if (matrix.dimension != head.dimension) {
-        fprintf(stderr, "%s: the stored vectors have %lu dimensions, the head %lu; run gate heads\n", model_name,
+        fprintf(stderr, "%s: the stored vectors have %lu dimensions, the head %lu; run router train\n", model_name,
                 (unsigned long)matrix.dimension, (unsigned long)head.dimension);
         vector_matrix_free(&matrix);
         head_free(&head);
