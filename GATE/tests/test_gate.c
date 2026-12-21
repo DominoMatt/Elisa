@@ -257,10 +257,44 @@ static void test_fold_split(void)
     example_set_free(&set);
 }
 
+/* The lone-flag rule (2026-12-21): the union of the models' flags (the average and the vote with the crisis rules)
+ * ignores a lone distilbert flag; one model's own flag stays raw. */
+static void test_lone_flag_rule(void)
+{
+    static const double ROWS[GATE_MODEL_COUNT][FIXTURE_CLASS_COUNT] = {
+        {0.1, 0.8, 0.1}, {0.1, 0.8, 0.1}, {0.9, 0.05, 0.05}};
+    CrisisVerdict verdicts[GATE_MODEL_COUNT][1];
+    GateModelOutputs outputs;
+    size_t model_index;
+
+    memset(&outputs, 0, sizeof(outputs));
+    outputs.text_count = 1;
+    outputs.class_count = FIXTURE_CLASS_COUNT;
+    outputs.crisis_index = 0;
+    for (model_index = 0; model_index < GATE_MODEL_COUNT; model_index++) {
+        crisis_decide_from_probabilities(ROWS[model_index], FIXTURE_CLASS_COUNT, 0, FIXTURE_FLOOR,
+                                         &verdicts[model_index][0]);
+        outputs.probabilities[model_index] = ROWS[model_index];
+        outputs.verdicts[model_index] = verdicts[model_index];
+    }
+    check_size("lone flag: distilbert alone flags by itself", (size_t)gate_model_flags_crisis(&outputs, 2, 0), 1);
+    check_size("lone flag: its own answer stays the crisis class", gate_model_answer(&outputs, 2, 0, 1), 0);
+    check_size("lone flag: the vote ignores it", gate_vote_answer(&outputs, 0, 1), 1);
+    check_size("lone flag: the average ignores it", gate_average_answer(&outputs, 0, 1), 1);
+    crisis_decide_from_probabilities(ROWS[2], FIXTURE_CLASS_COUNT, 0, FIXTURE_FLOOR, &verdicts[0][0]);
+    check_size("lone flag: minilm flagging too, the vote is crisis", gate_vote_answer(&outputs, 0, 1), 0);
+    check_size("lone flag: minilm flagging too, the average is crisis", gate_average_answer(&outputs, 0, 1), 0);
+    strcpy(verdicts[0][0].term, "");
+    verdicts[0][0].model_rule = CRISIS_RULE_NONE;
+    strcpy(verdicts[2][0].term, "kms");
+    check_size("lone flag: a term hit counts alone", gate_vote_answer(&outputs, 0, 1), 0);
+}
+
 int main(void)
 {
     test_helpers();
     test_headroom();
+    test_lone_flag_rule();
     test_probability_file();
     test_fold_split();
     if (failure_count > 0) {

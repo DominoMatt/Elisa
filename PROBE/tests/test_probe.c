@@ -1515,6 +1515,83 @@ static void test_cascade_only_selection(void)
                 (unsigned long)probe_cascade_needs_next_model(&config, outputs, 3));
 }
 
+#define LONE_TEST_CLASS_COUNT 3
+#define LONE_TEST_CONFIDENCE 0.95
+
+/* The lone-flag rule (2026-12-21) in the model columns and in the backing forms. */
+static void test_lone_flag_rule(const Probe *probe)
+{
+    static const char *const CLASS_NAMES[LONE_TEST_CLASS_COUNT] = {"crisis", "chat", "other"};
+    static const double QUIET_ROW[LONE_TEST_CLASS_COUNT] = {0.05, 0.50, 0.45};
+    static const double OTHER_QUIET_ROW[LONE_TEST_CLASS_COUNT] = {0.05, 0.45, 0.50};   /* disagrees with QUIET_ROW */
+    static const double FLAGGED_ROW[LONE_TEST_CLASS_COUNT] = {0.90, 0.05, 0.05};
+    ProbeTurnResult result;
+    CrisisVerdict quiet_verdicts[1];
+    CrisisVerdict flagged_verdicts[1];
+    CrisisVerdict term_verdicts[1];
+    CascadeSimTable table;
+    CascadeConfig config_with_rule = probe->cascade_config;
+    CascadeConfig config_without_rule = probe->cascade_config;
+    BackingPolicy policy;
+    size_t model_index;
+
+    check_true("lone flag: the probe's cascade has the rule on", probe->cascade_config.has_lone_flag_stage
+               && probe->cascade_config.lone_flag_stage == 2);
+
+    /* model columns */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[2].verdict, 0.9, CRISIS_RULE_TOP_PICK, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL + 2].is_crisis = 1;
+    check_true("lone flag: a lone distilbert flag is ignored", probe_model_flag_is_ignored(probe, &result, 2));
+    check_true("lone flag: the turn is not flagged by the columns", !probe_turn_flags_crisis(probe, &result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.1, CRISIS_RULE_FLOOR, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL].is_crisis = 1;
+    check_true("lone flag: with minilm flagging too it counts", !probe_model_flag_is_ignored(probe, &result, 2));
+    check_true("lone flag: and the turn is flagged", probe_turn_flags_crisis(probe, &result));
+    check_true("lone flag: minilm's own flag is never ignored", !probe_model_flag_is_ignored(probe, &result, 0));
+
+    /* the cascade's backing forms, over one turn of a table */
+    memset(&quiet_verdicts, 0, sizeof(quiet_verdicts));
+    memset(&flagged_verdicts, 0, sizeof(flagged_verdicts));
+    flagged_verdicts[0].crisis_probability = 0.9;
+    flagged_verdicts[0].model_rule = CRISIS_RULE_TOP_PICK;
+    term_verdicts[0] = flagged_verdicts[0];
+    strcpy(term_verdicts[0].term, "kms");
+    memset(&table, 0, sizeof(table));
+    for (model_index = 0; model_index < 3; model_index++) {
+        const double *quiet_row = model_index == 0 ? QUIET_ROW : OTHER_QUIET_ROW;
+
+        table.models[model_index].probabilities = model_index == 2 ? FLAGGED_ROW : quiet_row;
+        table.models[model_index].verdicts = model_index == 2 ? flagged_verdicts : quiet_verdicts;
+    }
+    table.model_count = 3;
+    table.class_count = LONE_TEST_CLASS_COUNT;
+    table.class_names = CLASS_NAMES;
+    config_with_rule.confidence_threshold = LONE_TEST_CONFIDENCE;   /* so that the cascade reaches distilbert */
+    config_without_rule.confidence_threshold = LONE_TEST_CONFIDENCE;
+    config_without_rule.has_lone_flag_stage = 0;
+    backing_policy_from_cascade_config(&config_with_rule, &policy);
+    check_true("lone flag: backing, the cascade form ignores a lone distilbert flag",
+               !backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_CASCADE, NULL));
+    check_true("lone flag: backing, the all-models form ignores it too",
+               !backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_ALL_MODELS, NULL));
+    check_true("lone flag: backing with the rule off keeps the old answer (cascade)",
+               backing_turn_is_crisis(&policy, &config_without_rule, &table, 0, BACKING_FORM_CASCADE, NULL));
+    check_true("lone flag: backing with the rule off keeps the old answer (all models)",
+               backing_turn_is_crisis(&policy, &config_without_rule, &table, 0, BACKING_FORM_ALL_MODELS, NULL));
+    table.models[0].verdicts = flagged_verdicts;
+    check_true("lone flag: backing, minilm flagging too makes it a crisis again (cascade)",
+               backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_CASCADE, NULL));
+    check_true("lone flag: backing, minilm flagging too makes it a crisis again (all models)",
+               backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_ALL_MODELS, NULL));
+    table.models[0].verdicts = quiet_verdicts;
+    table.models[2].verdicts = term_verdicts;
+    check_true("lone flag: backing, a term hit always counts (cascade)",
+               backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_CASCADE, NULL));
+    check_true("lone flag: backing, a term hit always counts (all models)",
+               backing_turn_is_crisis(&policy, &config_with_rule, &table, 0, BACKING_FORM_ALL_MODELS, NULL));
+}
+
 static void fill_ask_choices(CascadeResult *result, const size_t *classes, const double *probabilities,
                              size_t count)
 {
@@ -1611,6 +1688,25 @@ static void test_ask_maths(void)
     check_whole("ask build: pair second", 1, built.pair_class[1]);
     check_close("ask build: top probability", 0.3, built.top_probability, 1e-12);
     check_true("ask build: askable", built.askable);
+
+    /* an undecided turn whose averaged readings have crisis on top (an ignored lone flag): the answer is the
+     * highest non-crisis reading, the pair the two closest non-crisis ones, and 1.2x apart asks A or B */
+    fill_ask_choices(&result, ranked_classes, ranked_probabilities, 3);
+    result.undecided = 1;
+    ask_turn_build(&result, one_label, 1, ASK_TEST_CRISIS_CLASS, ASK_TEST_GIBBERISH_CLASS, &built);
+    check_whole("ask build: undecided, the answer is the highest non-crisis reading", 0, built.answer_class);
+    check_whole("ask build: undecided, the pair is the two non-crisis readings", 1, built.pair_class[1]);
+    check_true("ask build: undecided, crisis is not in the pair",
+               built.pair_class[0] != ASK_TEST_CRISIS_CLASS && built.pair_class[1] != ASK_TEST_CRISIS_CLASS);
+    rule.kind = ASK_RULE_RATIO_BELOW;
+    rule.setting = 1.20;
+    check_true("ask build: 0.3 against 0.2 is not under 1.2x, no ask", !ask_rule_fires(&rule, &built));
+    rule.kind = ASK_RULE_UNDECIDED;
+    check_true("ask build: an undecided turn asks", ask_rule_fires(&rule, &built));
+    result.choices[2].probability = 0.27;
+    ask_turn_build(&result, one_label, 1, ASK_TEST_CRISIS_CLASS, ASK_TEST_GIBBERISH_CLASS, &built);
+    rule.kind = ASK_RULE_RATIO_BELOW;
+    check_true("ask build: 0.3 against 0.27 is under 1.2x, asks A or B", ask_rule_fires(&rule, &built));
 
     /* a flagged crisis answers with the safety reply and is never asked */
     result.verdict.model_rule = CRISIS_RULE_TOP_PICK;
@@ -1790,6 +1886,7 @@ int main(void)
     test_backing_cascade_cases();
     test_backing_matches_today_and_counts();
     test_backing_disagreement_policy();
+    test_lone_flag_rule(&probe);
     test_ask_maths();
     test_audit_report_text();
     probe_close(&probe);

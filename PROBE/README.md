@@ -242,6 +242,19 @@ change: the single-model columns keep their own floor, so a turn the cascade
 dropped is still saved for review. Logging for
 review is unchanged: any column that flags a crisis goes to `crisis_flags.txt`.
 
+**A lone DistilBERT flag is ignored (2026-12-21).** When DistilBERT's column flags
+a crisis (top pick or floor) and no other model that ran flags one, and no term
+hit, the cascade and the backing forms of `probe crisistune` treat the turn as if
+DistilBERT had no flag (its probabilities still route). With MiniLM or e5
+flagging too, nothing changes; a term hit always counts. The DistilBERT column
+still shows its crisis reading with the note `(lone distilbert flag, ignored: no
+other model flagged)`, and the cascade path says `lone distilbert flag ignored, decided without it`. The ignored crisis reading is not confidence either: such a turn is undecided (highest averaged reading, or the A-or-B ask under 1.2x) unless DistilBERT is sure of a non-crisis reading.
+With `--cascade-only` the models that ran are the ones the cascade asked. The rule
+is `CRISIS_LONE_FLAG_IGNORED_MODEL` in `../shared/router_crisis.h`. On the test set
+the cascade's numbers do not change (16/16, 16/427); the "any column flags" display
+set falls from 40 to 35 false alarms. The per-column accuracy of `probe batch`
+keeps each column's own verdict.
+
 ## probe crisistune: does a lone crisis flag need backing?
 
     ./probe crisistune [--epochs N]

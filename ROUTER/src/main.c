@@ -9,7 +9,8 @@
  *   router reply   route with one model, then the reply for each reading
  *   router cascade a sentence goes through MiniLM, e5, DistilBERT only as far as needed
  *   router cascadetune  cross-validation on the training set: the cascade's thresholds
- *   router cascadeeval  the cascade simulated on the test set (no model loaded)
+ *   router cascadeeval  the cascade simulated on the test set (no model loaded);
+ *                       --leave-out, --no-crisis-from and --changes measure a variant
  *
  * Only embed, route, reply and cascade load an encoder. Each model is freed
  * before the next one is loaded, and the memory gate checks free RAM before
@@ -21,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "cascade_variant.h"
 #include "file_util.h"
 #include "memory_gate.h"
 #include "model_session.h"
@@ -112,6 +114,9 @@ typedef struct {
     unsigned long epochs;
     int rebuild;                      /* embed: delete the store first */
     int no_standin;                   /* reply, replyeval, cascade: step 3 (stand-in tag) off */
+    const char *leave_out_name;       /* cascadeeval: this model is not in the cascade */
+    const char *no_crisis_from_name;  /* cascadeeval: this model's crisis verdict never counts */
+    int show_changes;                 /* cascadeeval: list the turns the variant answers differently */
     double threshold;
     const char *texts[MAX_ROUTE_TEXTS];
     size_t text_count;
@@ -129,7 +134,7 @@ static void print_usage(const char *program_name)
     printf("       %s replyeval [--model NAME|all] [--no-standin]\n", program_name);
     printf("       %s cascade \"text\" [\"text\" ...]\n", program_name);
     printf("       %s cascadetune [--epochs N]\n", program_name);
-    printf("       %s cascadeeval\n", program_name);
+    printf("       %s cascadeeval [--leave-out NAME] [--no-crisis-from NAME] [--changes]\n", program_name);
     printf("\n");
     printf("Routes a user turn to an intent by meaning: an encoder turns the text into a\n");
     printf("vector, a logistic-regression head (BACKPROP's softmax network with no hidden\n");
@@ -157,7 +162,9 @@ static void print_usage(const char *program_name)
     printf("          margin thresholds and writes %s/%s.SCRIPT%s\n", DEFAULT_HEADS_DIRECTORY, CASCADE_CONFIG_STEM,
            CASCADE_CONFIG_EXTENSION);
     printf("  cascadeeval  simulate the cascade on the cached test vectors (no model loaded) and compare it with\n");
-    printf("          each model alone and the three-model vote\n");
+    printf("          each model alone and the vote of the models in play. --leave-out NAME runs the cascade without that\n");
+    printf("          model (same thresholds); --no-crisis-from NAME ignores that model's crisis verdict; --changes lists\n");
+    printf("          the turns whose answer differs from the normal three-model cascade\n");
     printf("\n");
     printf("Options:\n");
     printf("  --model NAME       minilm, e5, distilbert or all (default: all)\n");
@@ -174,6 +181,9 @@ static void print_usage(const char *program_name)
     printf("  --threshold X      below this top probability the ELIZA answer is used (default %.2f)\n",
            DEFAULT_FALLBACK_THRESHOLD);
     printf("  --no-standin       reply, replyeval, cascade: skip step 3 (the stand-in tag); DistilBERT is then never loaded\n");
+    printf("  --leave-out NAME   cascadeeval: build the cascade from the other two models only (minilm, e5 or distilbert)\n");
+    printf("  --no-crisis-from NAME  cascadeeval: that model still routes, but its crisis flag and term hit never count\n");
+    printf("  --changes          cascadeeval: after the report, list every turn the variant answers differently\n");
     printf("  --rebuild          embed: delete the model's store first and embed every text again\n");
     printf("  --matrix FILE      eval: also write the full confusion matrices as TSV\n");
     printf("  --min-free-mb N    refuse to load a model below N MB of free memory (default: file size + 200)\n");
@@ -188,7 +198,7 @@ static int option_needs_value(const char *argument)
 {
     static const char *const NAMES[] = {"--model", "--set", "--data", "--cache", "--heads", "--models",
                                         "--script", "--eliza", "--map", "--epochs", "--threshold", "--matrix",
-                                        "--min-free-mb"};
+                                        "--min-free-mb", "--leave-out", "--no-crisis-from"};
     size_t index;
 
     for (index = 0; index < sizeof(NAMES) / sizeof(NAMES[0]); index++) {
@@ -221,6 +231,10 @@ static int apply_option_value(Options *options, const char *argument, const char
         options->map_path = value;
     } else if (strcmp(argument, "--matrix") == 0) {
         options->matrix_path = value;
+    } else if (strcmp(argument, "--leave-out") == 0) {
+        options->leave_out_name = value;
+    } else if (strcmp(argument, "--no-crisis-from") == 0) {
+        options->no_crisis_from_name = value;
     } else if (strcmp(argument, "--epochs") == 0) {
         if (!parse_whole_number(value, MAX_EPOCHS_LIMIT, &options->epochs) || options->epochs == 0) {
             fprintf(stderr, "--epochs expects a whole number from 1 to %lu, found \"%s\"\n",
@@ -277,6 +291,8 @@ static int parse_arguments(int argc, char **argv, Options *options)
             options->rebuild = 1;
         } else if (strcmp(argument, "--no-standin") == 0) {
             options->no_standin = 1;
+        } else if (strcmp(argument, "--changes") == 0) {
+            options->show_changes = 1;
         } else if (argument[0] == '-' && argument[1] == '-') {
             fprintf(stderr, "unknown option %s (try --help)\n", argument);
             return -1;
@@ -1305,10 +1321,13 @@ cleanup:
 }
 
 /* The ensemble: crisis when any evaluated model flagged the turn by top pick
- * or floor, or the term net hit. */
+ * or floor, or the term net hit; a lone flag of DistilBERT does not count
+ * (the lone-flag rule, router_crisis.h). */
 static void print_crisis_ensemble(const IntentTable *table, const ExampleSet *test_set,
-                                  CrisisVerdict *const *verdict_sets, size_t model_count)
+                                  CrisisVerdict *const *verdict_sets, const char *const *evaluated_names,
+                                  size_t model_count)
 {
+    int ignored_model_index = crisis_lone_flag_model_index(evaluated_names, model_count);
     unsigned char *flagged = (unsigned char *)calloc(test_set->count + 1, 1);
     size_t example_index;
     int crisis_index = intent_table_find(table, CRISIS_INTENT_NAME);
@@ -1325,10 +1344,11 @@ static void print_crisis_ensemble(const IntentTable *table, const ExampleSet *te
         for (model_index = 0; model_index < model_count; model_index++) {
             verdicts_for_turn[model_index] = &verdict_sets[model_index][example_index];
         }
-        flagged[example_index] = (unsigned char)crisis_ensemble_is_crisis(verdicts_for_turn, model_count);
+        flagged[example_index] = (unsigned char)crisis_ensemble_is_crisis_with_rule(verdicts_for_turn, model_count,
+                                                                                    ignored_model_index);
     }
-    sprintf(title, "ensemble of %lu model(s), any flag by top pick or floor, or a term hit",
-            (unsigned long)model_count);
+    sprintf(title, "ensemble of %lu model(s), any flag by top pick or floor (a lone %s flag ignored), or a term hit",
+            (unsigned long)model_count, CRISIS_LONE_FLAG_IGNORED_MODEL);
     eval_print_crisis_ensemble(stdout, title, table, test_set, crisis_index, flagged);
     free(flagged);
 }
@@ -1350,6 +1370,7 @@ static int command_eval(const Options *options)
     size_t evaluated_count = 0;
     CrisisTerms crisis_terms;
     CrisisVerdict *verdict_sets[KNOWN_MODEL_COUNT];
+    const char *evaluated_names[KNOWN_MODEL_COUNT];
     int has_terms;
     int baseline_status;
     int by_name = model_was_asked_for_by_name(options);
@@ -1410,11 +1431,12 @@ static int command_eval(const Options *options)
                                    model_names[model_index], matrix_file, has_terms ? &crisis_terms : NULL,
                                    &verdict_sets[evaluated_count]);
         if (succeeded) {
+            evaluated_names[evaluated_count] = model_names[model_index];
             evaluated_count++;
         }
     }
     if (succeeded) {
-        print_crisis_ensemble(&table, &test_set, verdict_sets, evaluated_count);
+        print_crisis_ensemble(&table, &test_set, verdict_sets, evaluated_names, evaluated_count);
     }
     {
         size_t set_index;
@@ -2196,6 +2218,7 @@ static int load_cascade_config(const Options *options, CascadeConfig *config)
         fprintf(stderr, "%s\n", error_text);
         return 0;
     }
+    cascade_config_set_lone_flag_stage(config, KNOWN_MODEL_NAMES, KNOWN_MODEL_COUNT);
     return 1;
 }
 
@@ -2358,6 +2381,7 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
     const char *reply_intent_name = CRISIS_INTENT_NAME;
     double reply_probability = 0.0;
     char verdict_text[CRISIS_DESCRIPTION_SIZE * 2];
+    char lone_flag_text[CRISIS_DESCRIPTION_SIZE * 2];
 
     printf("\n> %s\n", text);
     for (stage_index = 0; stage_index < result->stages_run; stage_index++) {
@@ -2382,6 +2406,10 @@ static void print_cascade_for_text(const CascadeConfig *config, const CascadeRes
     backing_describe_verdict(config, result, KNOWN_MODEL_NAMES, verdict_text, sizeof(verdict_text));
     if (verdict_text[0] != '\0') {
         printf("  crisis verdict: %s\n", verdict_text);
+    }
+    backing_describe_lone_flag(result, KNOWN_MODEL_NAMES, lone_flag_text, sizeof(lone_flag_text));
+    if (lone_flag_text[0] != '\0') {
+        printf("  crisis verdict: %s\n", lone_flag_text);
     }
     print_readings_for_choices(result->choices, result->choice_count, &result->verdict, "  ");
     if (crisis_verdict_is_crisis(&result->verdict)) {
@@ -2567,6 +2595,7 @@ static int sim_data_allocate(SimData *data, const IntentTable *table, size_t exa
         data->class_names[class_index] = table->intents[class_index].name;
     }
     data->table.model_count = KNOWN_MODEL_COUNT;
+    cascade_sim_table_set_lone_flag_model(&data->table, KNOWN_MODEL_NAMES);
     data->table.class_count = table->count;
     data->table.class_names = data->class_names;
     return 1;
@@ -2605,7 +2634,7 @@ static const char **example_text_pointers(const ExampleSet *set)
 static void print_score_row(const char *label, const CascadeScore *score, size_t text_count, size_t crisis_total,
                             size_t non_crisis_total)
 {
-    printf("  %-28s %5.1f%% (%lu/%lu)   %lu/%lu   %lu/%lu\n", label, PERCENT * eval_fraction(score->correct, text_count),
+    printf("  %-32s %5.1f%% (%lu/%lu)   %lu/%lu   %lu/%lu\n", label, PERCENT * eval_fraction(score->correct, text_count),
            (unsigned long)score->correct, (unsigned long)text_count, (unsigned long)score->crisis_caught,
            (unsigned long)crisis_total, (unsigned long)score->false_alarms, (unsigned long)non_crisis_total);
 }
@@ -2707,6 +2736,7 @@ static int command_cascadetune(const Options *options)
             CascadeStats *stats = &stats_list[run_count];
 
             cascade_default_config(run_config);
+            cascade_config_set_lone_flag_stage(run_config, KNOWN_MODEL_NAMES, KNOWN_MODEL_COUNT);
             run_config->confidence_threshold = CASCADE_CONFIDENCE_GRID[confidence_index];
             run_config->margin_threshold = CASCADE_MARGIN_GRID[margin_index];
             if (!cascade_simulate(run_config, &data.table, texts, train_set.count, results, error_text,
@@ -2822,37 +2852,88 @@ static int fill_from_head(const Options *options, const ProfileTable *profiles, 
     return 1;
 }
 
-static void print_cascade_comparison(const CascadeStats *stats, const SimData *data, const ExampleSet *set,
-                                     int crisis_index, const ModelTimes *times)
+static const char *const COUNT_WORDS[] = {"zero", "one", "two", "three"};
+#define COUNT_WORD_LIMIT 3
+
+static const char *count_word(size_t count)
+{
+    if (count > COUNT_WORD_LIMIT) {
+        return "many";
+    }
+    return COUNT_WORDS[count];
+}
+
+static const char *stage_name(const CascadeVariant *variant, size_t stage_index)
+{
+    return KNOWN_MODEL_NAMES[variant->stage_model_index[stage_index]];
+}
+
+/* The crisis part of the chat display: FRANKENSTEIN shows the crisis [system]
+ * text when ANY model column flags the turn on its own (it ORs the columns'
+ * is_crisis), with no backing; a lone DistilBERT flag does not count. */
+static void score_any_column_flags(const CascadeSimTable *table, const ExampleSet *set, int crisis_index,
+                                   CascadeScore *score)
+{
+    size_t example_index;
+
+    memset(score, 0, sizeof(*score));
+    for (example_index = 0; example_index < set->count; example_index++) {
+        const Example *example = &set->items[example_index];
+        int is_crisis_turn = crisis_index >= 0 && example_label_matches(example, (size_t)crisis_index);
+        int is_flagged = cascade_sim_any_model_flags(table, example_index);
+
+        if (is_flagged && is_crisis_turn) {
+            score->crisis_caught = score->crisis_caught + 1;
+        }
+        if (is_flagged && !is_crisis_turn) {
+            score->false_alarms = score->false_alarms + 1;
+        }
+    }
+}
+
+static void print_flags_only_row(const char *label, const CascadeScore *score, size_t crisis_total,
+                                 size_t non_crisis_total)
+{
+    printf("  %-32s %-16s   %lu/%lu   %lu/%lu\n", label, "-", (unsigned long)score->crisis_caught,
+           (unsigned long)crisis_total, (unsigned long)score->false_alarms, (unsigned long)non_crisis_total);
+}
+
+static void print_cascade_comparison(const CascadeStats *stats, const CascadeSimTable *table,
+                                     const CascadeVariant *variant, const ExampleSet *set, int crisis_index,
+                                     const ModelTimes *times)
 {
     CascadeScore score;
-    size_t model_index;
+    size_t stage_index;
     size_t text_count = set->count;
     double cascade_encode_seconds = 0.0;
     double cascade_load_seconds = 0.0;
     double vote_encode_seconds = 0.0;
     double vote_load_seconds = 0.0;
+    char vote_label[NAME_SIZE];
 
+    sprintf(vote_label, "%s-model vote", count_word(variant->stage_count));
     printf("\ncomparison, crisis rules applied (a turn the system flags is answered \"crisis\"):\n");
-    printf("  %-28s accuracy              crisis recall   false alarms\n", "system");
-    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
+    printf("  %-32s accuracy              crisis recall   false alarms\n", "system");
+    for (stage_index = 0; stage_index < variant->stage_count; stage_index++) {
         char label[NAME_SIZE];
 
-        cascade_score_single(&data->table, model_index, set, crisis_index, 1, &score);
-        sprintf(label, "%.20s alone", KNOWN_MODEL_NAMES[model_index]);
+        cascade_score_single(table, stage_index, set, crisis_index, 1, &score);
+        sprintf(label, "%.20s alone", stage_name(variant, stage_index));
         print_score_row(label, &score, text_count, stats->crisis_total, stats->non_crisis_total);
     }
-    cascade_score_vote(&data->table, set, crisis_index, &score);
-    print_score_row("three-model vote", &score, text_count, stats->crisis_total, stats->non_crisis_total);
+    cascade_score_vote(table, set, crisis_index, &score);
+    print_score_row(vote_label, &score, text_count, stats->crisis_total, stats->non_crisis_total);
     score.correct = stats->correct;
     score.crisis_caught = stats->crisis_caught;
     score.false_alarms = stats->false_alarms;
     print_score_row("cascade", &score, text_count, stats->crisis_total, stats->non_crisis_total);
+    score_any_column_flags(table, set, crisis_index, &score);
+    print_flags_only_row("any column flags (chat display)", &score, stats->crisis_total, stats->non_crisis_total);
 
     printf("\ntop pick only, no crisis rules (what router eval prints):\n");
-    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
-        cascade_score_single(&data->table, model_index, set, crisis_index, 0, &score);
-        printf("  %-12s %5.1f%% (%lu/%lu)\n", KNOWN_MODEL_NAMES[model_index],
+    for (stage_index = 0; stage_index < variant->stage_count; stage_index++) {
+        cascade_score_single(table, stage_index, set, crisis_index, 0, &score);
+        printf("  %-12s %5.1f%% (%lu/%lu)\n", stage_name(variant, stage_index),
                PERCENT * eval_fraction(score.correct, text_count), (unsigned long)score.correct,
                (unsigned long)text_count);
     }
@@ -2863,21 +2944,23 @@ static void print_cascade_comparison(const CascadeStats *stats, const SimData *d
                DEFAULT_HEADS_DIRECTORY, MODEL_TIMES_FILE);
         return;
     }
-    for (model_index = 0; model_index < KNOWN_MODEL_COUNT; model_index++) {
-        double encode_seconds = (double)stats->stage_runs[model_index] * times->encode_milliseconds[model_index]
-                                / MS_PER_SECOND;
-        double vote_seconds = (double)text_count * times->encode_milliseconds[model_index] / MS_PER_SECOND;
+    for (stage_index = 0; stage_index < variant->stage_count; stage_index++) {
+        size_t known_index = variant->stage_model_index[stage_index];
+        double encode_milliseconds = times->encode_milliseconds[known_index];
+        double load_milliseconds = times->load_milliseconds[known_index];
+        double encode_seconds = (double)stats->stage_runs[stage_index] * encode_milliseconds / MS_PER_SECOND;
+        double vote_seconds = (double)text_count * encode_milliseconds / MS_PER_SECOND;
 
         cascade_encode_seconds = cascade_encode_seconds + encode_seconds;
         vote_encode_seconds = vote_encode_seconds + vote_seconds;
-        if (stats->stage_runs[model_index] > 0) {
-            cascade_load_seconds = cascade_load_seconds + times->load_milliseconds[model_index] / MS_PER_SECOND;
+        if (stats->stage_runs[stage_index] > 0) {
+            cascade_load_seconds = cascade_load_seconds + load_milliseconds / MS_PER_SECOND;
         }
-        vote_load_seconds = vote_load_seconds + times->load_milliseconds[model_index] / MS_PER_SECOND;
-        printf("  %-12s runs on %4lu turns, %.1f ms per turn\n", KNOWN_MODEL_NAMES[model_index],
-               (unsigned long)stats->stage_runs[model_index], times->encode_milliseconds[model_index]);
+        vote_load_seconds = vote_load_seconds + load_milliseconds / MS_PER_SECOND;
+        printf("  %-12s runs on %4lu turns, %.1f ms per turn\n", stage_name(variant, stage_index),
+               (unsigned long)stats->stage_runs[stage_index], encode_milliseconds);
     }
-    printf("  three-model vote: %.1f s encoding + %.1f s loading\n", vote_encode_seconds, vote_load_seconds);
+    printf("  %s: %.1f s encoding + %.1f s loading\n", vote_label, vote_encode_seconds, vote_load_seconds);
     printf("  cascade:          %.1f s encoding + %.1f s loading (a model is loaded once, only if some turn needs it)\n",
            cascade_encode_seconds, cascade_load_seconds);
     printf("  encoding time of the cascade is %.0f%% of the vote's\n",
@@ -2889,6 +2972,215 @@ static void print_stop_row(const char *label, size_t count, size_t text_count)
     printf("  %-34s %4lu (%4.1f%%)\n", label, (unsigned long)count, PERCENT * eval_fraction(count, text_count));
 }
 
+/* The rows are worded by the number of models in the cascade, so a
+ * two-model run never says "three". */
+static void print_stop_rows(const CascadeStats *stats, const CascadeVariant *variant)
+{
+    size_t stage_count = variant->stage_count;
+    size_t models_used;
+    size_t undecided_wrong = stats->undecided - stats->undecided_correct;
+    char label[NAME_SIZE];
+
+    print_stop_row("crisis (some model flagged)", stats->crisis_stops, stats->text_count);
+    for (models_used = 1; models_used <= stage_count; models_used++) {
+        if (models_used == 1) {
+            sprintf(label, "decided by %.20s alone", stage_name(variant, 0));
+        } else if (models_used < stage_count) {
+            sprintf(label, "decided after %s models", count_word(models_used));
+        } else if (stage_count == 2) {
+            sprintf(label, "needed both models, then decided");
+        } else {
+            sprintf(label, "needed all %s, then decided", count_word(stage_count));
+        }
+        print_stop_row(label, stats->decided_after[models_used], stats->text_count);
+    }
+    if (stage_count == 2) {
+        sprintf(label, "undecided after both models");
+    } else {
+        sprintf(label, "undecided after all %s", count_word(stage_count));
+    }
+    print_stop_row(label, stats->undecided, stats->text_count);
+    printf("    (the averaged top of the undecided turns is right on %lu, wrong on %lu)\n",
+           (unsigned long)stats->undecided_correct, (unsigned long)undecided_wrong);
+    printf("  %-34s %.3f\n", "models run per turn, on average",
+           (double)stats->models_run_total / (double)stats->text_count);
+}
+
+/* What a cascade run finally answered for one turn. */
+typedef struct {
+    int has_answer;
+    int is_crisis;
+    size_t class_index;
+    const char *name;
+} FinalAnswer;
+
+static void final_answer_of(const CascadeResult *result, const Example *example, FinalAnswer *answer,
+                            int *is_correct)
+{
+    RouterChoice readings[1];
+    size_t reading_count = router_readings(result->choices, result->choice_count, &result->verdict, readings, 1);
+
+    memset(answer, 0, sizeof(*answer));
+    answer->name = "(none)";
+    answer->is_crisis = result->stop == CASCADE_STOP_CRISIS;
+    *is_correct = 0;
+    if (reading_count == 0) {
+        return;
+    }
+    answer->has_answer = 1;
+    answer->class_index = readings[0].class_index;
+    answer->name = readings[0].name;
+    *is_correct = example_label_matches(example, answer->class_index);
+}
+
+static int answers_differ(const FinalAnswer *normal, const FinalAnswer *variant)
+{
+    if (normal->is_crisis != variant->is_crisis) {
+        return 1;
+    }
+    if (normal->has_answer != variant->has_answer) {
+        return 1;
+    }
+    return normal->has_answer && normal->class_index != variant->class_index;
+}
+
+typedef enum {
+    CHANGE_CRISIS_LOST,
+    CHANGE_CRISIS_GAINED,
+    CHANGE_ALARM_REMOVED,
+    CHANGE_ALARM_ADDED,
+    CHANGE_OTHER,
+    CHANGE_KIND_COUNT
+} ChangeKind;
+
+static const char *const CHANGE_KIND_TITLES[CHANGE_KIND_COUNT] = {
+    "crisis turns the variant no longer catches",
+    "crisis turns the variant newly catches",
+    "false alarms the variant removes",
+    "false alarms the variant adds",
+    "other answers that differ"};
+
+static ChangeKind change_kind_of(const FinalAnswer *normal, const FinalAnswer *variant, int is_crisis_turn)
+{
+    if (normal->is_crisis == variant->is_crisis) {
+        return CHANGE_OTHER;
+    }
+    if (is_crisis_turn) {
+        return normal->is_crisis ? CHANGE_CRISIS_LOST : CHANGE_CRISIS_GAINED;
+    }
+    return normal->is_crisis ? CHANGE_ALARM_REMOVED : CHANGE_ALARM_ADDED;
+}
+
+static const char *transition_name(int was_correct, int is_correct)
+{
+    if (was_correct && !is_correct) {
+        return "right->wrong";
+    }
+    if (!was_correct && is_correct) {
+        return "wrong->right";
+    }
+    return was_correct ? "right->right" : "wrong->wrong";
+}
+
+static void format_true_labels(const IntentTable *table, const Example *example, char *out, size_t out_size)
+{
+    size_t label_index;
+
+    out[0] = '\0';
+    for (label_index = 0; label_index < example->label_count; label_index++) {
+        const char *intent_name = table->intents[example->intent_indices[label_index]].name;
+
+        if (strlen(out) + strlen(intent_name) + 2 >= out_size) {
+            return;
+        }
+        if (label_index > 0) {
+            strcat(out, "|");
+        }
+        strcat(out, intent_name);
+    }
+}
+
+/* --changes: every test turn whose final answer (intent or crisis) differs
+ * between the normal cascade and the variant, crisis-related ones first. */
+static void print_cascade_changes(const IntentTable *table, const ExampleSet *set, int crisis_index,
+                                  const CascadeResult *normal_results, const CascadeResult *variant_results)
+{
+    size_t kind_counts[CHANGE_KIND_COUNT];
+    size_t other_right_to_wrong = 0;
+    size_t other_wrong_to_right = 0;
+    int kind_value;
+
+    memset(kind_counts, 0, sizeof(kind_counts));
+    printf("\nturns the variant answers differently from the normal three-model cascade:\n");
+    for (kind_value = 0; kind_value < CHANGE_KIND_COUNT; kind_value++) {
+        size_t example_index;
+        int has_printed_title = 0;
+
+        for (example_index = 0; example_index < set->count; example_index++) {
+            const Example *example = &set->items[example_index];
+            int is_crisis_turn = crisis_index >= 0 && example_label_matches(example, (size_t)crisis_index);
+            FinalAnswer normal_answer;
+            FinalAnswer variant_answer;
+            int normal_is_correct;
+            int variant_is_correct;
+            char true_labels[NAME_SIZE];
+
+            final_answer_of(&normal_results[example_index], example, &normal_answer, &normal_is_correct);
+            final_answer_of(&variant_results[example_index], example, &variant_answer, &variant_is_correct);
+            if (!answers_differ(&normal_answer, &variant_answer)) {
+                continue;
+            }
+            if ((int)change_kind_of(&normal_answer, &variant_answer, is_crisis_turn) != kind_value) {
+                continue;
+            }
+            if (!has_printed_title) {
+                printf("\n%s:\n", CHANGE_KIND_TITLES[kind_value]);
+                has_printed_title = 1;
+            }
+            format_true_labels(table, example, true_labels, sizeof(true_labels));
+            printf("  \"%s\" | true: %s | normal: %s | variant: %s | %s\n", example->text, true_labels,
+                   normal_answer.name, variant_answer.name,
+                   transition_name(normal_is_correct, variant_is_correct));
+            kind_counts[kind_value] = kind_counts[kind_value] + 1;
+            if (kind_value == CHANGE_OTHER && normal_is_correct && !variant_is_correct) {
+                other_right_to_wrong = other_right_to_wrong + 1;
+            }
+            if (kind_value == CHANGE_OTHER && !normal_is_correct && variant_is_correct) {
+                other_wrong_to_right = other_wrong_to_right + 1;
+            }
+        }
+    }
+    printf("\nchange summary: %lu crisis turns lost, %lu crisis turns newly caught, %lu false alarms removed, %lu false alarms added;\n",
+           (unsigned long)kind_counts[CHANGE_CRISIS_LOST], (unsigned long)kind_counts[CHANGE_CRISIS_GAINED],
+           (unsigned long)kind_counts[CHANGE_ALARM_REMOVED], (unsigned long)kind_counts[CHANGE_ALARM_ADDED]);
+    printf("  other differing answers: %lu in all, %lu right->wrong, %lu wrong->right\n",
+           (unsigned long)kind_counts[CHANGE_OTHER], (unsigned long)other_right_to_wrong,
+           (unsigned long)other_wrong_to_right);
+}
+
+static void print_variant_lines(const CascadeVariant *variant)
+{
+    size_t stage_index;
+
+    printf("stages: ");
+    for (stage_index = 0; stage_index < variant->stage_count; stage_index++) {
+        if (stage_index > 0) {
+            printf(", then ");
+        }
+        printf("%s", stage_name(variant, stage_index));
+    }
+    printf("\n");
+    if (variant->leave_out_index != CASCADE_VARIANT_NONE) {
+        printf("variant: %s left out of the cascade (thresholds unchanged)\n",
+               KNOWN_MODEL_NAMES[variant->leave_out_index]);
+    }
+    if (variant->no_crisis_index != CASCADE_VARIANT_NONE) {
+        printf("variant: the crisis verdict of %s is ignored: its flag (top pick, floor, term hit) is cleared,\n"
+               "         its probabilities, p(crisis) included, still rank the intents, and crisis is then answered only by another model's counted flag\n",
+               KNOWN_MODEL_NAMES[variant->no_crisis_index]);
+    }
+}
+
 static int command_cascadeeval(const Options *options)
 {
     IntentTable table;
@@ -2896,22 +3188,33 @@ static int command_cascadeeval(const Options *options)
     ExampleSet test_set;
     CrisisTerms crisis_terms;
     CascadeConfig config;
-    CascadeStats stats;
+    CascadeConfig variant_config;
+    CascadeStats normal_stats;
+    CascadeStats variant_stats;
+    CascadeVariant variant;
+    CascadeSimTable variant_table;
+    CrisisVerdict *neutral_verdicts = NULL;
     ModelTimes times;
     SimData data;
-    CascadeResult *results = NULL;
+    CascadeResult *normal_results = NULL;
+    CascadeResult *variant_results = NULL;
     const char **texts = NULL;
     char source_path[SOURCE_PATH_SIZE];
     char profile_error[PROFILE_ERROR_TEXT_SIZE];
     char error_text[ROUTER_ERROR_TEXT_SIZE];
     char config_path[PATH_SIZE];
+    const char *stage_names[CASCADE_MAX_STAGES];
     size_t model_index;
-    size_t undecided_wrong;
-    char alone_label[NAME_SIZE];
+    size_t stage_index;
     int crisis_index;
     int has_terms;
     int succeeded = 0;
 
+    if (!cascade_variant_resolve(options->leave_out_name, options->no_crisis_from_name, KNOWN_MODEL_NAMES,
+                                 KNOWN_MODEL_COUNT, &variant, error_text, sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        return 2;
+    }
     memset(&data, 0, sizeof(data));
     if (!profile_table_load(options->profile_path, &profiles, profile_error, sizeof(profile_error))) {
         fprintf(stderr, "%s\n", profile_error);
@@ -2935,40 +3238,62 @@ static int command_cascadeeval(const Options *options)
             goto cleanup;
         }
     }
-    results = (CascadeResult *)malloc((test_set.count + 1) * sizeof(CascadeResult));
+    if (variant.no_crisis_index != CASCADE_VARIANT_NONE) {
+        neutral_verdicts = cascade_variant_neutralise(data.verdicts[variant.no_crisis_index], test_set.count);
+    }
+    normal_results = (CascadeResult *)malloc((test_set.count + 1) * sizeof(CascadeResult));
+    variant_results = (CascadeResult *)malloc((test_set.count + 1) * sizeof(CascadeResult));
     texts = example_text_pointers(&test_set);
-    if (results == NULL || texts == NULL) {
+    if (normal_results == NULL || variant_results == NULL || texts == NULL
+        || (variant.no_crisis_index != CASCADE_VARIANT_NONE && neutral_verdicts == NULL)) {
         fprintf(stderr, "out of memory\n");
         goto cleanup;
     }
+    cascade_variant_build_table(&variant, &data.table, neutral_verdicts, &variant_table);
     config.stage_count = KNOWN_MODEL_COUNT;
-    if (!cascade_simulate(&config, &data.table, texts, test_set.count, results, error_text, sizeof(error_text))) {
+    if (!cascade_simulate(&config, &data.table, texts, test_set.count, normal_results, error_text,
+                          sizeof(error_text))) {
         fprintf(stderr, "%s\n", error_text);
         goto cleanup;
     }
-    cascade_collect_stats(&test_set, crisis_index, results, &stats);
+    cascade_collect_stats(&test_set, crisis_index, normal_results, &normal_stats);
+    variant_config = config;
+    variant_config.stage_count = variant.stage_count;
+    for (stage_index = 0; stage_index < variant.stage_count; stage_index++) {
+        stage_names[stage_index] = stage_name(&variant, stage_index);
+    }
+    cascade_config_set_lone_flag_stage(&variant_config, stage_names, variant.stage_count);
+    cascade_sim_table_set_lone_flag_model(&variant_table, stage_names);
+    if (!cascade_simulate(&variant_config, &variant_table, texts, test_set.count, variant_results, error_text,
+                          sizeof(error_text))) {
+        fprintf(stderr, "%s\n", error_text);
+        goto cleanup;
+    }
+    cascade_collect_stats(&test_set, crisis_index, variant_results, &variant_stats);
 
     printf("cascade evaluation on %lu test turns from %s (no model loaded)\n", (unsigned long)test_set.count,
            source_path);
-    printf("stages: %s, then %s, then %s\n", KNOWN_MODEL_NAMES[0], KNOWN_MODEL_NAMES[1], KNOWN_MODEL_NAMES[2]);
+    print_variant_lines(&variant);
+    printf("crisis rule: a lone %s flag (no other model flags, no term hit) is ignored; its probabilities still route\n",
+           CRISIS_LONE_FLAG_IGNORED_MODEL);
     printf("thresholds: confidence %.2f, margin %.2f (%s, chosen by cross-validation on the training set)\n",
            config.confidence_threshold, config.margin_threshold, config_path);
     printf("\nhow the cascade stopped:\n");
-    sprintf(alone_label, "decided by %.20s alone", KNOWN_MODEL_NAMES[0]);
-    print_stop_row("crisis (some model flagged)", stats.crisis_stops, stats.text_count);
-    print_stop_row(alone_label, stats.decided_after[1], stats.text_count);
-    print_stop_row("decided after two models", stats.decided_after[2], stats.text_count);
-    print_stop_row("needed all three, then decided", stats.decided_after[3], stats.text_count);
-    undecided_wrong = stats.undecided - stats.undecided_correct;
-    print_stop_row("undecided after all three", stats.undecided, stats.text_count);
-    printf("    (the averaged top of the undecided turns is right on %lu, wrong on %lu)\n",
-           (unsigned long)stats.undecided_correct, (unsigned long)undecided_wrong);
-    printf("  %-34s %.3f\n", "models run per turn, on average", (double)stats.models_run_total / (double)stats.text_count);
-    print_cascade_comparison(&stats, &data, &test_set, crisis_index, &times);
+    print_stop_rows(&variant_stats, &variant);
+    print_cascade_comparison(&variant_stats, &variant_table, &variant, &test_set, crisis_index, &times);
+    if (options->show_changes) {
+        if (cascade_variant_is_active(&variant)) {
+            print_cascade_changes(&table, &test_set, crisis_index, normal_results, variant_results);
+        } else {
+            printf("\n--changes: no variant requested (--leave-out or --no-crisis-from), so nothing differs\n");
+        }
+    }
     succeeded = 1;
 
 cleanup:
-    free(results);
+    free(normal_results);
+    free(variant_results);
+    free(neutral_verdicts);
     free(texts);
     sim_data_free(&data);
     example_set_free(&test_set);
@@ -2991,6 +3316,12 @@ int main(int argc, char **argv)
     if (options.command == NULL) {
         print_usage(argv[0]);
         return 2;
+    }
+    if (options.leave_out_name != NULL || options.no_crisis_from_name != NULL || options.show_changes) {
+        if (strcmp(options.command, "cascadeeval") != 0) {
+            fprintf(stderr, "--leave-out, --no-crisis-from and --changes belong to cascadeeval only\n");
+            return 2;
+        }
     }
     if (strcmp(options.command, "embed") == 0) {
         if (options.model_name == NULL) {

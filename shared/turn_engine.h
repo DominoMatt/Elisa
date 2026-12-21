@@ -320,6 +320,19 @@ int probe_reply_for_reading(const Probe *probe,
 /* The name of the intent a column answered ("" when it has no reading). */
 const char *probe_column_intent_name(const Probe *probe, const ProbeColumn *column);
 
+/* The lone-flag rule (router_crisis.h, 2026-12-21) for the model columns: 1
+ * when the flag of the model column is a lone flag of the ignored model
+ * (DistilBERT): no other model that ran for the turn flags crisis, and no term
+ * hit. The column keeps showing its crisis reading; only the decisions about
+ * the turn skip it. In --cascade-only mode a skipped model has not run. */
+int probe_model_flag_is_ignored(const Probe *probe, const ProbeTurnResult *result, size_t model_index);
+
+/* 1 when any model column flags the turn and that flag counts (is not an
+ * ignored lone flag), or the cascade column calls a crisis: what the chat
+ * display treats as a flagged turn. The cascade's own verdict is
+ * result->cascade.verdict. */
+int probe_turn_flags_crisis(const Probe *probe, const ProbeTurnResult *result);
+
 /* The cascade's models used, as text: "minilm", "minilm+e5", ... */
 void probe_cascade_models_text(const ProbeTurnResult *result, char *out, size_t out_size);
 

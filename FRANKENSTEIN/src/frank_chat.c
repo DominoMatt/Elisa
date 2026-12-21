@@ -62,12 +62,20 @@ void probe_chat_clean_line(char *line)
     }
 }
 
-int probe_chat_turn_flags_crisis(const ProbeTurnResult *result)
+int probe_chat_turn_flags_crisis(const Probe *probe, const ProbeTurnResult *result)
 {
-    size_t column_index;
+    return probe_turn_flags_crisis(probe, result);
+}
 
-    for (column_index = PROBE_COLUMN_FIRST_MODEL; column_index < PROBE_COLUMN_COUNT; column_index++) {
-        if (result->columns[column_index].is_crisis) {
+/* 1 when a model column flagged the turn only with a lone flag of the ignored model (it is set aside, so the turn is
+ * not a crisis turn on that account). */
+static int turn_has_ignored_lone_flag(const Probe *probe, const ProbeTurnResult *result)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        if (result->columns[PROBE_COLUMN_FIRST_MODEL + model_index].is_crisis
+            && probe_model_flag_is_ignored(probe, result, model_index)) {
             return 1;
         }
     }
@@ -329,7 +337,6 @@ void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *resul
     int has_quiet_part = 0;
     size_t model_index;
 
-    (void)probe;
     out[0] = '\0';
     append_text(out, out_size, "flags: ");
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
@@ -350,6 +357,12 @@ void probe_chat_crisis_evidence(const Probe *probe, const ProbeTurnResult *resul
     }
     if (!has_flagging_part) {
         append_text(out, out_size, "no model layer (the cascade column flagged it)");
+    }
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        if (probe_model_flag_is_ignored(probe, result, model_index)) {
+            sprintf(piece, " [lone %s flag, ignored: no other model flagged]", probe_model_name(model_index));
+            append_text(out, out_size, piece);
+        }
     }
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
         const CrisisVerdict *verdict = &result->outputs[model_index].verdict;
@@ -568,6 +581,8 @@ typedef struct {
     /* capture (--test or training): the last turn, written when the next one is typed, on :reset and at the end */
     int has_pending;
     int pending_is_crisis_flag;       /* where the turn goes: crisis_flags.txt (any column flagged, or the person said so) */
+    int pending_has_ignored_lone_flag; /* a model column flagged only with a lone flag that was ignored: the turn is saved as
+                                          any other and also noted in crisis_flags.txt, so false alarms stay reviewable */
     int pending_person_marked_crisis; /* the person typed crisis at :wrong on a turn the cascade had not called crisis */
     int pending_is_ignored;           /* the person typed i at :wrong: kept, but skipped by training and scoring */
     char pending_text[CHAT_LINE_SIZE];
@@ -747,6 +762,17 @@ static void flush_pending_turn(ChatSession *session)
         report_print_system_message(session->output, error_text);
         fprintf(session->output, "\n");
     }
+    if (session->pending_has_ignored_lone_flag && !session->pending_is_crisis_flag) {
+        /* the turn was saved as any other; its ignored lone flag is also recorded for review */
+        build_pending_evidence(session, evidence, sizeof(evidence));
+        saved = probe_chat_save_labeled_crisis_flag(session->crisis_file_path, session->pending_label,
+                                                    session->pending_text, evidence, error_text,
+                                                    sizeof(error_text));
+        if (!saved) {
+            report_print_system_message(session->output, error_text);
+            fprintf(session->output, "\n");
+        }
+    }
 }
 
 /* Keeps the turn in memory until the next turn (or :reset, :quit, the end of input), so :wrong can still label it. */
@@ -758,7 +784,12 @@ static void hold_turn_for_capture(ChatSession *session, const char *text, const 
     session->pending_person_marked_crisis = 0;
     session->pending_is_ignored = 0;
     session->pending_evidence[0] = '\0';
-    session->pending_is_crisis_flag = probe_chat_turn_flags_crisis(result);
+    session->pending_is_crisis_flag = probe_chat_turn_flags_crisis(session->probe, result);
+    session->pending_has_ignored_lone_flag = turn_has_ignored_lone_flag(session->probe, result);
+    if (session->pending_has_ignored_lone_flag) {
+        probe_chat_crisis_evidence(session->probe, result, session->pending_evidence,
+                                   sizeof(session->pending_evidence));
+    }
     if (session->pending_is_crisis_flag) {
         strcpy(session->pending_label, CHAT_TEST_LABEL);
         session->pending_note = CHAT_NOTE_NONE;
@@ -834,6 +865,7 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
     FILE *output = session->output;
     char models_text[CHAT_MODELS_TEXT_SIZE];
     size_t model_index;
+    size_t lone_flag_stage = 0;
 
     if (!column->has_reading) {
         fprintf(output, "  cascade: no reading\n");
@@ -856,6 +888,9 @@ static void print_trace_line(const ChatSession *session, const ProbeTurnResult *
         }
     }
     print_trace_crisis_basis(output, &result->cascade);
+    if (cascade_result_lone_flag_stage(&result->cascade, &lone_flag_stage)) {
+        fprintf(output, " [lone %s flag ignored]", probe_model_name(lone_flag_stage));
+    }
     fprintf(output, "\n");
 }
 
@@ -896,12 +931,15 @@ static void print_crisis_text(FILE *output, const char *prefix, const char *cris
 }
 
 /* The highest p(crisis) of the models that ran for the turn. */
-static double highest_crisis_probability(const ProbeTurnResult *result)
+static double highest_crisis_probability(const Probe *probe, const ProbeTurnResult *result)
 {
     double highest = 0.0;
     size_t model_index;
 
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        if (probe_model_flag_is_ignored(probe, result, model_index)) {
+            continue;   /* an ignored lone flag does not make a turn certain */
+        }
         if (!result->model_is_skipped[model_index]
             && result->outputs[model_index].verdict.crisis_probability > highest) {
             highest = result->outputs[model_index].verdict.crisis_probability;
@@ -913,13 +951,13 @@ static double highest_crisis_probability(const ProbeTurnResult *result)
 /* 1 when the fixed crisis text is ELIZA's whole answer: the cascade calls a crisis, and a crisis term matched or at
  * least one model that ran reaches CHAT_CRISIS_CERTAIN_BAR. Below the bar the turn is shown as a flagged one. The
  * bar decides only what is shown: the cascade's verdict, the scores and the logging do not change. */
-static int crisis_is_certain(const ProbeTurnResult *result)
+static int crisis_is_certain(const Probe *probe, const ProbeTurnResult *result)
 {
     if (!crisis_verdict_is_crisis(&result->cascade.verdict)) {
         return 0;
     }
     return result->cascade.verdict.term[0] != '\0'
-           || highest_crisis_probability(result) >= CHAT_CRISIS_CERTAIN_BAR;
+           || highest_crisis_probability(probe, result) >= CHAT_CRISIS_CERTAIN_BAR;
 }
 
 /* The reply of a flagged turn. The cascade's own, or, when the cascade called a crisis below the bar, the reply of its
@@ -958,7 +996,7 @@ static void print_crisis_answer(ChatSession *session, const ProbeTurnResult *res
         fprintf(output, "\n");
         return;
     }
-    if (crisis_is_certain(result) || !flagged_turn_reply(session, result, &reply)) {
+    if (crisis_is_certain(session->probe, result) || !flagged_turn_reply(session, result, &reply)) {
         print_crisis_text(output, ELIZA_LINE_PREFIX, crisis_reply.text);
         return;
     }
@@ -972,14 +1010,14 @@ static void print_cascade_answer(ChatSession *session, const ProbeTurnResult *re
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
     char text[REPLY_TEXT_SIZE + 32];
 
-    if (column->is_crisis && !crisis_is_certain(result) && !session->options->quiet) {
+    if (column->is_crisis && !crisis_is_certain(session->probe, result) && !session->options->quiet) {
         fprintf(session->output, "%scrisis flagged by %s, but no model reaches %.0f%% (highest %.1f%%); shown as a flagged turn\n",
                 SOURCE_LINE_PREFIX, probe_model_name(result->cascade.stop_stage),
-                PERCENT_SCALE * CHAT_CRISIS_CERTAIN_BAR, PERCENT_SCALE * highest_crisis_probability(result));
+                PERCENT_SCALE * CHAT_CRISIS_CERTAIN_BAR, PERCENT_SCALE * highest_crisis_probability(session->probe, result));
     } else {
         print_reply_source_line(session, result);
     }
-    if (probe_chat_turn_flags_crisis(result)) {
+    if (probe_chat_turn_flags_crisis(session->probe, result)) {
         print_crisis_answer(session, result);
         return;
     }
@@ -1077,7 +1115,7 @@ static void remember_shown_answers(ChatSession *session, const ProbeTurnResult *
 static void remember_turn(ChatSession *session, const char *text, const ProbeTurnResult *result)
 {
     const CascadeResult *cascade = &result->cascade;
-    int is_certain_crisis = crisis_is_certain(result);
+    int is_certain_crisis = crisis_is_certain(session->probe, result);
 
     remember_shown_answers(session, result);
     strcpy(session->last_text, text);
@@ -1267,7 +1305,7 @@ static int turn_should_ask(const ChatSession *session, const ProbeTurnResult *re
     size_t gibberish_class = ASK_NO_CLASS;
     int gibberish_index = intent_table_find(&probe->table, ASK_GIBBERISH_INTENT_NAME);
 
-    if (probe_chat_turn_flags_crisis(result)) {
+    if (probe_chat_turn_flags_crisis(session->probe, result)) {
         return 0;
     }
     if (probe->crisis_index >= 0) {
@@ -1350,6 +1388,7 @@ static void capture_crisis_term_turn(ChatSession *session, const char *text, con
     session->has_pending = 1;
     strcpy(session->pending_text, text);
     session->pending_is_crisis_flag = 1;
+    session->pending_has_ignored_lone_flag = 0;
     session->pending_person_marked_crisis = 0;
     session->pending_is_ignored = 0;
     strcpy(session->pending_label, CHAT_TEST_LABEL);

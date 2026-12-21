@@ -41,14 +41,17 @@ SANITIZED_TEST_BINARY = $(BUILD_DIR)/test_router_sanitized
 
 all: router
 
-router: src/main.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
-	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ src/main.c $(LIBRARY_SOURCES) $(LIBRARIES)
+VARIANT_SOURCES = src/cascade_variant.c
+VARIANT_HEADERS = src/cascade_variant.h
+
+router: src/main.c $(VARIANT_SOURCES) $(VARIANT_HEADERS) $(LIBRARY_SOURCES) $(LIBRARY_HEADERS)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ src/main.c $(VARIANT_SOURCES) $(LIBRARY_SOURCES) $(LIBRARIES)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(TEST_BINARY): tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
+$(TEST_BINARY): tests/test_router.c $(VARIANT_SOURCES) $(VARIANT_HEADERS) $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(VARIANT_SOURCES) $(LIBRARY_SOURCES) $(LIBRARIES)
 
 # Tests can load a real model, so they run under the shared model lock (one model in
 # memory at a time, across all programs). If a chat or another run holds it, the tests
@@ -56,8 +59,8 @@ $(TEST_BINARY): tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BU
 MODEL_LOCK = ../.model.lock
 WITH_MODEL_LOCK = flock -n $(MODEL_LOCK) true || echo "waiting for $(MODEL_LOCK): another program has a model loaded"; flock $(MODEL_LOCK)
 
-$(SANITIZED_TEST_BINARY): tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(LIBRARY_SOURCES) $(LIBRARIES)
+$(SANITIZED_TEST_BINARY): tests/test_router.c $(VARIANT_SOURCES) $(VARIANT_HEADERS) $(LIBRARY_SOURCES) $(LIBRARY_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS_SANITIZED) -Isrc -I$(SHARED_DIR) -o $@ tests/test_router.c $(VARIANT_SOURCES) $(LIBRARY_SOURCES) $(LIBRARIES)
 
 test: $(TEST_BINARY)
 	$(WITH_MODEL_LOCK) ./$(TEST_BINARY)

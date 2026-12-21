@@ -366,6 +366,15 @@ The rules:
   `crisis` (a single label) for a true flag, or the real intent for a false alarm.
   Crisis is never offered as an A-or-B choice. (The turn's vector is still added to
   `cache/*.store` like any turn the models read.)
+  **A lone DistilBERT flag does not make a crisis turn (2026-12-21).** When the
+  DistilBERT column is the only column that flags (no other model that ran flags, no
+  term hit), the turn is not shown or saved as a crisis: no `(crisis)` mark, no fixed text,
+  and it is saved to `user_test.txt` / the train files like any other turn. The column
+  keeps showing its crisis reading with `(lone distilbert flag, ignored: no other model
+  flagged)`, the quiet line adds `[lone distilbert flag ignored]`, and so that false alarms
+  stay reviewable a line is still appended to `crisis_flags.txt` whose evidence
+  ends the flag list with `[lone distilbert flag, ignored: no other model flagged]`.
+  `:wrong` -> `crisis` on such a turn moves it to the crisis file as usual.
 - A turn starting with `#` is saved with a leading backslash (`\# my text`), so a
   text-only line cannot be read as a comment; a turn starting with a backslash gets one
   more. `probe batch` and `frankenstein label` remove one leading backslash when they read the

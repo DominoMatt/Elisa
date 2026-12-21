@@ -17,6 +17,71 @@ void cascade_default_config(CascadeConfig *config)
     config->crisis_alone_bar = CASCADE_DEFAULT_CRISIS_ALONE_BAR;
     config->crisis_sure_bar = CASCADE_DEFAULT_CRISIS_SURE_BAR;
     config->crisis_contradict_bar = CASCADE_DEFAULT_CRISIS_CONTRADICT_BAR;
+    config->has_lone_flag_stage = 0;
+    config->lone_flag_stage = 0;
+}
+
+void cascade_config_set_lone_flag_stage(CascadeConfig *config, const char *const *stage_names, size_t stage_count)
+{
+    int stage_position = crisis_lone_flag_model_index(stage_names, stage_count);
+
+    config->has_lone_flag_stage = stage_position != CRISIS_NO_MODEL;
+    config->lone_flag_stage = 0;
+    if (config->has_lone_flag_stage) {
+        config->lone_flag_stage = (size_t)stage_position;
+    }
+}
+
+int cascade_lone_flag_stage(const CascadeConfig *config)
+{
+    if (!config->has_lone_flag_stage) {
+        return CRISIS_NO_MODEL;
+    }
+    return (int)config->lone_flag_stage;
+}
+
+int cascade_flag_is_lone_ignored(const CascadeConfig *config,
+                                 const CascadeModelOutput *outputs,
+                                 size_t output_count,
+                                 size_t stage_index)
+{
+    const CrisisVerdict *verdicts[CASCADE_MAX_STAGES];
+    size_t verdict_index;
+
+    for (verdict_index = 0; verdict_index < output_count && verdict_index < CASCADE_MAX_STAGES; verdict_index++) {
+        verdicts[verdict_index] = &outputs[verdict_index].verdict;
+    }
+    return crisis_flag_is_lone_ignored(verdicts, verdict_index, stage_index, cascade_lone_flag_stage(config));
+}
+
+int cascade_set_aside_lone_flag(const CascadeConfig *config,
+                                CascadeModelOutput *outputs,
+                                size_t output_count,
+                                size_t stage_index)
+{
+    CascadeModelOutput *output = &outputs[stage_index];
+    int flag_is_lone = cascade_flag_is_lone_ignored(config, outputs, output_count, stage_index);
+
+    output->lone_flag_set_aside = CRISIS_RULE_NONE;
+    if (!flag_is_lone) {
+        return 0;
+    }
+    output->lone_flag_set_aside = output->verdict.model_rule;
+    output->verdict.model_rule = CRISIS_RULE_NONE;
+    return 1;
+}
+
+int cascade_result_lone_flag_stage(const CascadeResult *result, size_t *stage_index)
+{
+    size_t stage;
+
+    for (stage = 0; stage < result->stages_run; stage++) {
+        if (result->outputs[stage].lone_flag_set_aside != CRISIS_RULE_NONE) {
+            *stage_index = stage;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 const char *cascade_stop_name(CascadeStop stop)
@@ -239,10 +304,13 @@ size_t cascade_stage_readings(const CascadeModelOutput *output, RouterChoice *re
         const RouterChoice *choice = &output->choices[rank];
         int choice_is_crisis = choice->name != NULL && strcmp(choice->name, CRISIS_INTENT_NAME) == 0;
         int stage_has_flag = output->verdict.model_rule != CRISIS_RULE_NONE;
+        int stage_flag_was_ignored = output->lone_flag_set_aside != CRISIS_RULE_NONE;
+        int crisis_is_set_aside = stage_has_flag || stage_flag_was_ignored;
 
-        /* Only an uncounted flag's crisis is set aside: a crisis runner-up no
-         * model flagged must still narrow the margin and keep the cascade going. */
-        if (choice_is_crisis && stage_has_flag) {
+        /* A flag's crisis is set aside, and so is the crisis of a lone flag that was ignored: it counts for
+         * nothing, neither as a flag nor as confidence. The readings left are not renormalised. A crisis
+         * runner-up no model flagged must still narrow the margin and keep the cascade going. */
+        if (choice_is_crisis && crisis_is_set_aside) {
             continue;
         }
         readings[reading_count] = *choice;
@@ -284,6 +352,11 @@ static size_t find_agreeing_stage(const CascadeResult *result, size_t stage_inde
     RouterChoice stage_readings[ROUTER_MAX_INTENTS];
     size_t earlier_stage;
 
+    /* A stage whose lone flag was ignored has only leftover readings (often a few percent): they settle nothing,
+     * so they must not agree with an earlier model either. */
+    if (result->outputs[stage_index].lone_flag_set_aside != CRISIS_RULE_NONE) {
+        return stage_index;
+    }
     if (cascade_stage_readings(&result->outputs[stage_index], stage_readings, ROUTER_MAX_INTENTS) == 0) {
         return stage_index;
     }
@@ -570,6 +643,7 @@ int cascade_run_batch(const CascadeConfig *config,
                 return 0;
             }
             result->stages_run = stage_index + 1;
+            cascade_set_aside_lone_flag(config, result->outputs, result->stages_run, stage_index);
             is_finished[text_index] = (unsigned char)stop_after_stage(config, result, stage_index);
         }
         if (provider->end_stage != NULL) {

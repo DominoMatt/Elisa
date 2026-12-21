@@ -199,8 +199,12 @@ void backing_run_cascade(const BackingPolicy *policy,
     }
 }
 
-/* The ranked answers of every model for one example of the table. */
-static void build_outputs(const CascadeSimTable *table, size_t example_index, CascadeModelOutput *outputs)
+/* The ranked answers of every model for one example of the table, the
+ * cascade's lone-flag rule applied (config says which stage it is about). */
+static void build_outputs(const CascadeSimTable *table,
+                          const CascadeConfig *config,
+                          size_t example_index,
+                          CascadeModelOutput *outputs)
 {
     size_t model_index;
 
@@ -211,6 +215,10 @@ static void build_outputs(const CascadeSimTable *table, size_t example_index, Ca
         cascade_rank_probabilities(row, table->class_count, table->class_names, outputs[model_index].choices);
         outputs[model_index].choice_count = table->class_count;
         outputs[model_index].verdict = model->verdicts[example_index];
+        outputs[model_index].lone_flag_set_aside = CRISIS_RULE_NONE;
+    }
+    for (model_index = 0; model_index < table->model_count; model_index++) {
+        cascade_set_aside_lone_flag(config, outputs, table->model_count, model_index);
     }
 }
 
@@ -249,7 +257,7 @@ void backing_evaluate(const CascadeSimTable *table,
         int is_crisis_turn = crisis_index >= 0 && example_label_matches(&set->items[example_index], (size_t)crisis_index);
         size_t model_index;
 
-        build_outputs(table, example_index, outputs);
+        build_outputs(table, config, example_index, outputs);
         for (model_index = 0; model_index < table->model_count; model_index++) {
             verdicts[model_index] = &outputs[model_index].verdict;
         }
@@ -309,7 +317,7 @@ int backing_turn_is_crisis(const BackingPolicy *policy,
     BackingCascadeOutcome outcome;
     size_t model_index;
 
-    build_outputs(table, example_index, outputs);
+    build_outputs(table, config, example_index, outputs);
     if (form == BACKING_FORM_CASCADE) {
         backing_run_cascade(policy, config, outputs, table->model_count, &outcome);
         if (models_run != NULL) {
@@ -438,6 +446,27 @@ static void join_later_stage_names(const CascadeResult *result,
         }
         strcat(out, model_names[stage_index]);
     }
+}
+
+void backing_describe_lone_flag(const CascadeResult *result, const char *const *model_names, char *out, size_t out_size)
+{
+    size_t stage_index = 0;
+    const CascadeModelOutput *output;
+    const char *rule_name = "flag";
+
+    out[0] = '\0';
+    if (!cascade_result_lone_flag_stage(result, &stage_index)) {
+        return;
+    }
+    output = &result->outputs[stage_index];
+    if (output->lone_flag_set_aside == CRISIS_RULE_TOP_PICK) {
+        rule_name = "top pick";
+    } else if (output->lone_flag_set_aside == CRISIS_RULE_FLOOR) {
+        rule_name = "floor";
+    }
+    (void)out_size;
+    sprintf(out, "lone %s flag (%s %.3f), ignored: no other model flagged", model_names[stage_index], rule_name,
+            output->verdict.crisis_probability);
 }
 
 void backing_describe_verdict(const CascadeConfig *config,

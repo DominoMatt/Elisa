@@ -281,3 +281,60 @@ int crisis_ensemble_is_crisis(const CrisisVerdict *const *verdicts, size_t model
     }
     return 0;
 }
+
+int crisis_lone_flag_model_index(const char *const *model_names, size_t model_count)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < model_count; model_index++) {
+        if (strcmp(model_names[model_index], CRISIS_LONE_FLAG_IGNORED_MODEL) == 0) {
+            return (int)model_index;
+        }
+    }
+    return CRISIS_NO_MODEL;
+}
+
+int crisis_flag_is_lone_ignored(const CrisisVerdict *const *verdicts,
+                                size_t model_count,
+                                size_t model_index,
+                                int ignored_model_index)
+{
+    const CrisisVerdict *own_verdict;
+    size_t other_index;
+
+    if (ignored_model_index == CRISIS_NO_MODEL || model_index != (size_t)ignored_model_index) {
+        return 0;
+    }
+    own_verdict = verdicts[model_index];
+    if (own_verdict->model_rule == CRISIS_RULE_NONE || own_verdict->term[0] != '\0') {
+        return 0;
+    }
+    for (other_index = 0; other_index < model_count; other_index++) {
+        if (other_index == model_index) {
+            continue;
+        }
+        if (crisis_verdict_is_crisis(verdicts[other_index])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int crisis_ensemble_is_crisis_with_rule(const CrisisVerdict *const *verdicts,
+                                        size_t model_count,
+                                        int ignored_model_index)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < model_count; model_index++) {
+        int flag_is_ignored = crisis_flag_is_lone_ignored(verdicts, model_count, model_index, ignored_model_index);
+
+        if (flag_is_ignored) {
+            continue;
+        }
+        if (crisis_verdict_is_crisis(verdicts[model_index])) {
+            return 1;
+        }
+    }
+    return 0;
+}

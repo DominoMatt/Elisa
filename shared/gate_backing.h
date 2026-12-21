@@ -129,6 +129,12 @@ void backing_describe_verdict(const CascadeConfig *config,
                               char *out,
                               size_t out_size);
 
+/* The lone-flag rule's note for a trace (gate_cascade.h): when the cascade set
+ * aside a lone flag of the ignored model, e.g.
+ *   "lone distilbert flag (top pick 0.912), ignored: no other model flagged"
+ * and "" when it did not. */
+void backing_describe_lone_flag(const CascadeResult *result, const char *const *model_names, char *out, size_t out_size);
+
 typedef struct {
     size_t text_count;
     size_t crisis_total;

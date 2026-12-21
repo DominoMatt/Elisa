@@ -171,6 +171,7 @@ static void print_cascade_crisis_lines(FILE *out, const Probe *probe, const Prob
 {
     const char *model_names[PROBE_MODEL_COUNT];
     char verdict_text[CRISIS_DESCRIPTION_SIZE * 2];
+    char lone_flag_text[CRISIS_DESCRIPTION_SIZE * 2];
     size_t model_index;
 
     for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
@@ -188,6 +189,10 @@ static void print_cascade_crisis_lines(FILE *out, const Probe *probe, const Prob
     backing_describe_verdict(&probe->cascade_config, &result->cascade, model_names, verdict_text, sizeof(verdict_text));
     if (verdict_text[0] != '\0') {
         fprintf(out, "%s%s\n", DETAIL_INDENT, verdict_text);
+    }
+    backing_describe_lone_flag(&result->cascade, model_names, lone_flag_text, sizeof(lone_flag_text));
+    if (lone_flag_text[0] != '\0') {
+        fprintf(out, "%s%s\n", DETAIL_INDENT, lone_flag_text);
     }
 }
 
@@ -222,6 +227,7 @@ void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size
     RouterChoice stop_readings[ROUTER_MAX_INTENTS];
     char models_text[64];
     char piece[PATH_PIECE_SIZE];
+    size_t lone_flag_stage = 0;
 
     probe_cascade_models_text(result, models_text, sizeof(models_text));
     sprintf(piece, "used %s; stopped: ", models_text);
@@ -252,6 +258,10 @@ void report_describe_cascade_path(const ProbeTurnResult *result, char *out, size
         break;
     }
     append_to(out, out_size, piece);
+    if (cascade_result_lone_flag_stage(cascade, &lone_flag_stage)) {
+        sprintf(piece, "; lone %s flag ignored, decided without it", probe_model_name(lone_flag_stage));
+        append_to(out, out_size, piece);
+    }
 }
 
 /* The crisis reply in a column row: "(crisis) " and its first clause, cut at a comma or full stop. The whole fixed
@@ -273,12 +283,12 @@ static void describe_crisis_reply_preview(const char *text, char *out, size_t ou
     append_to(out, out_size, CRISIS_PREVIEW_ELLIPSIS);
 }
 
-void report_describe_reply_source(const Probe *probe,
-                                  const ProbeTurnResult *result,
-                                  size_t cycle_position,
-                                  size_t cycle_count,
-                                  char *out,
-                                  size_t out_size)
+static void describe_reply_source_body(const Probe *probe,
+                                       const ProbeTurnResult *result,
+                                       size_t cycle_position,
+                                       size_t cycle_count,
+                                       char *out,
+                                       size_t out_size)
 {
     const CascadeResult *cascade = &result->cascade;
     const ProbeColumn *column = &result->columns[PROBE_COLUMN_CASCADE];
@@ -349,6 +359,24 @@ void report_describe_reply_source(const Probe *probe,
     append_to(out, out_size, piece);
 }
 
+void report_describe_reply_source(const Probe *probe,
+                                  const ProbeTurnResult *result,
+                                  size_t cycle_position,
+                                  size_t cycle_count,
+                                  char *out,
+                                  size_t out_size)
+{
+    size_t lone_flag_stage = 0;
+    char piece[PATH_PIECE_SIZE];
+
+    describe_reply_source_body(probe, result, cycle_position, cycle_count, out, out_size);
+    if (out[0] == '\0' || !cascade_result_lone_flag_stage(&result->cascade, &lone_flag_stage)) {
+        return;
+    }
+    sprintf(piece, "; lone %s flag ignored, decided without it", probe_model_name(lone_flag_stage));
+    append_to(out, out_size, piece);
+}
+
 static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnResult *result)
 {
     char path_text[PATH_TEXT_SIZE];
@@ -361,13 +389,18 @@ static void print_cascade_note(FILE *out, const Probe *probe, const ProbeTurnRes
 /* Under a model column that shows crisis while the cascade does not: why the
  * cascade did not count the flag. "" when the flag was counted or the model
  * was not part of the cascade. */
-static void describe_unaccepted_flag(const ProbeTurnResult *result, size_t model_index, char *out, size_t out_size)
+static void describe_unaccepted_flag(const Probe *probe, const ProbeTurnResult *result, size_t model_index, char *out,
+                                     size_t out_size)
 {
     const CascadeResult *cascade = &result->cascade;
     size_t stage_index;
     int has_earlier_name = 0;
 
     out[0] = '\0';
+    if (probe_model_flag_is_ignored(probe, result, model_index)) {
+        sprintf(out, "(lone %s flag, ignored: no other model flagged)", probe_model_name(model_index));
+        return;
+    }
     if (model_index >= cascade->stages_run || crisis_verdict_is_crisis(&cascade->verdict)) {
         return;
     }
@@ -427,7 +460,7 @@ void report_print_turn_echo(FILE *out,
         if (is_model_column && column->is_crisis) {
             char flag_note[PATH_PIECE_SIZE];
 
-            describe_unaccepted_flag(result, model_index, flag_note, sizeof(flag_note));
+            describe_unaccepted_flag(probe, result, model_index, flag_note, sizeof(flag_note));
             if (flag_note[0] != '\0') {
                 fprintf(out, "%s%s\n", DETAIL_INDENT, flag_note);
             }

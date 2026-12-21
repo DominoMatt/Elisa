@@ -160,6 +160,36 @@ static size_t top_class_of_row(const double *row, size_t class_count)
     return top_index;
 }
 
+void cascade_sim_table_set_lone_flag_model(CascadeSimTable *table, const char *const *model_names)
+{
+    int model_position = crisis_lone_flag_model_index(model_names, table->model_count);
+
+    table->has_lone_flag_model = model_position != CRISIS_NO_MODEL;
+    table->lone_flag_model = 0;
+    if (table->has_lone_flag_model) {
+        table->lone_flag_model = (size_t)model_position;
+    }
+}
+
+int cascade_sim_table_lone_flag_model(const CascadeSimTable *table)
+{
+    if (!table->has_lone_flag_model) {
+        return CRISIS_NO_MODEL;
+    }
+    return (int)table->lone_flag_model;
+}
+
+int cascade_sim_any_model_flags(const CascadeSimTable *table, size_t example_index)
+{
+    const CrisisVerdict *verdicts[CASCADE_MAX_STAGES];
+    size_t model_index;
+
+    for (model_index = 0; model_index < table->model_count; model_index++) {
+        verdicts[model_index] = &table->models[model_index].verdicts[example_index];
+    }
+    return crisis_ensemble_is_crisis_with_rule(verdicts, table->model_count, cascade_sim_table_lone_flag_model(table));
+}
+
 void cascade_score_single(const CascadeSimTable *table,
                           size_t model_index,
                           const ExampleSet *set,
@@ -211,10 +241,8 @@ void cascade_score_vote(const CascadeSimTable *table,
             for (class_index = 0; class_index < table->class_count; class_index++) {
                 probability_sums[class_index] = probability_sums[class_index] + row[class_index];
             }
-            if (crisis_verdict_is_crisis(&model->verdicts[example_index])) {
-                answered_crisis = 1;
-            }
         }
+        answered_crisis = cascade_sim_any_model_flags(table, example_index);
         for (class_index = 1; class_index < table->class_count; class_index++) {
             int has_more_votes = vote_counts[class_index] > vote_counts[answered_class];
             int ties_with_more_probability = vote_counts[class_index] == vote_counts[answered_class]

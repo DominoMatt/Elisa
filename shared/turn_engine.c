@@ -224,6 +224,7 @@ static int open_cascade_config(Probe *probe, char *error_text, size_t error_text
         return 0;
     }
     probe->cascade_config.stage_count = PROBE_MODEL_COUNT;
+    cascade_config_set_lone_flag_stage(&probe->cascade_config, MODEL_NAMES, PROBE_MODEL_COUNT);
     return 1;
 }
 
@@ -348,6 +349,30 @@ static void fill_column(const Probe *probe, ProbeColumn *column, const RouterCho
     column->has_reading = 1;
     column->intent_index = (int)reading.class_index;
     column->probability = reading.probability;
+}
+
+int probe_model_flag_is_ignored(const Probe *probe, const ProbeTurnResult *result, size_t model_index)
+{
+    /* a model cascade-only mode skipped has an empty output: it flags nothing, so it is not "a model that ran" */
+    return cascade_flag_is_lone_ignored(&probe->cascade_config, result->outputs, PROBE_MODEL_COUNT, model_index);
+}
+
+int probe_turn_flags_crisis(const Probe *probe, const ProbeTurnResult *result)
+{
+    size_t model_index;
+
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        const ProbeColumn *column = &result->columns[PROBE_COLUMN_FIRST_MODEL + model_index];
+
+        if (!column->is_crisis) {
+            continue;
+        }
+        if (probe_model_flag_is_ignored(probe, result, model_index)) {
+            continue;
+        }
+        return 1;
+    }
+    return result->columns[PROBE_COLUMN_CASCADE].is_crisis;
 }
 
 const char *probe_column_intent_name(const Probe *probe, const ProbeColumn *column)

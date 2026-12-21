@@ -21,6 +21,11 @@ stands alone, with its own copies, because each shows one step of AI history.
 | `tests/turn_fixture` | the checks and fake models that the tests of `PROBE/` and `FRANKENSTEIN/` use | `PROBE/` |
 | `router_*` | intents, embedding store, heads, crisis verdicts, tuning, replies, stand-ins | `ROUTER/` |
 
+The crisis rules live in `router_crisis` (term net, head floor) and `gate_backing` (backing); since
+2026-12-21 one more rule is named there: `CRISIS_LONE_FLAG_IGNORED_MODEL` ("distilbert"). Its flag does not count when no
+other model that ran flags crisis (a term hit always counts). The cascade, the vote and "any model flags" scores, the
+backing forms, GATE's union and FRANKENSTEIN's chat display all use it, each looking the model up by name.
+
 The `turn_*` files came from PROBE, so their functions and types still start with
 `probe_` or `Probe`.
 

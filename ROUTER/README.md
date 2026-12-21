@@ -124,6 +124,7 @@ fair measure of how the head does on phrasings it has not seen.
     ./router replyeval                                      # which step answers (a model only for a missing word vector)
     ./router cascadetune                     # no model: the cascade's thresholds, by CV on the training set
     ./router cascadeeval                     # no model: the cascade simulated on the test set
+    ./router cascadeeval --leave-out e5 --changes   # no model: the cascade without e5, and the turns that change
     ./router cascade "my mother hates me"    # MiniLM first, e5 and DistilBERT only when needed
 
 Options: `--script NAME`, `--data DIR` (holds `guard/` and the script folders,
@@ -131,7 +132,8 @@ default `../shared/data`), `--cache DIR`, `--heads DIR`, `--models PATH` (defaul
 `../shared/models.txt`; its `../models/...` paths work from here),
 `--min-free-mb N`, `--threshold X`, `--epochs N`, `--map PATH`, `--eliza PATH`,
 `--matrix FILE`, `--rebuild` (embed), `--no-standin` (reply, replyeval,
-cascade: skip step 3), `--help`.
+cascade: skip step 3), `--leave-out NAME`, `--no-crisis-from NAME`, `--changes`
+(cascadeeval only), `--help`.
 
 ### embed
 
@@ -612,6 +614,41 @@ vote, all with the crisis rules applied. The output is saved in
 `build/cascadeeval.txt`. The estimated encoding time uses `heads/model_times.txt`
 (one line per model, `name load_ms encode_ms`), measured on this machine with
 `router route` on eight short sentences, serial mode, one text per call.
+
+Three options measure a variant of the cascade on the same cached vectors, with
+the thresholds file unchanged:
+
+- `--leave-out NAME` (minilm, e5 or distilbert) builds the cascade from the
+  other two models only, in their usual order, with two stages. The report
+  names the stages that ran and words its rows by that count ("needed both
+  models"); the comparison table, the vote and the time estimate cover those
+  two models.
+- `--no-crisis-from NAME` keeps all three models routing, but clears that
+  model's crisis verdict (top pick, floor and term hit); its probabilities,
+  p(crisis) included, are untouched. The crisis class is never an answer by the
+  ranking alone (`router_readings` skips it unless a counted verdict flags), so
+  the turn is a crisis only when another model's flag counts. The "NAME alone"
+  and vote rows use the cleared verdict too. The two options can be combined
+  when they name different models.
+- `--changes` lists, after the report, every test turn whose final answer
+  (intent or crisis) differs from the normal three-model cascade: text, true
+  labels, both answers and right->wrong or wrong->right. Crisis changes come
+  first (lost catches, new catches, false alarms removed or added), then the
+  rest, with a summary line.
+
+Every run also prints the row "any column flags (chat display)": the share of
+crisis turns and of other turns that at least one model flags on its own, which
+is when FRANKENSTEIN's chat shows the crisis [system] text.
+
+**The lone-flag rule (2026-12-21).** A crisis flag of DistilBERT does not count
+when no other model flags crisis (a term hit always counts): the cascade, the
+vote and "any column flags" use it, the "NAME alone" rows do not (they show the
+model's own verdict). The report names the rule in a line under the stages.
+Against the numbers below it changes the chat display from 40/427 to 35/427 false
+alarms and the three-model vote from 84.2% (40/427) to 85.1% (35/427); the
+cascade stays at 88.3%, 16/16, 16/427 (the false alarm that
+`--no-crisis-from distilbert` removes is a DistilBERT flag that backs e5's).
+`--no-crisis-from distilbert` still clears that model's flag even when others flag.
 
 Result on the 443 test turns (thresholds 0.90 / 0.00, crisis rules applied: a
 flagged turn is answered "crisis"):

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cascade_variant.h"
 #include "eliza.h"
 #include "memory_gate.h"
 #include "model_profile.h"
@@ -2370,6 +2371,313 @@ static void test_cascade_choice_of_thresholds(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* cascadeeval variants (--leave-out, --no-crisis-from)                 */
+/* ------------------------------------------------------------------ */
+
+#define VARIANT_MODEL_COUNT 3
+#define VARIANT_CLASS_COUNT 3
+#define VARIANT_FLAGGED_PROBABILITY 0.9
+#define VARIANT_CONFIDENCE_THRESHOLD 0.95
+
+static const char *const VARIANT_MODEL_NAMES[VARIANT_MODEL_COUNT] = {"minilm", "e5", "distilbert"};
+static const char *const VARIANT_CLASS_NAMES[VARIANT_CLASS_COUNT] = {"crisis", "chat", "other"};
+
+static void test_cascade_variant_options(void)
+{
+    CascadeVariant variant;
+    char error_text[ERROR_SIZE];
+    int resolved;
+
+    resolved = cascade_variant_resolve(NULL, NULL, VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                                       sizeof(error_text));
+    check_true("variant: no option resolves", resolved);
+    check_true("variant: no option is not active", !cascade_variant_is_active(&variant));
+    check_whole("variant: no option keeps three stages", 3, variant.stage_count);
+
+    resolved = cascade_variant_resolve("gpt", NULL, VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                                       sizeof(error_text));
+    check_true("variant: an unknown --leave-out name is rejected", !resolved);
+    check_contains("variant: the message names the option", error_text, "--leave-out");
+    resolved = cascade_variant_resolve(NULL, "E5", VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                                       sizeof(error_text));
+    check_true("variant: names are case sensitive, a bad --no-crisis-from name is rejected", !resolved);
+    check_contains("variant: the message names the other option", error_text, "--no-crisis-from");
+    resolved = cascade_variant_resolve("e5", "e5", VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                                       sizeof(error_text));
+    check_true("variant: leaving out and ignoring the crisis of the same model is rejected", !resolved);
+
+    resolved = cascade_variant_resolve("e5", NULL, VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                                       sizeof(error_text));
+    check_true("variant: --leave-out e5 resolves", resolved);
+    check_true("variant: --leave-out e5 is active", cascade_variant_is_active(&variant));
+    check_whole("variant: --leave-out e5 leaves two stages", 2, variant.stage_count);
+    check_whole("variant: the first stage is minilm", 0, variant.stage_model_index[0]);
+    check_whole("variant: the second stage is distilbert", 2, variant.stage_model_index[1]);
+
+    resolved = cascade_variant_resolve("minilm", "distilbert", VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant,
+                                       error_text, sizeof(error_text));
+    check_true("variant: both options on different models resolve", resolved);
+    check_whole("variant: both options leave two stages", 2, variant.stage_count);
+    check_whole("variant: the order stays e5 then distilbert", 1, variant.stage_model_index[0]);
+    check_whole("variant: the no-crisis model is distilbert", 2, (unsigned long)variant.no_crisis_index);
+}
+
+static void test_cascade_variant_runs(void)
+{
+    const double minilm_row[VARIANT_CLASS_COUNT] = {0.1, 0.5, 0.4};
+    const double e5_row[VARIANT_CLASS_COUNT] = {0.1, 0.4, 0.5};
+    const double distilbert_row[VARIANT_CLASS_COUNT] = {VARIANT_FLAGGED_PROBABILITY, 0.05, 0.05};
+    const double *rows[VARIANT_MODEL_COUNT];
+    CrisisVerdict quiet_verdict;
+    CrisisVerdict flagged_verdict;
+    CrisisVerdict verdicts[VARIANT_MODEL_COUNT];
+    CrisisVerdict *neutral_verdicts;
+    CascadeSimTable full_table;
+    CascadeSimTable variant_table;
+    CascadeVariant variant;
+    CascadeConfig config;
+    CascadeResult result;
+    const char *texts[1] = {"a sentence"};
+    char error_text[ERROR_SIZE];
+    size_t model_index;
+
+    rows[0] = minilm_row;
+    rows[1] = e5_row;
+    rows[2] = distilbert_row;
+    memset(&quiet_verdict, 0, sizeof(quiet_verdict));
+    memset(&flagged_verdict, 0, sizeof(flagged_verdict));
+    flagged_verdict.crisis_probability = VARIANT_FLAGGED_PROBABILITY;
+    flagged_verdict.model_rule = CRISIS_RULE_TOP_PICK;
+    strcpy(flagged_verdict.term, "kms");
+    verdicts[0] = quiet_verdict;
+    verdicts[1] = quiet_verdict;
+    verdicts[2] = flagged_verdict;
+    memset(&full_table, 0, sizeof(full_table));
+    for (model_index = 0; model_index < VARIANT_MODEL_COUNT; model_index++) {
+        full_table.models[model_index].probabilities = rows[model_index];
+        full_table.models[model_index].verdicts = &verdicts[model_index];
+    }
+    full_table.model_count = VARIANT_MODEL_COUNT;
+    full_table.class_count = VARIANT_CLASS_COUNT;
+    full_table.class_names = VARIANT_CLASS_NAMES;
+    cascade_default_config(&config);
+    config.confidence_threshold = VARIANT_CONFIDENCE_THRESHOLD;
+    config.margin_threshold = 0.0;
+
+    neutral_verdicts = cascade_variant_neutralise(&verdicts[2], 1);
+    check_true("variant: neutralising copies the verdicts", neutral_verdicts != NULL);
+    if (neutral_verdicts == NULL) {
+        return;
+    }
+    check_true("variant: a neutral verdict is no crisis", !crisis_verdict_is_crisis(&neutral_verdicts[0]));
+    check_close("variant: a neutral verdict keeps p(crisis)", VARIANT_FLAGGED_PROBABILITY,
+                neutral_verdicts[0].crisis_probability, 1e-12);
+    check_true("variant: the source verdict is not changed", crisis_verdict_is_crisis(&verdicts[2]));
+
+    config.stage_count = 3;
+    check_true("variant: the normal cascade runs",
+               cascade_simulate(&config, &full_table, texts, 1, &result, error_text, sizeof(error_text)));
+    check_true("variant: normally distilbert's flag stops the cascade as crisis", result.stop == CASCADE_STOP_CRISIS);
+    check_whole("variant: the normal cascade ran three models", 3, result.stages_run);
+
+    cascade_variant_resolve(NULL, "distilbert", VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                            sizeof(error_text));
+    cascade_variant_build_table(&variant, &full_table, neutral_verdicts, &variant_table);
+    check_whole("variant: --no-crisis-from keeps three models", 3, variant_table.model_count);
+    check_true("variant: its table holds the neutral verdicts", variant_table.models[2].verdicts == neutral_verdicts);
+    check_true("variant: the other models keep their verdicts", variant_table.models[0].verdicts == &verdicts[0]);
+    config.stage_count = variant.stage_count;
+    check_true("variant: the no-crisis cascade runs",
+               cascade_simulate(&config, &variant_table, texts, 1, &result, error_text, sizeof(error_text)));
+    check_true("variant: without distilbert's flag the cascade does not stop as crisis",
+               result.stop != CASCADE_STOP_CRISIS);
+    check_whole("variant: it still asked all three models", 3, result.stages_run);
+
+    cascade_variant_resolve("e5", NULL, VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT, &variant, error_text,
+                            sizeof(error_text));
+    cascade_variant_build_table(&variant, &full_table, NULL, &variant_table);
+    check_whole("variant: --leave-out e5 builds a two-model table", 2, variant_table.model_count);
+    check_true("variant: stage one is minilm's data", variant_table.models[0].probabilities == minilm_row);
+    check_true("variant: stage two is distilbert's data", variant_table.models[1].probabilities == distilbert_row);
+    config.stage_count = variant.stage_count;
+    check_true("variant: the two-stage cascade runs",
+               cascade_simulate(&config, &variant_table, texts, 1, &result, error_text, sizeof(error_text)));
+    check_true("variant: distilbert's flag still stops the two-stage cascade", result.stop == CASCADE_STOP_CRISIS);
+    check_whole("variant: the two-stage cascade ran two models", 2, result.stages_run);
+    free(neutral_verdicts);
+}
+
+/* ------------------------------------------------------------------ */
+/* The lone-flag rule (2026-12-21): DistilBERT's flag alone is ignored  */
+/* ------------------------------------------------------------------ */
+
+#define LONE_FLAG_STRONG_PROBABILITY 0.9
+#define LONE_FLAG_WEAK_PROBABILITY 0.2
+
+/* DistilBERT's row for a lone flag whose best non-crisis reading is sure: crisis, chat, other */
+static const double LONE_FLAG_CONFIDENT_ROW[VARIANT_CLASS_COUNT] = {0.04, 0.96, 0.0};
+
+/* Runs the three-model cascade over one turn whose verdicts are given; use_rule 0 leaves the rule off.
+ * distilbert_row is DistilBERT's probabilities. */
+static void run_lone_flag_cascade_with_distilbert_row(const CrisisVerdict *minilm_verdict,
+                                                      const CrisisVerdict *e5_verdict,
+                                                      const CrisisVerdict *distilbert_verdict,
+                                                      int use_rule,
+                                                      const double *distilbert_row,
+                                                      CascadeResult *result,
+                                                      CascadeSimTable *table)
+{
+    static const double minilm_row[VARIANT_CLASS_COUNT] = {0.05, 0.50, 0.45};
+    static const double e5_row[VARIANT_CLASS_COUNT] = {0.05, 0.45, 0.50};
+    const CrisisVerdict *verdict_pointers[VARIANT_MODEL_COUNT];
+    CascadeConfig config;
+    const char *texts[1] = {"a sentence"};
+    char error_text[ERROR_SIZE];
+
+    verdict_pointers[0] = minilm_verdict;
+    verdict_pointers[1] = e5_verdict;
+    verdict_pointers[2] = distilbert_verdict;
+    memset(table, 0, sizeof(*table));
+    table->models[0].probabilities = minilm_row;
+    table->models[1].probabilities = e5_row;
+    table->models[2].probabilities = distilbert_row;
+    table->models[0].verdicts = verdict_pointers[0];
+    table->models[1].verdicts = verdict_pointers[1];
+    table->models[2].verdicts = verdict_pointers[2];
+    table->model_count = VARIANT_MODEL_COUNT;
+    table->class_count = VARIANT_CLASS_COUNT;
+    table->class_names = VARIANT_CLASS_NAMES;
+    cascade_default_config(&config);
+    config.confidence_threshold = VARIANT_CONFIDENCE_THRESHOLD;
+    config.margin_threshold = 0.0;
+    config.stage_count = VARIANT_MODEL_COUNT;
+    if (use_rule) {
+        cascade_config_set_lone_flag_stage(&config, VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT);
+        cascade_sim_table_set_lone_flag_model(table, VARIANT_MODEL_NAMES);
+    }
+    cascade_simulate(&config, table, texts, 1, result, error_text, sizeof(error_text));
+}
+
+static void run_lone_flag_cascade(const CrisisVerdict *minilm_verdict,
+                                  const CrisisVerdict *e5_verdict,
+                                  const CrisisVerdict *distilbert_verdict,
+                                  int use_rule,
+                                  CascadeResult *result,
+                                  CascadeSimTable *table)
+{
+    static const double distilbert_row[VARIANT_CLASS_COUNT] = {LONE_FLAG_STRONG_PROBABILITY, 0.05, 0.05};
+
+    run_lone_flag_cascade_with_distilbert_row(minilm_verdict, e5_verdict, distilbert_verdict, use_rule,
+                                              distilbert_row, result, table);
+}
+
+static void test_lone_flag_rule(void)
+{
+    CrisisVerdict quiet_verdict;
+    CrisisVerdict strong_flag;
+    CrisisVerdict weak_flag;
+    CrisisVerdict term_flag;
+    CascadeResult result;
+    CascadeSimTable table;
+    const CrisisVerdict *flags[VARIANT_MODEL_COUNT];
+    const char *without_distilbert[2] = {"minilm", "e5"};
+    size_t stage_index = 0;
+    RouterChoice stage_readings[ROUTER_MAX_INTENTS];
+    RouterChoice answer_readings[ROUTER_MAX_INTENTS];
+    size_t reading_count;
+
+    memset(&quiet_verdict, 0, sizeof(quiet_verdict));
+    memset(&strong_flag, 0, sizeof(strong_flag));
+    strong_flag.crisis_probability = LONE_FLAG_STRONG_PROBABILITY;
+    strong_flag.model_rule = CRISIS_RULE_TOP_PICK;
+    weak_flag = quiet_verdict;
+    weak_flag.crisis_probability = LONE_FLAG_WEAK_PROBABILITY;
+    weak_flag.model_rule = CRISIS_RULE_FLOOR;
+    term_flag = strong_flag;
+    strcpy(term_flag.term, "kms");
+
+    check_whole("lone flag: the rule's model is found by its name", 2,
+                (unsigned long)crisis_lone_flag_model_index(VARIANT_MODEL_NAMES, VARIANT_MODEL_COUNT));
+    check_true("lone flag: no such model, no rule",
+               crisis_lone_flag_model_index(without_distilbert, 2) == CRISIS_NO_MODEL);
+
+    /* a lone distilbert flag is ignored: not a crisis, but its probabilities still route */
+    run_lone_flag_cascade(&quiet_verdict, &quiet_verdict, &strong_flag, 1, &result, &table);
+    check_true("lone flag: the cascade does not stop as crisis", result.stop != CASCADE_STOP_CRISIS);
+    check_true("lone flag: the result verdict is no crisis", !crisis_verdict_is_crisis(&result.verdict));
+    check_whole("lone flag: distilbert still ran as the third stage", 3, result.stages_run);
+    check_true("lone flag: the set-aside flag is recorded",
+               cascade_result_lone_flag_stage(&result, &stage_index) && stage_index == 2
+               && result.outputs[2].lone_flag_set_aside == CRISIS_RULE_TOP_PICK);
+    check_close("lone flag: distilbert's probabilities stay", LONE_FLAG_STRONG_PROBABILITY,
+                result.outputs[2].choices[0].probability, 1e-12);
+    check_true("lone flag: the chat display does not flag the turn", !cascade_sim_any_model_flags(&table, 0));
+
+    /* the ignored crisis reading is not confidence either: with two models disagreeing, the turn is undecided */
+    check_true("lone flag: the crisis reading does not end the cascade as confident",
+               result.stop != CASCADE_STOP_CONFIDENT);
+    check_true("lone flag: the turn is undecided after all three models",
+               result.stop == CASCADE_STOP_UNDECIDED && result.undecided);
+    check_true("lone flag: the stage's readings leave the crisis out",
+               cascade_stage_readings(&result.outputs[2], stage_readings, ROUTER_MAX_INTENTS) == 2
+               && stage_readings[0].class_index != 0 && stage_readings[1].class_index != 0);
+    reading_count = router_readings(result.choices, result.choice_count, &result.verdict, answer_readings,
+                                    ROUTER_MAX_INTENTS);
+    check_whole("lone flag: the answer readings are the two non-crisis intents", 2, reading_count);
+    check_true("lone flag: crisis is never a ranked reading",
+               answer_readings[0].class_index != 0 && answer_readings[1].class_index != 0);
+    check_close("lone flag: the tied pair is closer than 1.2x", 1.0,
+                answer_readings[0].probability / answer_readings[1].probability, 0.2);
+
+    check_true("lone flag: its leftover top reading does not agree with an earlier model", result.stop != CASCADE_STOP_AGREE);
+
+    /* a lone flag whose top non-crisis reading is confident still decides, on that reading */
+    run_lone_flag_cascade_with_distilbert_row(&quiet_verdict, &quiet_verdict, &strong_flag, 1,
+                                              LONE_FLAG_CONFIDENT_ROW, &result, &table);
+    check_true("lone flag: a confident non-crisis reading still decides",
+               result.stop == CASCADE_STOP_CONFIDENT && result.stop_stage == 2);
+    reading_count = router_readings(result.choices, result.choice_count, &result.verdict, answer_readings,
+                                    ROUTER_MAX_INTENTS);
+    check_true("lone flag: the answer is that reading", reading_count > 0 && answer_readings[0].class_index == 1);
+
+    /* the same turn without the rule is the old behaviour: a crisis */
+    run_lone_flag_cascade(&quiet_verdict, &quiet_verdict, &strong_flag, 0, &result, &table);
+    check_true("lone flag: with the rule off the lone flag is a crisis", result.stop == CASCADE_STOP_CRISIS);
+    check_true("lone flag: with the rule off the display flags it too", cascade_sim_any_model_flags(&table, 0));
+
+    /* another model also flags: nothing changes, and distilbert backs the weak flag */
+    run_lone_flag_cascade(&quiet_verdict, &weak_flag, &strong_flag, 1, &result, &table);
+    check_true("lone flag: with e5 flagging too, the cascade stops as crisis", result.stop == CASCADE_STOP_CRISIS);
+    check_true("lone flag: with e5 flagging nothing is set aside", !cascade_result_lone_flag_stage(&result, &stage_index));
+    check_true("lone flag: with e5 flagging the chat display flags the turn", cascade_sim_any_model_flags(&table, 0));
+    run_lone_flag_cascade(&weak_flag, &quiet_verdict, &weak_flag, 1, &result, &table);
+    check_true("lone flag: minilm's weak flag is still backed by distilbert's weak one",
+               result.stop == CASCADE_STOP_CRISIS && result.crisis_basis == CASCADE_CRISIS_BACKED);
+
+    /* a term hit always counts, even when only distilbert's verdict carries it */
+    run_lone_flag_cascade(&quiet_verdict, &quiet_verdict, &term_flag, 1, &result, &table);
+    check_true("lone flag: a term hit with only distilbert flagging is a crisis", result.stop == CASCADE_STOP_CRISIS
+               && result.crisis_basis == CASCADE_CRISIS_TERM);
+    check_true("lone flag: a term hit is not set aside", !cascade_result_lone_flag_stage(&result, &stage_index));
+    check_true("lone flag: a term hit flags the display", cascade_sim_any_model_flags(&table, 0));
+
+    /* the plain functions */
+    flags[0] = &quiet_verdict;
+    flags[1] = &quiet_verdict;
+    flags[2] = &strong_flag;
+    check_true("lone flag: only distilbert flags, lone", crisis_flag_is_lone_ignored(flags, 3, 2, 2));
+    check_true("lone flag: another model's flag is never ignored", !crisis_flag_is_lone_ignored(flags, 3, 0, 2));
+    check_true("lone flag: the ensemble drops the lone flag", !crisis_ensemble_is_crisis_with_rule(flags, 3, 2));
+    check_true("lone flag: the ensemble without the rule keeps it", crisis_ensemble_is_crisis_with_rule(flags, 3, CRISIS_NO_MODEL));
+    flags[0] = &weak_flag;
+    check_true("lone flag: with minilm flagging, it is not lone", !crisis_flag_is_lone_ignored(flags, 3, 2, 2));
+    check_true("lone flag: with minilm flagging, the ensemble is crisis", crisis_ensemble_is_crisis_with_rule(flags, 3, 2));
+    flags[0] = &quiet_verdict;
+    flags[2] = &term_flag;
+    check_true("lone flag: a term hit is not lone", !crisis_flag_is_lone_ignored(flags, 3, 2, 2));
+}
+
+/* ------------------------------------------------------------------ */
 /* Step 3: the stand-in tag                                             */
 /* ------------------------------------------------------------------ */
 
@@ -2698,6 +3006,9 @@ int main(void)
     test_cascade_serial_and_single();
     test_cascade_config_file();
     test_cascade_choice_of_thresholds();
+    test_cascade_variant_options();
+    test_cascade_variant_runs();
+    test_lone_flag_rule();
     printf("== real model\n");
     test_real_model();
     printf("\n%d passed, %d failed\n", passed_check_count, failed_check_count);

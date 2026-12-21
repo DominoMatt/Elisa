@@ -52,6 +52,9 @@ turn is scored by a head that never trained on it; the folds are PROBE's
   rules" match `router cascadeeval`'s comparison table.
 - Crisis is kept apart: recall and false alarms of the cascade, of each model,
   and of the union (a turn is flagged when any model or the term net flags it).
+  Since 2026-12-21 the union does not count a lone DistilBERT flag (the vote and
+  average with the crisis rules follow it); each model's own row stays raw. The
+  numbers below were taken before that change.
 
 ### Match check against ROUTER
 

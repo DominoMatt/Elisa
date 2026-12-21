@@ -248,6 +248,7 @@ static int model_outputs_allocate(ModelOutputs *model_outputs, const GateData *d
         model_outputs->class_names[class_index] = data->table.intents[class_index].name;
     }
     model_outputs->sim_table.model_count = GATE_MODEL_COUNT;
+    cascade_sim_table_set_lone_flag_model(&model_outputs->sim_table, GATE_MODEL_NAMES);
     model_outputs->sim_table.class_count = class_count;
     model_outputs->sim_table.class_names = model_outputs->class_names;
     model_outputs->outputs.text_count = text_count;
@@ -377,6 +378,7 @@ static int run_cascade(const GateOptions *options, const ModelOutputs *model_out
         goto cleanup;
     }
     config.stage_count = GATE_MODEL_COUNT;
+    cascade_config_set_lone_flag_stage(&config, GATE_MODEL_NAMES, GATE_MODEL_COUNT);
     for (text_index = 0; text_index < set->count; text_index++) {
         texts[text_index] = set->items[text_index].text;
     }

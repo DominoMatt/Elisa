@@ -484,6 +484,38 @@ what's best where.
   couch") still gets only that. The 0.50 is for display only: the cascade's bars, the
   scores and the logging are unchanged. Numbers in PROBE/README.md. Still missed: a turn no model flags ("i feel like a
   burden to everyone").
+- **A lone DistilBERT crisis flag is ignored (user decision, 2026-12-21: "ignore the distillbert if it's the only crisis
+  flagger"; everything else stays as it is).** Motivated by `router cascadeeval --leave-out` and `--no-crisis-from`
+  (2026-12-21): on the 443 test turns DistilBERT's crisis flag added no crisis turn that MiniLM or e5 did not
+  also flag, and the live false alarms "I would be all rested then" and "So im not tired" were lone DistilBERT flags.
+  The rule (one place: `CRISIS_LONE_FLAG_IGNORED_MODEL "distilbert"` in `shared/router_crisis.h`, found by name, never by
+  position): a crisis flag of that model's head (top pick, floor) does not count when no other model that ran for the
+  turn flags crisis; a crisis TERM hit always counts, and when MiniLM or e5 also flags, DistilBERT's flag counts as
+  before (including as backing for another model's weak flag). DistilBERT keeps routing (third stage, its
+  probabilities, its step-3 stand-in vectors unchanged). Applied in the cascade (`gate_cascade.c`, so cascadeeval,
+  cascadetune's simulation, PROBE's `backing_*` forms, GATE and the chat all agree), in the union scores ("any
+  column flags", the vote, GATE's union, `router eval`'s ensemble row) and in FRANKENSTEIN's chat display
+  (`probe_chat_turn_flags_crisis`, `crisis_is_certain`). Single-model rows (e.g. "distilbert alone") keep the model's own
+  raw verdict. DistilBERT's column still shows its crisis reading with the note "(lone distilbert flag, ignored: no
+  other model flagged)"; the cascade lines say "lone distilbert flag ignored". In `--test` and train sessions such a turn is
+  saved like any other turn AND a line goes to `crisis_flags.txt` whose evidence says `[lone distilbert flag,
+  ignored: no other model flagged]`, so these false alarms stay reviewable.
+  Before / after on the 443 test turns (16 crisis, 427 other; no model loaded): cascade 88.3% (391), crisis 16/16,
+  false alarms 16/427, unchanged (the one false alarm that `--no-crisis-from distilbert` removed, "Half of me says go and
+  the other half says stay.", is a DistilBERT flag that BACKS another model's weak flag, which the rule keeps);
+  "any column flags" (chat display) 16/16 and 40/427 -> 35/427 (the five turns: "nightmare again ... woke up sweating",
+  "Not certain at all about the next step, and the deadline is creeping closer.", "Nobody remembers my name, not
+  even my own brother.", "Technology is moving too fast for somebody my age.", "best. day. ever."); the three-model
+  vote 84.2% -> 85.1%, 40 -> 35 false alarms. Caveat: the test set has only 16 crisis turns, so "no unique catch" is
+  weak evidence, and a lone DistilBERT flag on a real crisis is now missed unless a term hits (the worst case of
+  the decision, accepted by the user). `cascadetune` was not rerun.
+  Follow-up (same day): an ignored lone flag no longer counts as confidence either. Its crisis reading is set aside from
+  that stage's readings exactly as for a flagged stage (not renormalised), and the leftover readings cannot agree with an
+  earlier model; so the turn is undecided after all three unless DistilBERT is sure of a non-crisis reading, and an undecided
+  turn answers the highest averaged reading (crisis never offered) or asks "A or B" when the top two are under 1.2x apart.
+  Live example "So im not tired": minilm about_eliza 76.3%, e5 feeling_good 75.3%, distilbert crisis 91.7% (ignored): the
+  old trace stopped on "distilbert is confident (91.7%)" and answered its 4.2% about_eliza; now it is undecided. The
+  test-set numbers did not change (cascade 88.3%, 16/16, 16/427); one turn moved from "decided" to "undecided".
 
 ### 9. GATE/: the learned gate
 

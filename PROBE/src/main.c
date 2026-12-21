@@ -492,6 +492,7 @@ static int load_cascade_config(const Options *options, CascadeConfig *config)
         fprintf(stderr, "%s\n", error_text);
         return 0;
     }
+    cascade_config_set_lone_flag_stage(config, KNOWN_MODEL_NAMES, KNOWN_MODEL_COUNT);
     return 1;
 }
 
@@ -540,6 +541,7 @@ static int sim_data_allocate(SimData *data, const IntentTable *table, size_t exa
         data->class_names[class_index] = table->intents[class_index].name;
     }
     data->table.model_count = KNOWN_MODEL_COUNT;
+    cascade_sim_table_set_lone_flag_model(&data->table, KNOWN_MODEL_NAMES);
     data->table.class_count = table->count;
     data->table.class_names = data->class_names;
     return 1;

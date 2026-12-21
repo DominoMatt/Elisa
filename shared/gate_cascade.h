@@ -32,6 +32,14 @@
  * flag of its own and p(crisis) below config.crisis_contradict_bar. A later
  * flag backs it; a later model that neither flags nor contradicts lets it
  * stand; with no later model left it stands. A sure bar of 0 turns this off.
+ * The lone-flag rule (the user's decision of 2026-12-21, router_crisis.h):
+ * a flag of the model CRISIS_LONE_FLAG_IGNORED_MODEL (DistilBERT) does not
+ * count when no other model that ran flags crisis, by head or by term. The
+ * cascade clears the model_rule of that stage's verdict (the probabilities
+ * stay, so DistilBERT still routes) and records the cleared rule in the
+ * output's lone_flag_set_aside; the rest of the cascade then works as if the
+ * model had not flagged. A term hit always counts. Switch it on with
+ * cascade_config_set_lone_flag_stage.
  * Single models used alone (probe reply
  * --model, the model columns) keep their own floor and never go through this.
  *
@@ -119,6 +127,8 @@ typedef struct {
     double crisis_alone_bar;       /* a model's crisis flag alone counts from this p(crisis); 0: any flag counts */
     double crisis_sure_bar;        /* from this p(crisis) a flag counts at once, below it (down to the alone bar) it is provisional; 0: off */
     double crisis_contradict_bar;  /* a later model with no flag and p(crisis) below this contradicts a provisional flag */
+    int has_lone_flag_stage;       /* 1: the lone-flag rule is on (see below); a zeroed config has it off */
+    size_t lone_flag_stage;        /* the stage of the model CRISIS_LONE_FLAG_IGNORED_MODEL, when the rule is on */
 } CascadeConfig;
 
 typedef enum {
@@ -144,6 +154,8 @@ typedef struct {
     RouterChoice choices[ROUTER_MAX_INTENTS];
     size_t choice_count;
     CrisisVerdict verdict;
+    CrisisRule lone_flag_set_aside;   /* the head's rule of a lone flag the cascade set aside (verdict.model_rule is
+                                         NONE then), else NONE; filled by the cascade, not by the provider */
 } CascadeModelOutput;
 
 typedef struct {
@@ -181,6 +193,35 @@ typedef struct {
 } CascadeProvider;
 
 void cascade_default_config(CascadeConfig *config);
+
+/* Switches the lone-flag rule on for the stage whose name is
+ * CRISIS_LONE_FLAG_IGNORED_MODEL in stage_names (one name per stage, in
+ * stage order); off when no stage has that name. Call it after the stage
+ * count is set. */
+void cascade_config_set_lone_flag_stage(CascadeConfig *config, const char *const *stage_names, size_t stage_count);
+
+/* The stage the rule is about, or CRISIS_NO_MODEL. */
+int cascade_lone_flag_stage(const CascadeConfig *config);
+
+/* 1 when the flag of outputs[stage_index] is a lone flag of the ignored model
+ * (see crisis_flag_is_lone_ignored): only the first output_count outputs
+ * count as models that ran. */
+int cascade_flag_is_lone_ignored(const CascadeConfig *config,
+                                 const CascadeModelOutput *outputs,
+                                 size_t output_count,
+                                 size_t stage_index);
+
+/* Applies the rule to one stage: when its flag is a lone flag of the ignored
+ * model, records it in lone_flag_set_aside and clears the verdict's
+ * model_rule. Returns 1 when it did. Otherwise sets lone_flag_set_aside to
+ * NONE. */
+int cascade_set_aside_lone_flag(const CascadeConfig *config,
+                                CascadeModelOutput *outputs,
+                                size_t output_count,
+                                size_t stage_index);
+
+/* The stage whose lone flag was set aside in this result; returns 0 when none. */
+int cascade_result_lone_flag_stage(const CascadeResult *result, size_t *stage_index);
 
 /* The thresholds file: "#" comment lines, then "confidence X" and
  * "margin X" (numbers from 0 to 1), and optionally "crisis_alone_bar X",

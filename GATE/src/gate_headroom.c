@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "gate_headroom.h"
+#include "gate_run.h"
 #include "router_tune.h"
 
 size_t gate_top_class(const double *row, size_t class_count)
@@ -79,16 +80,18 @@ int gate_model_flags_crisis(const GateModelOutputs *outputs, size_t model_index,
     return crisis_verdict_is_crisis(&outputs->verdicts[model_index][text_index]);
 }
 
+/* The union of the models' flags with the lone-flag rule (router_crisis.h): a lone flag of the ignored model does not
+ * count. One model's own flag (gate_model_flags_crisis) stays raw. */
 static int any_model_flags_crisis(const GateModelOutputs *outputs, size_t text_index)
 {
+    const CrisisVerdict *verdicts[GATE_MODEL_COUNT];
+    int ignored_model_index = crisis_lone_flag_model_index(GATE_MODEL_NAMES, GATE_MODEL_COUNT);
     size_t model_index;
 
     for (model_index = 0; model_index < GATE_MODEL_COUNT; model_index++) {
-        if (gate_model_flags_crisis(outputs, model_index, text_index)) {
-            return 1;
-        }
+        verdicts[model_index] = &outputs->verdicts[model_index][text_index];
     }
-    return 0;
+    return crisis_ensemble_is_crisis_with_rule(verdicts, GATE_MODEL_COUNT, ignored_model_index);
 }
 
 size_t gate_model_answer(const GateModelOutputs *outputs, size_t model_index, size_t text_index, int use_crisis_rules)

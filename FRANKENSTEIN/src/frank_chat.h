@@ -191,8 +191,10 @@ int probe_chat_stdin_is_terminal(void);
  * format is tab-separated), no space at either end. */
 void probe_chat_clean_line(char *line);
 
-/* 1 when any model column or the cascade flags the turn as crisis. */
-int probe_chat_turn_flags_crisis(const ProbeTurnResult *result);
+/* 1 when any model column or the cascade flags the turn as crisis. A lone flag
+ * of the ignored model (DistilBERT, router_crisis.h: no other model that ran
+ * flags, no term hit) does not count. */
+int probe_chat_turn_flags_crisis(const Probe *probe, const ProbeTurnResult *result);
 
 /* LOGS/SCRIPT/user_test.txt */
 int probe_chat_test_file_path(const ProbeChatOptions *options,

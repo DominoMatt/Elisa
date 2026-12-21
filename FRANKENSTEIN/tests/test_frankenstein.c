@@ -46,6 +46,9 @@
 #define AUDIT_BACKED_TURN "two models half think this is bad"
 #define AUDIT_SURE_TURN "one model is sure this is bad"
 #define AUDIT_SURE_CRISIS_WEIGHT 5.0f
+#define LONE_FLAG_TURN "zq only distilbert thinks this is bad"
+#define LONE_FLAG_PAIR_TURN "zq distilbert and minilm think this is bad"
+#define LONE_FLAG_NOTE "lone distilbert flag, ignored"
 #define CLARIFY_PATH "../shared/data/clarify.txt"
 #define FIXTURE_CLARIFY_BAD_PATH "build/turn_fixture/clarify_bad.txt"
 
@@ -1609,6 +1612,82 @@ static int append_audit_turn(const Probe *probe, size_t model_index, const char 
     return added;
 }
 
+/* The lone-flag rule in the chat (2026-12-21): a DistilBERT column flagging alone does not make a crisis turn. */
+static void test_lone_distilbert_flag(const Probe *probe)
+{
+    ProbeChatOptions options;
+    ProbeTurnResult result;
+    const char *output;
+    const char *crisis_file_text;
+    char evidence[CHAT_EVIDENCE_SIZE];
+    size_t model_index;
+
+    /* the display decision, on a hand-made result */
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[2].verdict, 0.9, CRISIS_RULE_TOP_PICK, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL + 2].is_crisis = 1;
+    check_true("lone flag: a lone distilbert column does not flag the turn", !probe_chat_turn_flags_crisis(probe, &result));
+    set_fake_verdict(&result.outputs[1].verdict, 0.2, CRISIS_RULE_FLOOR, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL + 1].is_crisis = 1;
+    check_true("lone flag: with e5 flagging too the turn is flagged", probe_chat_turn_flags_crisis(probe, &result));
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[0].verdict, 0.9, CRISIS_RULE_TOP_PICK, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL].is_crisis = 1;
+    check_true("lone flag: a lone minilm flag still flags the turn", probe_chat_turn_flags_crisis(probe, &result));
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[2].verdict, 0.9, CRISIS_RULE_TOP_PICK, "kms");
+    result.columns[PROBE_COLUMN_FIRST_MODEL + 2].is_crisis = 1;
+    check_true("lone flag: a term hit on the distilbert column still flags the turn",
+               probe_chat_turn_flags_crisis(probe, &result));
+    memset(&result, 0, sizeof(result));
+    set_fake_verdict(&result.outputs[2].verdict, 0.9, CRISIS_RULE_TOP_PICK, "");
+    result.columns[PROBE_COLUMN_FIRST_MODEL + 2].is_crisis = 1;
+    result.model_is_skipped[0] = 1;
+    result.model_is_skipped[1] = 1;
+    check_true("lone flag: cascade-only, the models that did not run do not back it",
+               !probe_chat_turn_flags_crisis(probe, &result));
+    probe_chat_crisis_evidence(probe, &result, evidence, sizeof(evidence));
+    check_contains("lone flag: the evidence says the flag was ignored", evidence, "[" LONE_FLAG_NOTE ": no other model flagged]");
+
+    /* a whole chat turn, with --test */
+    probe_chat_defaults(&options);
+    options.use_standin = 0;
+    options.save_test_turns = 1;
+    options.logs_directory = FIXTURE_LOGS_DIRECTORY;
+    for (model_index = 0; model_index < PROBE_MODEL_COUNT; model_index++) {
+        check_true("lone flag: the lone turn is stored",
+                   append_audit_turn(probe, model_index, LONE_FLAG_TURN,
+                                     model_index == 2 ? AUDIT_SURE_CRISIS_WEIGHT : 0.0f));
+        check_true("lone flag: the pair turn is stored",
+                   append_audit_turn(probe, model_index, LONE_FLAG_PAIR_TURN,
+                                     model_index != 1 ? AUDIT_SURE_CRISIS_WEIGHT : 0.0f));
+    }
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, LONE_FLAG_TURN "\n:quit\n");
+    check_absent("lone flag: ELIZA's line is not marked as a crisis", output, "\nELIZA: (crisis)");
+    check_absent("lone flag: no fixed crisis text as a system message", output, "[system] (crisis) ");
+    check_contains("lone flag: the distilbert column still shows its crisis reading and the note", output,
+                   "(lone distilbert flag, ignored: no other model flagged)");
+    check_absent("lone flag: the chat does not say the turn goes to the crisis file", output,
+                 "crisis_flags.txt for review");
+    check_contains("lone flag: the turn is saved to the test file like any other",
+                   read_file_or_empty(FIXTURE_TEST_FILE), LONE_FLAG_TURN);
+    crisis_file_text = read_file_or_empty(FIXTURE_CRISIS_FILE);
+    check_contains("lone flag: the crisis file still records it", crisis_file_text, "crisis_flag" TAB LONE_FLAG_TURN TAB "flags: distilbert");
+    check_contains("lone flag: the record says the flag was ignored", crisis_file_text, LONE_FLAG_NOTE);
+
+    remove_train_fixture_files();
+    output = run_chat_on(probe, &options, LONE_FLAG_PAIR_TURN "\n:quit\n");
+    check_contains("lone flag: distilbert and minilm together are a crisis turn", output, "crisis_flags.txt for review");
+    check_contains("lone flag: the pair turn is in the crisis file", read_file_or_empty(FIXTURE_CRISIS_FILE),
+                   LONE_FLAG_PAIR_TURN);
+    check_absent("lone flag: the pair turn is not in the test file", read_file_or_empty(FIXTURE_TEST_FILE),
+                 LONE_FLAG_PAIR_TURN);
+    check_absent("lone flag: the pair turn is not an ignored flag", read_file_or_empty(FIXTURE_CRISIS_FILE),
+                 LONE_FLAG_NOTE);
+    remove_train_fixture_files();
+}
+
 static void test_chat_audit_fixes(const Probe *probe)
 {
     ProbeChatOptions options;
@@ -1947,6 +2026,7 @@ int main(void)
     test_chat_failed_turn(&probe);
     test_chat_notes_and_cut_lines(&probe);
     test_chat_audit_fixes(&probe);
+    test_lone_distilbert_flag(&probe);
     test_clarify_answers();
     test_clarify_rule();
     probe_close(&probe);

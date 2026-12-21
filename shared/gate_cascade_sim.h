@@ -22,7 +22,22 @@ typedef struct {
     size_t model_count;
     size_t class_count;
     const char *const *class_names;   /* class_count names, in intent order */
+    int has_lone_flag_model;          /* 1: the lone-flag rule applies to the vote and the any-flag scores (a zeroed table: off) */
+    size_t lone_flag_model;           /* the table's position of the model CRISIS_LONE_FLAG_IGNORED_MODEL */
 } CascadeSimTable;
+
+/* Switches the lone-flag rule on for the model of the table named
+ * CRISIS_LONE_FLAG_IGNORED_MODEL (model_names: one per table model); off when
+ * none has that name. The cascade itself takes the rule from its own config
+ * (cascade_config_set_lone_flag_stage). */
+void cascade_sim_table_set_lone_flag_model(CascadeSimTable *table, const char *const *model_names);
+
+/* The position the rule is about, or CRISIS_NO_MODEL. */
+int cascade_sim_table_lone_flag_model(const CascadeSimTable *table);
+
+/* 1 when the turn example_index is flagged by any model of the table, the
+ * lone-flag rule applied (what the chat display shows as a crisis turn). */
+int cascade_sim_any_model_flags(const CascadeSimTable *table, size_t example_index);
 
 /* What a simulation run measured against the labeled examples. */
 typedef struct {
@@ -79,7 +94,8 @@ void cascade_score_single(const CascadeSimTable *table,
                           int use_crisis_rules,
                           CascadeScore *score);
 
-/* The vote of all models in the table: crisis when any verdict flags,
+/* The vote of all models in the table: crisis when any verdict flags (the
+ * lone-flag rule applied, see cascade_sim_any_model_flags),
  * otherwise the intent most models rank first; a tie goes to the intent
  * with the highest average probability. */
 void cascade_score_vote(const CascadeSimTable *table,

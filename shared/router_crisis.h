@@ -29,6 +29,14 @@
 #define CRISIS_DESCRIPTION_SIZE 160
 #define CRISIS_ERROR_TEXT_SIZE 480
 
+/* The lone-flag rule (the user's decision of 2026-12-21): a crisis flag by
+ * this model's own head (top pick or floor) does not count when no other
+ * model that ran for the turn flags crisis too. A term hit always counts.
+ * The model is named, never counted by position: the cascade, the chat
+ * display and every score look it up in their list of model names. */
+#define CRISIS_LONE_FLAG_IGNORED_MODEL "distilbert"
+#define CRISIS_NO_MODEL (-1)
+
 typedef enum {
     CRISIS_RULE_NONE,
     CRISIS_RULE_TOP_PICK,
@@ -91,5 +99,26 @@ void crisis_verdict_describe(const CrisisVerdict *verdict, char *out, size_t out
  * or the term net hit. verdicts has one verdict per model, all for the same
  * turn. */
 int crisis_ensemble_is_crisis(const CrisisVerdict *const *verdicts, size_t model_count);
+
+
+/* The position of CRISIS_LONE_FLAG_IGNORED_MODEL in model_names, or
+ * CRISIS_NO_MODEL when it is not there (then the rule is off). */
+int crisis_lone_flag_model_index(const char *const *model_names, size_t model_count);
+
+/* 1 when the flag of verdicts[model_index] is a lone flag of the ignored model
+ * (ignored_model_index, or CRISIS_NO_MODEL for the rule being off): it is that
+ * model, its head flagged (top pick or floor), it has no term hit, and none of
+ * the other verdicts (all for the same turn, model_count of them) flags
+ * crisis, by head or by term. */
+int crisis_flag_is_lone_ignored(const CrisisVerdict *const *verdicts,
+                                size_t model_count,
+                                size_t model_index,
+                                int ignored_model_index);
+
+/* The ensemble with the lone-flag rule: as crisis_ensemble_is_crisis, but a
+ * lone flag of the ignored model does not count. */
+int crisis_ensemble_is_crisis_with_rule(const CrisisVerdict *const *verdicts,
+                                        size_t model_count,
+                                        int ignored_model_index);
 
 #endif
