@@ -3,10 +3,13 @@
 *.swp
 .DS_Store
 
-# Downloaded pretrained models (fetch with: sh models/fetch_models.sh)
-/models/minilm-l6-v2/
-/models/e5-small-v2/
-/models/distilbert-base-uncased/
+# Downloaded pretrained models (fetch with: sh models/fetch_models.sh).
+# Everything in models/ is ignored except the fetch script, its checksums and the
+# reference data, so nothing else put there can be committed by accident.
+/models/*
+!/models/fetch_models.sh
+!/models/checksums.sha256
+!/models/reference/
 
 # Saved embeddings and trained heads are in shared/cache/ and shared/heads/, which have their own
 # .gitignore. The folders below were used before 2026-12-18; they stay ignored so that old
